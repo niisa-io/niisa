@@ -10,7 +10,7 @@ A browser view of models for people. It shows what an agent sees through the sam
 | A person with a models folder | `niisa ui ~/.local/niisa/models --models --open` | Pick the model at the top. |
 | Running an agent's server too | `niisa serve DIR --ui 8765` (with `--socket`, `--models` as usual) | The link is printed to stderr; `--ui-url-file PATH` writes it to a file. |
 | Using Claude Desktop with `scripts/niisa-desktop` | nothing: the launcher's shared server serves it | Open the link in `~/.local/niisa/ui.url`. Its token is kept in `~/.local/niisa/ui.token`, so the link stays the same across restarts (delete the file for a new one). |
-| Using the preview container | nothing: the container serves it on the host's port 8765 | `docker exec niisa cat /data/ui.url`, open that link. |
+| Using the container | nothing: the container serves it on the host's port 8765 | `docker exec niisa cat /data/ui.url`, open that link. |
 | An agent | tell the person how to open it (the row above that fits) | It only changes a model when the person imports a file or reloads; reload is refused while a sandbox is open. |
 
 Only one process may hold a model's engine directory. So to see a model an agent is using, open the UI of the agent's server (`--ui`) rather than starting `niisa ui` on the same directory.

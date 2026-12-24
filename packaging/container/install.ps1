@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Install the niisa preview on Windows (Docker Desktop): load the image for this machine, start
+# Install the niisa container on Windows (Docker Desktop): load the image for this machine, start
 # the container (models kept in the Docker volume niisa-data), and print how to connect an MCP
 # client. Run from the unpacked bundle: powershell -ExecutionPolicy Bypass -File install.ps1
 # Running it again updates the image and keeps the models.

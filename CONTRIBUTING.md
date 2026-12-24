@@ -1,6 +1,6 @@
 # Contributing to niisa
 
-**Outside contributions are not accepted yet.** niisa is a pre-release maintained by one person, and code from others can be accepted only once a contributor licence agreement is in place. Please don't open pull requests: they will be closed without review.
+**Outside contributions are not accepted yet.** niisa is an early release maintained by one person, and code from others can be accepted only once a contributor licence agreement is in place. Please don't open pull requests: they will be closed without review.
 
 You are welcome to report bugs and rough edges in issues, and to share ideas in Discussions. By doing so you do not grant any rights in code.
 
