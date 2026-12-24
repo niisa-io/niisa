@@ -1,0 +1,385 @@
+element,attribute,value
+All Periods,Code,ALL
+All Periods,Short Name,All
+FY26,Code,FY26
+FY26,Short Name,FY26
+FY26,Next,FY27
+FY26,Start Date,2025-07-01
+FY26,End Date,2026-06-30
+FY26,Days,365
+FY26,Fiscal Year,FY26
+FY27,Code,FY27
+FY27,Short Name,FY27
+FY27,Prior,FY26
+FY27,Start Date,2026-07-01
+FY27,End Date,2027-06-30
+FY27,Days,365
+FY27,Fiscal Year,FY27
+Q1 FY26,Code,FY26-Q1
+Q1 FY26,Short Name,Q1
+Q1 FY26,Next,Q2 FY26
+Q1 FY26,Start Date,2025-07-01
+Q1 FY26,End Date,2025-09-30
+Q1 FY26,Days,92
+Q1 FY26,Fiscal Quarter,Q1
+Q1 FY26,Fiscal Year,FY26
+Q2 FY26,Code,FY26-Q2
+Q2 FY26,Short Name,Q2
+Q2 FY26,Prior,Q1 FY26
+Q2 FY26,Next,Q3 FY26
+Q2 FY26,Start Date,2025-10-01
+Q2 FY26,End Date,2025-12-31
+Q2 FY26,Days,92
+Q2 FY26,Fiscal Quarter,Q2
+Q2 FY26,Fiscal Year,FY26
+Q3 FY26,Code,FY26-Q3
+Q3 FY26,Short Name,Q3
+Q3 FY26,Prior,Q2 FY26
+Q3 FY26,Next,Q4 FY26
+Q3 FY26,Start Date,2026-01-01
+Q3 FY26,End Date,2026-03-31
+Q3 FY26,Days,90
+Q3 FY26,Fiscal Quarter,Q3
+Q3 FY26,Fiscal Year,FY26
+Q4 FY26,Code,FY26-Q4
+Q4 FY26,Short Name,Q4
+Q4 FY26,Prior,Q3 FY26
+Q4 FY26,Next,Q1 FY27
+Q4 FY26,Start Date,2026-04-01
+Q4 FY26,End Date,2026-06-30
+Q4 FY26,Days,91
+Q4 FY26,Fiscal Quarter,Q4
+Q4 FY26,Fiscal Year,FY26
+Jul-25,Code,2025-07
+Jul-25,Short Name,Jul
+Jul-25,Next,Aug-25
+Jul-25,Start Date,2025-07-01
+Jul-25,End Date,2025-07-31
+Jul-25,Days,31
+Jul-25,Period Index,1
+Jul-25,Month Number,7
+Jul-25,Fiscal Month,1
+Jul-25,Fiscal Quarter,Q1
+Jul-25,Fiscal Year,FY26
+Aug-25,Code,2025-08
+Aug-25,Short Name,Aug
+Aug-25,Prior,Jul-25
+Aug-25,Next,Sep-25
+Aug-25,Start Date,2025-08-01
+Aug-25,End Date,2025-08-31
+Aug-25,Days,31
+Aug-25,Period Index,2
+Aug-25,Month Number,8
+Aug-25,Fiscal Month,2
+Aug-25,Fiscal Quarter,Q1
+Aug-25,Fiscal Year,FY26
+Sep-25,Code,2025-09
+Sep-25,Short Name,Sep
+Sep-25,Prior,Aug-25
+Sep-25,Next,Oct-25
+Sep-25,Start Date,2025-09-01
+Sep-25,End Date,2025-09-30
+Sep-25,Days,30
+Sep-25,Period Index,3
+Sep-25,Month Number,9
+Sep-25,Fiscal Month,3
+Sep-25,Fiscal Quarter,Q1
+Sep-25,Fiscal Year,FY26
+Oct-25,Code,2025-10
+Oct-25,Short Name,Oct
+Oct-25,Prior,Sep-25
+Oct-25,Next,Nov-25
+Oct-25,Start Date,2025-10-01
+Oct-25,End Date,2025-10-31
+Oct-25,Days,31
+Oct-25,Period Index,4
+Oct-25,Month Number,10
+Oct-25,Fiscal Month,4
+Oct-25,Fiscal Quarter,Q2
+Oct-25,Fiscal Year,FY26
+Nov-25,Code,2025-11
+Nov-25,Short Name,Nov
+Nov-25,Prior,Oct-25
+Nov-25,Next,Dec-25
+Nov-25,Start Date,2025-11-01
+Nov-25,End Date,2025-11-30
+Nov-25,Days,30
+Nov-25,Period Index,5
+Nov-25,Month Number,11
+Nov-25,Fiscal Month,5
+Nov-25,Fiscal Quarter,Q2
+Nov-25,Fiscal Year,FY26
+Dec-25,Code,2025-12
+Dec-25,Short Name,Dec
+Dec-25,Prior,Nov-25
+Dec-25,Next,Jan-26
+Dec-25,Start Date,2025-12-01
+Dec-25,End Date,2025-12-31
+Dec-25,Days,31
+Dec-25,Period Index,6
+Dec-25,Month Number,12
+Dec-25,Fiscal Month,6
+Dec-25,Fiscal Quarter,Q2
+Dec-25,Fiscal Year,FY26
+Jan-26,Code,2026-01
+Jan-26,Short Name,Jan
+Jan-26,Prior,Dec-25
+Jan-26,Next,Feb-26
+Jan-26,Start Date,2026-01-01
+Jan-26,End Date,2026-01-31
+Jan-26,Days,31
+Jan-26,Period Index,7
+Jan-26,Month Number,1
+Jan-26,Fiscal Month,7
+Jan-26,Fiscal Quarter,Q3
+Jan-26,Fiscal Year,FY26
+Feb-26,Code,2026-02
+Feb-26,Short Name,Feb
+Feb-26,Prior,Jan-26
+Feb-26,Next,Mar-26
+Feb-26,Start Date,2026-02-01
+Feb-26,End Date,2026-02-28
+Feb-26,Days,28
+Feb-26,Period Index,8
+Feb-26,Month Number,2
+Feb-26,Fiscal Month,8
+Feb-26,Fiscal Quarter,Q3
+Feb-26,Fiscal Year,FY26
+Mar-26,Code,2026-03
+Mar-26,Short Name,Mar
+Mar-26,Prior,Feb-26
+Mar-26,Next,Apr-26
+Mar-26,Start Date,2026-03-01
+Mar-26,End Date,2026-03-31
+Mar-26,Days,31
+Mar-26,Period Index,9
+Mar-26,Month Number,3
+Mar-26,Fiscal Month,9
+Mar-26,Fiscal Quarter,Q3
+Mar-26,Fiscal Year,FY26
+Apr-26,Code,2026-04
+Apr-26,Short Name,Apr
+Apr-26,Prior,Mar-26
+Apr-26,Next,May-26
+Apr-26,Start Date,2026-04-01
+Apr-26,End Date,2026-04-30
+Apr-26,Days,30
+Apr-26,Period Index,10
+Apr-26,Month Number,4
+Apr-26,Fiscal Month,10
+Apr-26,Fiscal Quarter,Q4
+Apr-26,Fiscal Year,FY26
+May-26,Code,2026-05
+May-26,Short Name,May
+May-26,Prior,Apr-26
+May-26,Next,Jun-26
+May-26,Start Date,2026-05-01
+May-26,End Date,2026-05-31
+May-26,Days,31
+May-26,Period Index,11
+May-26,Month Number,5
+May-26,Fiscal Month,11
+May-26,Fiscal Quarter,Q4
+May-26,Fiscal Year,FY26
+Jun-26,Code,2026-06
+Jun-26,Short Name,Jun
+Jun-26,Prior,May-26
+Jun-26,Next,Jul-26
+Jun-26,Start Date,2026-06-01
+Jun-26,End Date,2026-06-30
+Jun-26,Days,30
+Jun-26,Period Index,12
+Jun-26,Month Number,6
+Jun-26,Fiscal Month,12
+Jun-26,Fiscal Quarter,Q4
+Jun-26,Fiscal Year,FY26
+Q1 FY27,Code,FY27-Q1
+Q1 FY27,Short Name,Q1
+Q1 FY27,Prior,Q4 FY26
+Q1 FY27,Next,Q2 FY27
+Q1 FY27,Start Date,2026-07-01
+Q1 FY27,End Date,2026-09-30
+Q1 FY27,Days,92
+Q1 FY27,Fiscal Quarter,Q1
+Q1 FY27,Fiscal Year,FY27
+Q2 FY27,Code,FY27-Q2
+Q2 FY27,Short Name,Q2
+Q2 FY27,Prior,Q1 FY27
+Q2 FY27,Next,Q3 FY27
+Q2 FY27,Start Date,2026-10-01
+Q2 FY27,End Date,2026-12-31
+Q2 FY27,Days,92
+Q2 FY27,Fiscal Quarter,Q2
+Q2 FY27,Fiscal Year,FY27
+Q3 FY27,Code,FY27-Q3
+Q3 FY27,Short Name,Q3
+Q3 FY27,Prior,Q2 FY27
+Q3 FY27,Next,Q4 FY27
+Q3 FY27,Start Date,2027-01-01
+Q3 FY27,End Date,2027-03-31
+Q3 FY27,Days,90
+Q3 FY27,Fiscal Quarter,Q3
+Q3 FY27,Fiscal Year,FY27
+Q4 FY27,Code,FY27-Q4
+Q4 FY27,Short Name,Q4
+Q4 FY27,Prior,Q3 FY27
+Q4 FY27,Start Date,2027-04-01
+Q4 FY27,End Date,2027-06-30
+Q4 FY27,Days,91
+Q4 FY27,Fiscal Quarter,Q4
+Q4 FY27,Fiscal Year,FY27
+Jul-26,Code,2026-07
+Jul-26,Short Name,Jul
+Jul-26,Prior,Jun-26
+Jul-26,Next,Aug-26
+Jul-26,Same Month Last Year,Jul-25
+Jul-26,Start Date,2026-07-01
+Jul-26,End Date,2026-07-31
+Jul-26,Days,31
+Jul-26,Period Index,13
+Jul-26,Month Number,7
+Jul-26,Fiscal Month,1
+Jul-26,Fiscal Quarter,Q1
+Jul-26,Fiscal Year,FY27
+Aug-26,Code,2026-08
+Aug-26,Short Name,Aug
+Aug-26,Prior,Jul-26
+Aug-26,Next,Sep-26
+Aug-26,Same Month Last Year,Aug-25
+Aug-26,Start Date,2026-08-01
+Aug-26,End Date,2026-08-31
+Aug-26,Days,31
+Aug-26,Period Index,14
+Aug-26,Month Number,8
+Aug-26,Fiscal Month,2
+Aug-26,Fiscal Quarter,Q1
+Aug-26,Fiscal Year,FY27
+Sep-26,Code,2026-09
+Sep-26,Short Name,Sep
+Sep-26,Prior,Aug-26
+Sep-26,Next,Oct-26
+Sep-26,Same Month Last Year,Sep-25
+Sep-26,Start Date,2026-09-01
+Sep-26,End Date,2026-09-30
+Sep-26,Days,30
+Sep-26,Period Index,15
+Sep-26,Month Number,9
+Sep-26,Fiscal Month,3
+Sep-26,Fiscal Quarter,Q1
+Sep-26,Fiscal Year,FY27
+Oct-26,Code,2026-10
+Oct-26,Short Name,Oct
+Oct-26,Prior,Sep-26
+Oct-26,Next,Nov-26
+Oct-26,Same Month Last Year,Oct-25
+Oct-26,Start Date,2026-10-01
+Oct-26,End Date,2026-10-31
+Oct-26,Days,31
+Oct-26,Period Index,16
+Oct-26,Month Number,10
+Oct-26,Fiscal Month,4
+Oct-26,Fiscal Quarter,Q2
+Oct-26,Fiscal Year,FY27
+Nov-26,Code,2026-11
+Nov-26,Short Name,Nov
+Nov-26,Prior,Oct-26
+Nov-26,Next,Dec-26
+Nov-26,Same Month Last Year,Nov-25
+Nov-26,Start Date,2026-11-01
+Nov-26,End Date,2026-11-30
+Nov-26,Days,30
+Nov-26,Period Index,17
+Nov-26,Month Number,11
+Nov-26,Fiscal Month,5
+Nov-26,Fiscal Quarter,Q2
+Nov-26,Fiscal Year,FY27
+Dec-26,Code,2026-12
+Dec-26,Short Name,Dec
+Dec-26,Prior,Nov-26
+Dec-26,Next,Jan-27
+Dec-26,Same Month Last Year,Dec-25
+Dec-26,Start Date,2026-12-01
+Dec-26,End Date,2026-12-31
+Dec-26,Days,31
+Dec-26,Period Index,18
+Dec-26,Month Number,12
+Dec-26,Fiscal Month,6
+Dec-26,Fiscal Quarter,Q2
+Dec-26,Fiscal Year,FY27
+Jan-27,Code,2027-01
+Jan-27,Short Name,Jan
+Jan-27,Prior,Dec-26
+Jan-27,Next,Feb-27
+Jan-27,Same Month Last Year,Jan-26
+Jan-27,Start Date,2027-01-01
+Jan-27,End Date,2027-01-31
+Jan-27,Days,31
+Jan-27,Period Index,19
+Jan-27,Month Number,1
+Jan-27,Fiscal Month,7
+Jan-27,Fiscal Quarter,Q3
+Jan-27,Fiscal Year,FY27
+Feb-27,Code,2027-02
+Feb-27,Short Name,Feb
+Feb-27,Prior,Jan-27
+Feb-27,Next,Mar-27
+Feb-27,Same Month Last Year,Feb-26
+Feb-27,Start Date,2027-02-01
+Feb-27,End Date,2027-02-28
+Feb-27,Days,28
+Feb-27,Period Index,20
+Feb-27,Month Number,2
+Feb-27,Fiscal Month,8
+Feb-27,Fiscal Quarter,Q3
+Feb-27,Fiscal Year,FY27
+Mar-27,Code,2027-03
+Mar-27,Short Name,Mar
+Mar-27,Prior,Feb-27
+Mar-27,Next,Apr-27
+Mar-27,Same Month Last Year,Mar-26
+Mar-27,Start Date,2027-03-01
+Mar-27,End Date,2027-03-31
+Mar-27,Days,31
+Mar-27,Period Index,21
+Mar-27,Month Number,3
+Mar-27,Fiscal Month,9
+Mar-27,Fiscal Quarter,Q3
+Mar-27,Fiscal Year,FY27
+Apr-27,Code,2027-04
+Apr-27,Short Name,Apr
+Apr-27,Prior,Mar-27
+Apr-27,Next,May-27
+Apr-27,Same Month Last Year,Apr-26
+Apr-27,Start Date,2027-04-01
+Apr-27,End Date,2027-04-30
+Apr-27,Days,30
+Apr-27,Period Index,22
+Apr-27,Month Number,4
+Apr-27,Fiscal Month,10
+Apr-27,Fiscal Quarter,Q4
+Apr-27,Fiscal Year,FY27
+May-27,Code,2027-05
+May-27,Short Name,May
+May-27,Prior,Apr-27
+May-27,Next,Jun-27
+May-27,Same Month Last Year,May-26
+May-27,Start Date,2027-05-01
+May-27,End Date,2027-05-31
+May-27,Days,31
+May-27,Period Index,23
+May-27,Month Number,5
+May-27,Fiscal Month,11
+May-27,Fiscal Quarter,Q4
+May-27,Fiscal Year,FY27
+Jun-27,Code,2027-06
+Jun-27,Short Name,Jun
+Jun-27,Prior,May-27
+Jun-27,Same Month Last Year,Jun-26
+Jun-27,Start Date,2027-06-01
+Jun-27,End Date,2027-06-30
+Jun-27,Days,30
+Jun-27,Period Index,24
+Jun-27,Month Number,6
+Jun-27,Fiscal Month,12
+Jun-27,Fiscal Quarter,Q4
+Jun-27,Fiscal Year,FY27

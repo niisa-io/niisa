@@ -1,0 +1,99 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-only
+# Claude Desktop launcher. niisa-desktop serves every model in ~/.local/niisa/models (each a
+# folder holding engine/; create_model adds more); niisa-desktop MODEL serves that one alone.
+# Desktop starts a copy per session, but only one process may hold a model's engine directory.
+# So one shared server holds them, in the background, on a Unix socket, and every copy passes its
+# session through (niisa connect). The first copy starts the server; a newer niisa binary
+# replaces it; sessions closing leave it running. The folder's server also serves Niisa Explorer
+# for people: open the link in ~/.local/niisa/ui.url. Its token is fixed, kept in
+# ~/.local/niisa/ui.token (readable by you only), so the link and a browser that remembers the
+# token keep working across restarts and upgrades; delete the file to get a new token.
+BIN="${NIISA_BIN:-$HOME/.local/niisa/bin/niisa}"
+FOLDER="${NIISA_MODELS:-$HOME/.local/niisa/models}"
+MODEL="$1"
+if [ -n "$MODEL" ]; then
+  ENGINE="$FOLDER/$MODEL/engine"
+  SOCK="$ENGINE/niisa.sock"
+else
+  SOCK="$FOLDER/niisa.sock"
+fi
+LOG="$HOME/.local/niisa/desktop-launcher.log"
+# Niisa Control (niisa control install) owns the folder's server: it starts it in a session of its
+# own with the settings in ~/.local/niisa/control.json, shows its status and logs, and the person
+# restarts it there when a newer build is installed. This launcher then only starts it when it is
+# not running (through niisa control start, so a Desktop session that ends or times out cannot
+# take it down) and connects.
+CONTROLLED=""
+if [ -z "$MODEL" ] && [ -z "$NIISA_MODELS" ] && [ -f "$HOME/Library/LaunchAgents/io.niisa.control.plist" ]; then
+  CONTROLLED=1
+fi
+TOKEN_FILE="${NIISA_UI_TOKEN_FILE:-$HOME/.local/niisa/ui.token}"
+note() { echo "$(date '+%F %T') ${MODEL:-models} pid=$$ $*" >> "$LOG"; }
+
+# The processes holding the models this launcher serves.
+holders() {
+  if [ -n "$MODEL" ]; then
+    /usr/sbin/lsof -t "$ENGINE/niisa.lock" 2>/dev/null
+  else
+    for f in "$FOLDER"/*/engine/niisa.lock; do
+      [ -e "$f" ] && /usr/sbin/lsof -t "$f" 2>/dev/null
+    done | sort -u
+  fi
+}
+
+stop_holders() {
+  for pid in $(holders); do
+    note "stopping pid=$pid ($1)"
+    kill -TERM "$pid" 2>/dev/null
+  done
+  i=0
+  while [ $i -lt 100 ] && [ -n "$(holders)" ]; do sleep 0.1; i=$((i + 1)); done
+}
+
+if "$BIN" connect "$SOCK" --probe; then
+  if [ -z "$CONTROLLED" ] && [ "$BIN" -nt "$SOCK" ]; then
+    stop_holders "older binary"
+  fi
+elif [ -n "$CONTROLLED" ]; then
+  : # Niisa Control decides what runs
+else
+  # No shared server on this socket: stop servers that hold these models some other way (an
+  # older launcher's stdio server, or one model's server when serving the folder).
+  for pid in $(holders); do
+    args=$(ps -o args= -p "$pid")
+    if [ -n "$MODEL" ]; then
+      echo "$args" | grep -q -- '--socket' || stop_holders "stdio server"
+    else
+      echo "$args" | grep -q -- '--models' || stop_holders "a server for one model"
+    fi
+  done
+fi
+if [ -n "$CONTROLLED" ] && ! "$BIN" connect "$SOCK" --probe; then
+  note "starting shared server through niisa control"
+  "$BIN" control start </dev/null >/dev/null 2>>"$LOG" &
+elif ! "$BIN" connect "$SOCK" --probe; then
+  note "starting shared server"
+  # If another copy starts one at the same moment, the locks let one win; both connect to it.
+  if [ -n "$MODEL" ]; then
+    "$BIN" serve "$ENGINE" --socket "$SOCK" --log-level debug </dev/null >/dev/null 2>>"$LOG" &
+  else
+    mkdir -p "$FOLDER"
+    # The Explorer's token: made once (keeping the one in an existing ui.url, so today's link
+    # stays valid), then reused by every server this launcher starts.
+    if [ ! -s "$TOKEN_FILE" ]; then
+      ( umask 077
+        old=$(sed -n 's/.*[?&]token=\([0-9A-Za-z]\{16,\}\).*/\1/p' "$HOME/.local/niisa/ui.url" 2>/dev/null | head -n 1)
+        [ -n "$old" ] || old=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+        printf '%s\n' "$old" > "$TOKEN_FILE" )
+      note "made the Explorer token file"
+    fi
+    NIISA_UI_TOKEN=$(head -n 1 "$TOKEN_FILE" | tr -d ' \r\n')
+    export NIISA_UI_TOKEN
+    # With Niisa Explorer on 127.0.0.1:${NIISA_UI_PORT:-8765}: its link is in ~/.local/niisa/ui.url.
+    "$BIN" serve "$FOLDER" --models --socket "$SOCK" --log-level debug --ui "${NIISA_UI_PORT:-8765}" \
+      --ui-url-file "$HOME/.local/niisa/ui.url" --ui-token-file "$TOKEN_FILE" </dev/null >/dev/null 2>>"$LOG" &
+  fi
+fi
+note "connecting"
+exec "$BIN" connect "$SOCK" --wait 120

@@ -1,0 +1,1837 @@
+{
+ "protocol_versions": [
+  "2025-06-18",
+  "2025-03-26",
+  "2024-11-05"
+ ],
+ "server_info": {
+  "name": "niisa",
+  "version": "0.1.0"
+ },
+ "instructions": "niisa is a planning engine for AI agents: multidimensional models (cubes of cells over dimensions with hierarchies and rules) that agents read, change in sandboxes and commit. New here: call guide first (no topic). Before building or changing a model call guide with topic design (and rules, building); before large loads, performance; before working with other agents, swarm. Then describe_model. Cells are {dimension: element}; dimensions left out default to their top element. Read with read_slice (a bounded grid) or read_cells (exact cells). Change numbers only inside a sandbox: create_sandbox, write_cells (spreads can follow another slice's shape with shape_from, and mode 'add' adds on top), diff_sandbox, commit_sandbox (validates itself). Roll back a commit with create_sandbox revert_version. Use explain_cell to see why a cell has its value. Prefer one write_cells call with a spread over many single-cell writes, and batch for several calls in one. In lists of cells, the dimensions every cell shares are given once, in fixed. A server can hold several models: every tool takes model (by default the only one); describe_model without model lists them, and create_model makes one. Structure tools (save_subset, save_rule, set_metadata, add_*, apply_model_document, undo_structure) work in a sandbox; commit_sandbox makes their changes part of the model. write_cells and copy_slice without sandbox write and commit in one step. op_id, where a tool takes one, makes a retry safe.",
+ "tools": [
+  {
+   "name": "guide",
+   "description": "How to use niisa well, by topic: start: What niisa is, how a model is organised, and the first calls to make. Read this first.; design: Designing a model that is fast and well made: dimensions, attributes, cubes, cell types, versions, links.; rules: Rules: the three levels, which results are stored, reading other cubes, lookups, and finding why a number is wrong.; performance: What is fast and what is costly, with measured numbers, and how an agent keeps its calls cheap.; building: Building a model through tools alone, step by step, and loading its data in bulk.; swarm: Several agents on one model: roles, briefs, slices, sandboxes, tokens and rights, and reviewing work. Call it without topic first; any connected session may.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "topic": {
+      "type": "string",
+      "enum": [
+       "start",
+       "design",
+       "rules",
+       "performance",
+       "building",
+       "swarm"
+      ]
+     }
+    },
+    "required": []
+   }
+  },
+  {
+   "name": "describe_model",
+   "description": "Cubes, dimensions with their hierarchies, typed measures, rules, open sandboxes and conventions. Call this first. Pass sandbox to see a sandbox's structure. cube or dimension describes only that part (a dimension with its outline up to 500 elements); document: true gives the model document (format 1) it compiles from in place of the summary.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "sandbox": {
+      "type": "string"
+     },
+     "document": {
+      "type": "boolean"
+     },
+     "cube": {
+      "type": "string"
+     },
+     "dimension": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": []
+   }
+  },
+  {
+   "name": "search_elements",
+   "description": "Find elements by name or alias (partial, case-insensitive), with parents and close matches. Pass sandbox to search a sandbox's structure.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string"
+     },
+     "dimension": {
+      "type": "string"
+     },
+     "limit": {
+      "type": "integer",
+      "default": 20
+     },
+     "sandbox": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "query"
+    ]
+   }
+  },
+  {
+   "name": "list_functions",
+   "description": "The functions and operators rules can use: how to write each, its arguments, what it does and an example.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": []
+   }
+  },
+  {
+   "name": "read_slice",
+   "description": "A grid: one dimension on rows, optionally one on columns, the rest fixed by filter. An axis is {dimension, parent or subset (e.g. \"#_Leaves\"), leaves: true for every leaf under parent, where: attribute filter e.g. {\"Region\": \"APAC\", \"Headcount\": {\">\": 10}}, operators =, !=, in, contains (text, ignoring case), <, <=, >, >=}. Empty rows are left out. top N keeps the largest rows; compare_with adds a comparison and variance column.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "cube": {
+      "type": "string"
+     },
+     "rows": {
+      "type": "object",
+      "properties": {
+       "dimension": {
+        "type": "string"
+       },
+       "parent": {
+        "type": "string"
+       },
+       "leaves": {
+        "type": "boolean"
+       },
+       "subset": {
+        "type": "string"
+       },
+       "where": {
+        "type": "object"
+       }
+      },
+      "required": [
+       "dimension"
+      ]
+     },
+     "columns": {
+      "type": "object",
+      "properties": {
+       "dimension": {
+        "type": "string"
+       },
+       "parent": {
+        "type": "string"
+       },
+       "leaves": {
+        "type": "boolean"
+       },
+       "subset": {
+        "type": "string"
+       },
+       "where": {
+        "type": "object"
+       }
+      },
+      "required": [
+       "dimension"
+      ]
+     },
+     "filter": {
+      "type": "object"
+     },
+     "compare_with": {
+      "type": "object"
+     },
+     "top": {
+      "type": "integer"
+     },
+     "include_empty": {
+      "type": "boolean"
+     },
+     "limit": {
+      "type": "integer",
+      "default": 25
+     },
+     "sandbox": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "cube",
+     "rows"
+    ]
+   }
+  },
+  {
+   "name": "read_cells",
+   "description": "Read up to 500 cells, totals or leaves. Pass sandbox to read a sandbox.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "cube": {
+      "type": "string"
+     },
+     "cells": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      }
+     },
+     "sandbox": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "cube",
+     "cells"
+    ]
+   }
+  },
+  {
+   "name": "create_sandbox",
+   "description": "Start a private sandbox: from the base, from_sandbox (copies its writes), revert_version N (undoes commit N alone: what it changed, added or deleted; commit it to roll back), or restore_version N (the whole model as it was at version N, 0 = as loaded; commit it to go back, as a new version). Any tool's sandbox, from_sandbox or against takes the sandbox's id or, while no other open sandbox has it, its name. A deleted object comes back under its name; if something made since holds it, rename_to gives it another, e.g. {\"Orders\": \"Orders 2026\"}.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "from_sandbox": {
+      "type": "string"
+     },
+     "revert_version": {
+      "type": "integer"
+     },
+     "rename_to": {
+      "type": "object"
+     },
+     "restore_version": {
+      "type": "integer"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": []
+   }
+  },
+  {
+   "name": "write_cells",
+   "description": "Write values (decimal strings; \"\" or \"0\" clears; text cells take a string, mode set only). Leaves take the value. A total needs spread: proportional (follows its inputs, or another slice's with shape_from, e.g. {\"Time\": \"FY2025\"}), equal, repeat (each leaf takes the value itself) or last_pattern. A spread fills at most settings.max_new_spread_cells empty cells. mode set, add (on top) or scale (multiply, e.g. \"0.97\"). All cells are checked before any is written.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "sandbox": {
+      "type": "string"
+     },
+     "cube": {
+      "type": "string"
+     },
+     "cells": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "cell": {
+         "type": "object"
+        },
+        "value": {
+         "type": [
+          "string",
+          "number"
+         ]
+        }
+       },
+       "required": [
+        "cell",
+        "value"
+       ]
+      }
+     },
+     "op_id": {
+      "type": "string"
+     },
+     "spread": {
+      "type": "string",
+      "enum": [
+       "proportional",
+       "equal",
+       "repeat",
+       "last_pattern"
+      ]
+     },
+     "mode": {
+      "type": "string",
+      "enum": [
+       "set",
+       "add",
+       "scale"
+      ],
+      "default": "set"
+     },
+     "shape_from": {
+      "type": "object"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "cube",
+     "cells"
+    ]
+   }
+  },
+  {
+   "name": "diff_sandbox",
+   "description": "Input cells a sandbox changed, base changes since it branched, and conflicts. Pass cells to compare totals, e.g. EBITDA. Number cells a revert or restore brought back past a removed dimension are counted (brought_back), not listed; so are the cells a remove with keep sum made (summed).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "sandbox": {
+      "type": "string"
+     },
+     "against": {
+      "type": "string",
+      "description": "Another sandbox (default: the base)."
+     },
+     "cube": {
+      "type": "string"
+     },
+     "cells": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      }
+     },
+     "limit": {
+      "type": "integer",
+      "default": 50
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "sandbox"
+    ]
+   }
+  },
+  {
+   "name": "refresh_sandbox",
+   "description": "Rebase a sandbox onto the latest base, keeping its writes; reports cells both changed.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "sandbox": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "sandbox"
+    ]
+   }
+  },
+  {
+   "name": "validate_sandbox",
+   "description": "Check a sandbox without committing (commit_sandbox runs the same checks).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "sandbox": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "sandbox"
+    ]
+   }
+  },
+  {
+   "name": "commit_sandbox",
+   "description": "Validate and apply a sandbox to the base, then close it. Returns the new version. A sandbox whose refresh found that its values replace changes other commits made since it branched commits only with keep_mine: true.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "sandbox": {
+      "type": "string"
+     },
+     "keep_mine": {
+      "type": "boolean",
+      "description": "Replace the other commits' changes a refresh found (default false: refused, naming them)."
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "sandbox"
+    ]
+   }
+  },
+  {
+   "name": "discard_sandbox",
+   "description": "Drop a sandbox and its writes.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "sandbox": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "sandbox"
+    ]
+   }
+  },
+  {
+   "name": "explain_cell",
+   "description": "Why a cell has its value: its input, its rule and inputs, or the leaves that sum to it, plus its change history. trace: true also follows the chain of calculated cells back (the first calculated cell each rule reads) and says where it stops: a division by empty, an empty lookup in another cube, or only inputs.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "cube": {
+      "type": "string"
+     },
+     "cell": {
+      "type": "object"
+     },
+     "sandbox": {
+      "type": "string"
+     },
+     "trace": {
+      "type": "boolean",
+      "default": false
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "cube",
+     "cell"
+    ]
+   }
+  },
+  {
+   "name": "drill_through",
+   "description": "Input leaf cells under a cell, largest first.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "cube": {
+      "type": "string"
+     },
+     "cell": {
+      "type": "object"
+     },
+     "sandbox": {
+      "type": "string"
+     },
+     "limit": {
+      "type": "integer",
+      "default": 20
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "cube",
+     "cell"
+    ]
+   }
+  },
+  {
+   "name": "save_subset",
+   "description": "Create, replace or delete (delete: true) a named subset of a dimension. definition: optional stages applied in order: hierarchy {\"below\": \"Group\", \"leaves\": true} (or above, depth, totals, level), text {\"regex\": \"^AU\"} (names, or \"on\": an attribute), where {\"Region\": \"APAC\"}, data {\"cube\": ..., \"cell\": {...}, \"top\": 10}, picklist {\"elements\": [\"A\", \"B\"], \"mode\": \"only\"} (or add_front, add_end), sort {\"by\": \"name\"}. A fixed list of members is {\"picklist\": {\"elements\": [...], \"mode\": \"only\"}}; a total and its leaves is {\"hierarchy\": {\"below\": \"FY27\", \"leaves\": true}} plus the total in a picklist with add_front. scope shared (default) or private.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "sandbox": {
+      "type": "string"
+     },
+     "dimension": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "definition": {
+      "type": "object"
+     },
+     "delete": {
+      "type": "boolean"
+     },
+     "op_id": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "dimension",
+     "name"
+    ]
+   }
+  },
+  {
+   "name": "save_rule",
+   "description": "Add, replace, move or delete a cube's rule: rule is \"rule <name> for leaves|totals|all: <target> = <expression>\" or {\"rule\": ..., \"description\": ...}; an existing name replaces that rule in place, a new one goes last or before the rule named by before; name with delete: true deletes. Refused if a rule would calculate a cell holding an input. Functions: allocate, min, max, abs, if, isempty, ifempty, round, isleaf, level, isancestor, days, overlap, avgleaves, countleaves, lastleaf; operators: + - * / = <> < <= > >= and or not ^. A branch of if may be stet (the cell takes typed input there); input([X]) reads the typed value under a rule cell. attr(Dim, \"Attribute\") reads the cell's attribute (a date attribute as a day number); date(\"2025-11-13\") is a day number. A reference can look up an element per cell: FX![Rate, Currency:attr(Entity, \"Currency\")], Dim:parent(Dim), or Period:prev(Period) (prev/next, n steps optional), so [Opening] = [Closing, Period:prev(Period)] rolls a balance forward. A target can list elements: [Budget, Product:{P1, P2}, Value].",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "sandbox": {
+      "type": "string"
+     },
+     "cube": {
+      "type": "string"
+     },
+     "rule": {
+      "type": [
+       "string",
+       "object"
+      ]
+     },
+     "before": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "delete": {
+      "type": "boolean"
+     },
+     "op_id": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "cube"
+    ]
+   }
+  },
+  {
+   "name": "set_metadata",
+   "description": "Change labels and settings: with no target the model's description and settings; with dimension (and element or attribute) or cube, its description; a dimension's default element and display_alias; a dimension's closed_through, the last element whose data is complete (e.g. Month \"Nov-26\": reads that also cover later elements say so); an element's unit; aliases adds names for an element. \"\" clears. type (an element) and default_type (a cube) change cell types, e.g. fixed(2) to fixed(4): values are kept; a narrower type is refused where values have more decimals unless round is true. Numbers becoming text keep their text; text becoming a number must read as one, unless clear is true (the rest are cleared). An element's type sets cell types only in cubes whose type_dimensions list its dimension: type_dimensions (a cube) sets that list, e.g. [\"Measure\"], and the cube's cells retype the same way.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "sandbox": {
+      "type": "string"
+     },
+     "dimension": {
+      "type": "string"
+     },
+     "element": {
+      "type": "string"
+     },
+     "attribute": {
+      "type": "string"
+     },
+     "cube": {
+      "type": "string"
+     },
+     "description": {
+      "type": "string"
+     },
+     "unit": {
+      "type": "string"
+     },
+     "default": {
+      "type": "string"
+     },
+     "display_alias": {
+      "type": "string"
+     },
+     "closed_through": {
+      "type": "string"
+     },
+     "aliases": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "settings": {
+      "type": "object"
+     },
+     "type": {
+      "type": "string"
+     },
+     "default_type": {
+      "type": "string"
+     },
+     "type_dimensions": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "round": {
+      "type": "boolean"
+     },
+     "clear": {
+      "type": "boolean"
+     },
+     "op_id": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": []
+   }
+  },
+  {
+   "name": "add_elements",
+   "description": "Add elements as outline lines (two spaces per level; '-', '~' or '*w ' weight prefixes): under an existing total (after one of its children), as a new hierarchy (hierarchy names it), or standalone leaves. metadata: a type, unit, description or aliases per new element, e.g. {\"Headcount\": {\"type\": \"fixed(1)\"}}. under may be a leaf, which becomes a total: its inputs move to move_to (one of the new children) or are cleared with clear: true; rules_area_changed lists the rules whose area moves with it (cells covered at each element, before and after).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "sandbox": {
+      "type": "string"
+     },
+     "dimension": {
+      "type": "string"
+     },
+     "elements": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "under": {
+      "type": "string"
+     },
+     "hierarchy": {
+      "type": "string"
+     },
+     "metadata": {
+      "type": "object"
+     },
+     "after": {
+      "type": "string"
+     },
+     "move_to": {
+      "type": "string"
+     },
+     "clear": {
+      "type": "boolean"
+     },
+     "op_id": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "dimension",
+     "elements"
+    ]
+   }
+  },
+  {
+   "name": "add_dimension",
+   "description": "Add a dimension, in a sandbox: a dimension object as the model format writes it, e.g. {\"name\": \"Product\", \"description\": \"What we sell\", \"hierarchies\": {\"Products\": [\"All Products\", \"  Widgets\"]}}. Give it a description, as here (set_metadata changes it later). add_cube puts it in a cube.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "sandbox": {
+      "type": "string"
+     },
+     "dimension": {
+      "type": "object"
+     },
+     "op_id": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "dimension"
+    ]
+   }
+  },
+  {
+   "name": "add_attribute",
+   "description": "Declare an attribute of a dimension, in a sandbox: kind text, alias, numeric (with type, e.g. \"fixed(0)\") or date (values \"2025-11-13\" or \"13 Nov 2025\"; rules read a day number). Give a description when the name does not say what it means (set_metadata changes it later). Many values: load_dimension with a column per attribute; a few: write_cells to '#_<Dimension>'.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "sandbox": {
+      "type": "string"
+     },
+     "dimension": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "text",
+       "alias",
+       "numeric",
+       "date"
+      ]
+     },
+     "type": {
+      "type": "string"
+     },
+     "description": {
+      "type": "string"
+     },
+     "op_id": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "dimension",
+     "name",
+     "kind"
+    ]
+   }
+  },
+  {
+   "name": "add_cube",
+   "description": "Add an empty cube, in a sandbox: a cube object as the model format writes it, e.g. {\"name\": \"Sales\", \"description\": \"Monthly sales by product\", \"dimensions\": [\"Product\", \"Time\", \"Measure\"], \"rules\": [...]}. Give it a description, as here (set_metadata changes it later).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "sandbox": {
+      "type": "string"
+     },
+     "cube": {
+      "type": "object"
+     },
+     "op_id": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "cube"
+    ]
+   }
+  },
+  {
+   "name": "restructure_cube",
+   "description": "Change a cube's dimensions, in a sandbox: steps applied in order. add: {\"add\": \"Currency\", \"at\": \"AUD\", \"position\": 2}: the cube's cells go to leaf at (default: where a read without the dimension looks, its first leaf at weight 1; a flat dimension's first element, which becomes its default); position places it in the order people see (default last). Other cubes' rules reading the cube get the dimension pinned so they read what they read (rules_rewritten). remove: {\"remove\": \"Version\", \"keep\": \"Budget\"}, in a call of its own: the cube keeps the cells on leaf keep and drops the rest (dimensions_removed counts them; a revert or restore_version past the commit brings them back); rules naming keep lose that item (rules_rewritten), and any other use of the dimension by rules or subsets refuses the step, listed. keep: \"sum\" (or keep left out) sums each cell over the dimension into the total a read without it looks at, by weight, as that total showed it (round: true rounds sums with more decimals than the cell holds; refused with text cells, with the sandbox's own writes to the cube, or where the dimension has no total); rules on the cube are worked out again on the sums, so a price times a quantity changes; diff_sandbox counts the cells made (summed). add and remove are refused while another model's link reads the cube. order: [{\"order\": [\"Version\", \"Month\", \"Product\"]}], every dimension once: what describe_model, export and the Explorer show; metadata only. Reverting puts the cube back.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "sandbox": {
+      "type": "string"
+     },
+     "cube": {
+      "type": "string"
+     },
+     "steps": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      }
+     },
+     "op_id": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "cube",
+     "steps"
+    ]
+   }
+  },
+  {
+   "name": "rename",
+   "description": "Rename an element, dimension, cube or attribute, in a sandbox. Everything that names it follows: outlines, metadata, subsets, links and rule texts (rewritten where they name it, as written otherwise); its data stays. Elements and attributes need their dimension. diff_sandbox lists the rewritten rules; reverting renames back.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "sandbox": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "element",
+       "dimension",
+       "cube",
+       "attribute"
+      ]
+     },
+     "from": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     },
+     "dimension": {
+      "type": "string"
+     },
+     "op_id": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "kind",
+     "from",
+     "to"
+    ]
+   }
+  },
+  {
+   "name": "move_element",
+   "description": "Move an element, with what is under it, in a sandbox: from one parent to another (from and to), reweight it where it is (from = to, with weight), put it under a further parent too (to only), or take it out of a parent (from only). before puts it before a child of to (else last). Its id and cells stay; totals_changed lists the totals whose make-up changes. Reverting moves it back. A to that is a leaf holding inputs becomes a total: they move to the element (move_to, the element's name; it must be a leaf) or are cleared with clear: true; where the element holds a value already the move is refused, the cells listed. The last child's move out of a total makes it a leaf: keep_value: true keeps the total's values as its inputs (values_kept counts them; cells a rule calculates are left to it). When a leaf becomes a total or the reverse, rules_area_changed lists the rules whose area moves with it (a rule for leaves now covers the new leaves, not the new total): check those rules.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "sandbox": {
+      "type": "string"
+     },
+     "dimension": {
+      "type": "string"
+     },
+     "element": {
+      "type": "string"
+     },
+     "from": {
+      "type": "string"
+     },
+     "to": {
+      "type": "string"
+     },
+     "weight": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "string"
+       }
+      ]
+     },
+     "before": {
+      "type": "string"
+     },
+     "op_id": {
+      "type": "string"
+     },
+     "move_to": {
+      "type": "string"
+     },
+     "clear": {
+      "type": "boolean"
+     },
+     "keep_value": {
+      "type": "boolean"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "dimension",
+     "element"
+    ]
+   }
+  },
+  {
+   "name": "delete_element",
+   "description": "Delete an element, in a sandbox. Refused while a rule, subset, link or the dimension's default names it (the error lists them), or when it is the dimension's last element. Its cells and attribute values are cleared (cells_cleared counts them) and its children stay; a hierarchy it tops goes, a total whose last child it was becomes a leaf; totals_changed lists the totals above it. Its name is free for a new element. Reverting the commit brings it all back.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "sandbox": {
+      "type": "string"
+     },
+     "dimension": {
+      "type": "string"
+     },
+     "element": {
+      "type": "string"
+     },
+     "op_id": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "dimension",
+     "element"
+    ]
+   }
+  },
+  {
+   "name": "delete_cube",
+   "description": "Delete a cube, in a sandbox. Refused while another cube's rules or another model's link read it. It keeps its rules and cells, hidden (cells_kept counts its inputs), and its name is free for a new cube; reverting the commit brings it back as it was.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "sandbox": {
+      "type": "string"
+     },
+     "cube": {
+      "type": "string"
+     },
+     "op_id": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "cube"
+    ]
+   }
+  },
+  {
+   "name": "delete_dimension",
+   "description": "Delete a dimension, in a sandbox. Refused while a cube uses it, or a rule, link or another model's link names it. Its attribute values are kept, hidden (cells_kept counts them), and its name is free for a new dimension; reverting the commit brings it back as it was.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "sandbox": {
+      "type": "string"
+     },
+     "dimension": {
+      "type": "string"
+     },
+     "op_id": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "dimension"
+    ]
+   }
+  },
+  {
+   "name": "delete_attribute",
+   "description": "Delete an attribute of a dimension, in a sandbox. Refused while a rule, subset, the display_alias or another model's link uses it. Its values are cleared (cells_cleared counts them), and its name is free for a new attribute; reverting the commit brings it back with them.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "sandbox": {
+      "type": "string"
+     },
+     "dimension": {
+      "type": "string"
+     },
+     "attribute": {
+      "type": "string"
+     },
+     "op_id": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "dimension",
+     "attribute"
+    ]
+   }
+  },
+  {
+   "name": "save_link",
+   "description": "Add a link, or replace the one of that name, in a sandbox: a read-only cube in this model holding a slice of another model's cube. link: {\"name\", \"model\" (the source model), \"cube\" (its cube), \"pins\": {source dimension: element}, \"map\": {this model's dimension: source dimension, or {\"dimension\", \"attribute\"} whose value names the element here}, \"type\"?, \"description\"?}. Source dimensions neither pinned nor mapped are summed. The server checks the source; the link is filled once committed (in the sandbox it reads empty). Rules read it as Name![...].",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "sandbox": {
+      "type": "string"
+     },
+     "link": {
+      "type": "object"
+     },
+     "op_id": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "link"
+    ]
+   }
+  },
+  {
+   "name": "delete_link",
+   "description": "Delete a link, in a sandbox. Refused while rules read it. Its cube is hidden and filled no more; reverting the commit brings it back.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "sandbox": {
+      "type": "string"
+     },
+     "link": {
+      "type": "string"
+     },
+     "op_id": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "link"
+    ]
+   }
+  },
+  {
+   "name": "load_dimension",
+   "description": "Load a dimension's elements, parents, weights, types and attribute values from a table: file (CSV or Parquet in the import folder) or rows (objects). Columns: element (required; or child, :child), parent (blank: none; or :parent), weight (default 1; or :weight), type (or nodetype, :nodetype: a cell type such as fixed(2) or text; total and numeric, as the export writes, and C and N are ignored, S means text); every other column is an attribute (declared as text if new) unless ignore_columns leaves it out (true: all of them; or a list of column names); an element may have a row per parent. Adds new elements and sets attribute values (an empty field leaves a value as it is); move: true also gives existing elements the table's parents and weights; delete: true deletes elements the table does not list. A new dimension name creates it (give it a description with set_metadata after). With sandbox, the steps go there; else in a sandbox of its own that is committed (dry_run: reported, not kept). not_applied lists what the table changes but the load left alone.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "dimension": {
+      "type": "string"
+     },
+     "file": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       }
+      ]
+     },
+     "rows": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      }
+     },
+     "sandbox": {
+      "type": "string"
+     },
+     "move": {
+      "type": "boolean"
+     },
+     "delete": {
+      "type": "boolean"
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "ignore_columns": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       }
+      ]
+     },
+     "op_id": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "dimension"
+    ]
+   }
+  },
+  {
+   "name": "apply_model_document",
+   "description": "Make a sandbox's structure a whole model document: take describe_model's document, change it, pass it back. The difference becomes structure changes, all or nothing, listed in changes. Only additions and label changes; anything else is refused, naming the parts.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "sandbox": {
+      "type": "string"
+     },
+     "document": {
+      "type": "object"
+     },
+     "op_id": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "document"
+    ]
+   }
+  },
+  {
+   "name": "undo_structure",
+   "description": "Take back a sandbox's latest structure changes (steps, default 1). Writes to elements or cubes they added are dropped.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "sandbox": {
+      "type": "string"
+     },
+     "steps": {
+      "type": "integer",
+      "default": 1
+     },
+     "op_id": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "sandbox"
+    ]
+   }
+  },
+  {
+   "name": "export",
+   "description": "Export from the committed model as CSV: what is cube (its input cells; rule_values: true adds the cells rules calculate), dimension (element, parent, weight, type: the shape load_dimension reads), attributes (a dimension's attribute values) or rules (a cube's rules as text); name is the cube or dimension. Up to 10000 rows come back as content (CSV text); file writes it to the import folder instead (load_data and load_dimension read it by that name).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "what": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "rule_values": {
+      "type": "boolean"
+     },
+     "file": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "what",
+     "name"
+    ]
+   }
+  },
+  {
+   "name": "load_cube",
+   "description": "Add a new cube and load its data from files in the import folder: every column but the value column ('value' or '#value') names an existing dimension, in the cube's order (load_dimension first for any that is missing), as a cube export writes it. The rows are checked against the new cube as load_data checks them; dry_run reports and changes nothing. Otherwise the cube is committed, then its data (two versions); refused rows stop it before anything is committed, unless skip_refused. description and default_type go to the new cube.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "cube": {
+      "type": "string"
+     },
+     "file": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       }
+      ],
+      "description": "A file or folder name in the import folder, or a list of them (all with the same columns)."
+     },
+     "description": {
+      "type": "string"
+     },
+     "default_type": {
+      "type": "string"
+     },
+     "round": {
+      "type": "boolean"
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "skip_refused": {
+      "type": "boolean"
+     },
+     "op_id": {
+      "type": "string"
+     },
+     "decimal": {
+      "type": "string",
+      "enum": [
+       ".",
+       ","
+      ],
+      "description": "With ',' points group thousands (1.234,56); default: the model's setting."
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": []
+   }
+  },
+  {
+   "name": "load_data",
+   "description": "Load input cells from CSV or Parquet files in the model's import folder and commit them. A file has a column per dimension and a value column; rows are checked as write_cells checks cells. mode set (default) or add; clear empties a slice first ({} for the whole cube). A refused row stops the load unless skip_refused; extra decimals are refused unless round. dry_run reports without loading; loads: several cubes in one commit.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "cube": {
+      "type": "string"
+     },
+     "file": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       }
+      ],
+      "description": "A file or folder name in the import folder, or a list of them."
+     },
+     "mode": {
+      "type": "string",
+      "enum": [
+       "set",
+       "add"
+      ],
+      "default": "set"
+     },
+     "clear": {
+      "type": "object"
+     },
+     "round": {
+      "type": "boolean"
+     },
+     "dry_run": {
+      "type": "boolean"
+     },
+     "skip_refused": {
+      "type": "boolean"
+     },
+     "op_id": {
+      "type": "string"
+     },
+     "decimal": {
+      "type": "string",
+      "enum": [
+       ".",
+       ","
+      ],
+      "description": "With ',' points group thousands (1.234,56); default: the model's setting."
+     },
+     "loads": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "cube": {
+         "type": "string"
+        },
+        "file": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          }
+         ]
+        },
+        "mode": {
+         "type": "string",
+         "enum": [
+          "set",
+          "add"
+         ]
+        },
+        "clear": {
+         "type": "object"
+        }
+       },
+       "required": [
+        "cube",
+        "file"
+       ]
+      }
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": []
+   }
+  },
+  {
+   "name": "copy_slice",
+   "description": "Copy a slice's number inputs onto another of the same cube: source and target name the same dimensions, e.g. {\"Year\": \"2025\"} to {\"Year\": \"2026\"} (a total onto a total of the same outline). filter limits the other dimensions; factor multiplies (\"1.05\"), rounded to the cell's decimals; mode set (default) makes the target the copy, add adds on top. Text and float cells are left as they are.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "sandbox": {
+      "type": "string"
+     },
+     "cube": {
+      "type": "string"
+     },
+     "source": {
+      "type": "object"
+     },
+     "target": {
+      "type": "object"
+     },
+     "filter": {
+      "type": "object"
+     },
+     "factor": {
+      "type": [
+       "string",
+       "number"
+      ]
+     },
+     "mode": {
+      "type": "string",
+      "enum": [
+       "set",
+       "add"
+      ],
+      "default": "set"
+     },
+     "op_id": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "cube",
+     "source",
+     "target"
+    ]
+   }
+  },
+  {
+   "name": "create_model",
+   "description": "Create an empty model (a database) in the server's models folder: name (letters, digits, spaces, '.', '-' or '_'), optionally a description. Then build it in a sandbox: add_dimension, add_cube, commit_sandbox.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "description": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ]
+   }
+  },
+  {
+   "name": "rename_model",
+   "description": "Rename a model; refused while it has open sandboxes.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "model": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "model",
+     "name"
+    ]
+   }
+  },
+  {
+   "name": "delete_model",
+   "description": "Move a model, with its data and history, to the trash (a .trash folder in the models folder). Refused while other models' links read it, while it has open sandboxes, or when it is the server's last model. restore_model brings it back.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "model"
+    ]
+   }
+  },
+  {
+   "name": "restore_model",
+   "description": "Bring a model delete_model moved to the trash back, as it was.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "model"
+    ]
+   }
+  },
+  {
+   "name": "copy_to_model",
+   "description": "Copy a dimension, or a cube with the dimensions to_model lacks, from model into to_model, with their input cells (data: false for the structure alone). It goes into a new sandbox of to_model, returned as sandbox: commit it there.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "model": {
+      "type": "string"
+     },
+     "to_model": {
+      "type": "string"
+     },
+     "dimension": {
+      "type": "string"
+     },
+     "cube": {
+      "type": "string"
+     },
+     "data": {
+      "type": "boolean",
+      "default": true
+     }
+    },
+    "required": [
+     "model",
+     "to_model"
+    ]
+   }
+  },
+  {
+   "name": "export_model",
+   "description": "Write a model as one package file (<name>.niisa.tar.gz) in the models folder's packages folder: its structure and committed input cells, without its history or open sandboxes, to give the model to someone else (they import it with import_model). file names it (default '<model> v<version>.niisa.tar.gz').",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "model": {
+      "type": "string"
+     },
+     "file": {
+      "type": "string"
+     }
+    },
+    "required": []
+   }
+  },
+  {
+   "name": "import_model",
+   "description": "Make a new model from a package file (export_model) in the models folder's packages folder; name gives it another name (default the package's). Its history starts at the import.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "file": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "file"
+    ]
+   }
+  },
+  {
+   "name": "server_log",
+   "description": "The server's log, newest first: starts, models that could not be opened, commits, refused and slow calls, errors. Filters: level (that or worse), kind, model, tool, since and until (ISO times), text (words that must all appear in the event, any case); startup: true gives this run's start step by step. limit: default 50, at most 500. Call arguments are left out.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "level": {
+      "type": "string",
+      "enum": [
+       "debug",
+       "info",
+       "warn",
+       "error"
+      ]
+     },
+     "kind": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     },
+     "tool": {
+      "type": "string"
+     },
+     "since": {
+      "type": "string"
+     },
+     "until": {
+      "type": "string"
+     },
+     "text": {
+      "type": "string"
+     },
+     "startup": {
+      "type": "boolean"
+     },
+     "limit": {
+      "type": "integer"
+     }
+    },
+    "required": []
+   }
+  },
+  {
+   "name": "list_access",
+   "description": "Server admins: who may do what on this server: principals with their roles, grants (role, model, cube, right) and tokens (id, principal, models, ceiling, expiry, last use; never the token itself).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": []
+   }
+  },
+  {
+   "name": "create_principal",
+   "description": "Server admins: add a principal (an agent or person a session acts for) or change it: roles replaces its roles (server-admin: everything; nobody: nothing; others hold what grant gives them), kind is agent or person. remove: true takes it out, with its tokens.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "roles": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "agent",
+       "person"
+      ]
+     },
+     "remove": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "name"
+    ]
+   }
+  },
+  {
+   "name": "create_token",
+   "description": "Server admins: a token for a principal, shown once (niisa keeps only its hash): what a session giving it may do is the principal's rights, cut to models (default: every model it can reach) and to ceiling (read or write; default: none). expires: days (\"30d\") or \"never\"; default 90 days. Agents give it with niisa connect --token.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "principal": {
+      "type": "string"
+     },
+     "models": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "ceiling": {
+      "type": "string",
+      "enum": [
+       "read",
+       "write"
+      ]
+     },
+     "expires": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "principal"
+    ]
+   }
+  },
+  {
+   "name": "revoke_token",
+   "description": "Server admins: revoke a token by its id (list_access shows them); a session using it is refused from its next call.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   }
+  },
+  {
+   "name": "grant",
+   "description": "Server admins: give a role a right on a model (none, read, write or admin) or on one of its cubes (none, read or write, overriding the model's right for that cube). It replaces the role's grant there; it takes effect on the next call.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "role": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     },
+     "cube": {
+      "type": "string"
+     },
+     "right": {
+      "type": "string",
+      "enum": [
+       "none",
+       "read",
+       "write",
+       "admin"
+      ]
+     }
+    },
+    "required": [
+     "role",
+     "model",
+     "right"
+    ]
+   }
+  },
+  {
+   "name": "revoke",
+   "description": "Server admins: take a role's grant on a model, or on one of its cubes, away.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "role": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     },
+     "cube": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "role",
+     "model"
+    ]
+   }
+  },
+  {
+   "name": "activity",
+   "description": "Who changed what in a model, newest first: each commit's version, time, who made it (the principal it acted for, the connection and the name its program gave), the call (commit_sandbox, write_cells, load_data, load_dimension...), the sandbox, what a revert undid, cells changed per cube and structure changes. cube or dimension: only the commits that changed it (a dimension's elements, structure and attribute values). Filters: by, tool, sandbox, since and until (ISO times), text (words that must all appear in the commit's record, any case). offset and limit (default 50, at most 200) page. With version and cube: that commit's cells in the cube, old and new, paged. Commits made before niisa kept this say 'not recorded'.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "model": {
+      "type": "string"
+     },
+     "cube": {
+      "type": "string"
+     },
+     "dimension": {
+      "type": "string"
+     },
+     "by": {
+      "type": "string"
+     },
+     "tool": {
+      "type": "string"
+     },
+     "sandbox": {
+      "type": "string"
+     },
+     "since": {
+      "type": "string"
+     },
+     "until": {
+      "type": "string"
+     },
+     "text": {
+      "type": "string"
+     },
+     "version": {
+      "type": "integer"
+     },
+     "offset": {
+      "type": "integer"
+     },
+     "limit": {
+      "type": "integer"
+     }
+    },
+    "required": []
+   }
+  },
+  {
+   "name": "batch",
+   "description": "Several tool calls in one, in order, as if made one by one: calls, up to 25 of {\"tool\": name, \"arguments\": {...}}. A later call can name a sandbox an earlier one created by its name. Stops at the first refused call; the calls before it stay done.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "calls": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "tool": {
+         "type": "string"
+        },
+        "arguments": {
+         "type": "object"
+        }
+       },
+       "required": [
+        "tool"
+       ]
+      }
+     },
+     "model": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "calls"
+    ]
+   }
+  }
+ ],
+ "access": {
+  "guide": "anyone",
+  "describe_model": "read",
+  "search_elements": "read",
+  "list_functions": "read",
+  "read_slice": "read",
+  "read_cells": "read",
+  "explain_cell": "read",
+  "drill_through": "read",
+  "export": "read",
+  "activity": "read",
+  "batch": "read",
+  "create_sandbox": "write",
+  "write_cells": "write",
+  "diff_sandbox": "write",
+  "refresh_sandbox": "write",
+  "validate_sandbox": "write",
+  "commit_sandbox": "write",
+  "discard_sandbox": "write",
+  "load_data": "write",
+  "copy_slice": "write",
+  "save_subset": "admin",
+  "save_rule": "admin",
+  "set_metadata": "admin",
+  "add_elements": "admin",
+  "add_dimension": "admin",
+  "add_attribute": "admin",
+  "add_cube": "admin",
+  "restructure_cube": "admin",
+  "rename": "admin",
+  "move_element": "admin",
+  "delete_element": "admin",
+  "delete_cube": "admin",
+  "delete_dimension": "admin",
+  "delete_attribute": "admin",
+  "save_link": "admin",
+  "delete_link": "admin",
+  "load_dimension": "admin",
+  "apply_model_document": "admin",
+  "undo_structure": "admin",
+  "load_cube": "admin",
+  "export_model": "admin",
+  "copy_to_model": "admin",
+  "create_model": "server",
+  "rename_model": "server",
+  "delete_model": "server",
+  "restore_model": "server",
+  "import_model": "server",
+  "server_log": "server",
+  "list_access": "server",
+  "create_principal": "server",
+  "create_token": "server",
+  "revoke_token": "server",
+  "grant": "server",
+  "revoke": "server"
+ }
+}

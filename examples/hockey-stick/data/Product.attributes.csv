@@ -1,0 +1,96 @@
+element,attribute,value
+All Products,Code,PRD
+All Products,Short Name,All
+Tents,Code,CAT-T
+Tents,Short Name,Tents
+Packs,Code,CAT-P
+Packs,Short Name,Packs
+Apparel,Code,CAT-A
+Apparel,Short Name,Apparel
+Stretch Target 2P,Code,T-ST2P
+Stretch Target 2P,Short Name,ST 2P
+Stretch Target 2P,Category,Tents
+Stretch Target 2P,Unit Cost,120.00
+Stretch Target 2P,List Price,349.00
+Stretch Target 2P,Status,Core
+Stretch Target 2P,Description,"Sleeps two, if the two are very optimistic."
+Hockey Stick Dome,Code,T-HSD
+Hockey Stick Dome,Short Name,HS Dome
+Hockey Stick Dome,Category,Tents
+Hockey Stick Dome,Unit Cost,210.00
+Hockey Stick Dome,List Price,599.00
+Hockey Stick Dome,Launch Month,Feb-27
+Hockey Stick Dome,Status,New
+Hockey Stick Dome,Description,"Flat for months, then it goes straight up. In the plan."
+Base Case Bivvy,Code,T-BCB
+Base Case Bivvy,Short Name,BC Bivvy
+Base Case Bivvy,Category,Tents
+Base Case Bivvy,Unit Cost,60.00
+Base Case Bivvy,List Price,179.00
+Base Case Bivvy,Status,Core
+Base Case Bivvy,Description,Nothing fancy. Usually right.
+Blue Sky Pavilion,Code,T-BSP
+Blue Sky Pavilion,Short Name,BS Pav
+Blue Sky Pavilion,Category,Tents
+Blue Sky Pavilion,Unit Cost,380.00
+Blue Sky Pavilion,List Price,1099.00
+Blue Sky Pavilion,Launch Month,Sep-26
+Blue Sky Pavilion,Status,New
+Blue Sky Pavilion,Description,Room for every idea nobody has costed.
+Run Rate 30L,Code,P-RR30
+Run Rate 30L,Short Name,RR 30L
+Run Rate 30L,Category,Packs
+Run Rate 30L,Unit Cost,45.00
+Run Rate 30L,List Price,149.00
+Run Rate 30L,Status,Core
+Run Rate 30L,Description,"Take one good month, carry it all year."
+Sandbagger 65L,Code,P-SB65
+Sandbagger 65L,Short Name,SB 65L
+Sandbagger 65L,Category,Packs
+Sandbagger 65L,Unit Cost,85.00
+Sandbagger 65L,List Price,289.00
+Sandbagger 65L,Status,Core
+Sandbagger 65L,Description,Holds more than it admits.
+Rounding Error Daypack,Code,P-RED
+Rounding Error Daypack,Short Name,RE Day
+Rounding Error Daypack,Category,Packs
+Rounding Error Daypack,Unit Cost,22.00
+Rounding Error Daypack,List Price,79.00
+Rounding Error Daypack,Status,Core
+Rounding Error Daypack,Description,Small enough that nobody asks about it.
+Carry Forward Duffel,Code,P-CFD
+Carry Forward Duffel,Short Name,CF Duffel
+Carry Forward Duffel,Category,Packs
+Carry Forward Duffel,Unit Cost,55.00
+Carry Forward Duffel,List Price,169.00
+Carry Forward Duffel,Status,Discontinued
+Carry Forward Duffel,Description,"Last year's, again. Leaving the range in December."
+Variance Poncho,Code,A-VP
+Variance Poncho,Short Name,Var Poncho
+Variance Poncho,Category,Apparel
+Variance Poncho,Unit Cost,18.00
+Variance Poncho,List Price,69.00
+Variance Poncho,Status,Core
+Variance Poncho,Description,Covers the gap between plan and reality. Mostly.
+Headwind Shell,Code,A-HWS
+Headwind Shell,Short Name,HW Shell
+Headwind Shell,Category,Apparel
+Headwind Shell,Unit Cost,95.00
+Headwind Shell,List Price,329.00
+Headwind Shell,Status,Core
+Headwind Shell,Description,For the conditions nobody put in the budget.
+Tailwind Fleece,Code,A-TWF
+Tailwind Fleece,Short Name,TW Fleece
+Tailwind Fleece,Category,Apparel
+Tailwind Fleece,Unit Cost,40.00
+Tailwind Fleece,List Price,139.00
+Tailwind Fleece,Status,Core
+Tailwind Fleece,Description,Makes you feel faster than you are.
+Plug Number Beanie,Code,A-PNB
+Plug Number Beanie,Short Name,PN Beanie
+Plug Number Beanie,Category,Apparel
+Plug Number Beanie,Unit Cost,8.00
+Plug Number Beanie,List Price,39.00
+Plug Number Beanie,Launch Month,Mar-27
+Plug Number Beanie,Status,New
+Plug Number Beanie,Description,Fills the gap at the top. Nobody checks underneath.

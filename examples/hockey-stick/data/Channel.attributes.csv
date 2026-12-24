@@ -1,0 +1,13 @@
+element,attribute,value
+All Channels,Code,CH
+All Channels,Short Name,All
+Retail,Code,CH-RET
+Retail,Short Name,Retail
+Retail,Price Factor,1.0000
+Online,Code,CH-ONL
+Online,Short Name,Online
+Online,Price Factor,0.9500
+Wholesale,Code,CH-WHS
+Wholesale,Short Name,Whsl
+Wholesale,Price Factor,0.6000
+Wholesale,Payment Terms,60

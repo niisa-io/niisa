@@ -1,0 +1,444 @@
+{
+  "adaptive_views": {
+    "adaptations": [
+      {
+        "added": [
+          {
+            "cells": 17698278,
+            "cost_ms": 134.81979771428573,
+            "name": "adaptive Entity leaf, Account leaf, Department leaf, Time Calendar depth 0, Scenario leaf, Currency Currencies depth 0, Measure leaf, Product leaf",
+            "note": "",
+            "reads": 49,
+            "saved_ms": 4764.045464443665
+          },
+          {
+            "cells": 42240,
+            "cost_ms": 134.81979771428573,
+            "name": "adaptive Entity leaf, Account P&L depth 0, Department Organisation depth 0, Time Calendar depth 1, Scenario leaf, Currency leaf, Measure leaf, Product Main depth 3",
+            "note": "",
+            "reads": 50,
+            "saved_ms": 1326.8850180532356
+          }
+        ],
+        "dropped": [
+          {
+            "cells": 18720,
+            "cost_ms": 134.81979771428573,
+            "name": "summary",
+            "note": "not read",
+            "reads": 0,
+            "saved_ms": 0.0
+          },
+          {
+            "cells": 315932,
+            "cost_ms": 134.81979771428573,
+            "name": "Department/Organisation@4",
+            "note": "not read",
+            "reads": 0,
+            "saved_ms": 0.0
+          },
+          {
+            "cells": 93600,
+            "cost_ms": 134.81979771428573,
+            "name": "Currency/Currencies@1",
+            "note": "not read",
+            "reads": 0,
+            "saved_ms": 0.0
+          },
+          {
+            "cells": 1493264,
+            "cost_ms": 134.81979771428573,
+            "name": "Product/Main@4",
+            "note": "not read",
+            "reads": 0,
+            "saved_ms": 0.0
+          },
+          {
+            "cells": 24,
+            "cost_ms": 0.0024,
+            "name": "summary",
+            "note": "not read",
+            "reads": 0,
+            "saved_ms": 0.0
+          },
+          {
+            "cells": 120,
+            "cost_ms": 0.0024,
+            "name": "Currency/Currencies@1",
+            "note": "not read",
+            "reads": 0,
+            "saved_ms": 0.0
+          }
+        ],
+        "kept": [
+          {
+            "cells": 299520,
+            "cost_ms": 134.81979771428573,
+            "name": "Entity/Legal@4",
+            "note": "",
+            "reads": 51,
+            "saved_ms": 424.263267
+          }
+        ],
+        "ns_per_update": 23.96827083196189,
+        "rejected": [
+          {
+            "cells": 1209464,
+            "cost_ms": 134.81979771428573,
+            "name": "adaptive Entity Legal depth 0, Account leaf, Department leaf, Time leaf, Scenario leaf, Currency leaf, Measure leaf, Product Main depth 0",
+            "note": "estimated too large to pay for itself; not built",
+            "reads": 50,
+            "saved_ms": -321.2715499205888
+          }
+        ],
+        "report_views": 3,
+        "seconds": 8.092738583
+      },
+      {
+        "added": [],
+        "dropped": [],
+        "kept": [
+          {
+            "cells": 299520,
+            "cost_ms": 263.458017,
+            "name": "Entity/Legal@4",
+            "note": "",
+            "reads": 50,
+            "saved_ms": 398.394407
+          },
+          {
+            "cells": 17698278,
+            "cost_ms": 263.458017,
+            "name": "adaptive Entity leaf, Account leaf, Department leaf, Time Calendar depth 0, Scenario leaf, Currency Currencies depth 0, Measure leaf, Product leaf",
+            "note": "",
+            "reads": 50,
+            "saved_ms": 8245.249507
+          },
+          {
+            "cells": 42240,
+            "cost_ms": 263.458017,
+            "name": "adaptive Entity leaf, Account P&L depth 0, Department Organisation depth 0, Time Calendar depth 1, Scenario leaf, Currency leaf, Measure leaf, Product Main depth 3",
+            "note": "",
+            "reads": 50,
+            "saved_ms": 1152.753613
+          }
+        ],
+        "ns_per_update": 46.837580321028106,
+        "rejected": [
+          {
+            "cells": 1209464,
+            "cost_ms": 263.458017,
+            "name": "adaptive Entity Legal depth 0, Account leaf, Department leaf, Time leaf, Scenario leaf, Currency leaf, Measure leaf, Product Main depth 0",
+            "note": "estimated too large to pay for itself; not built",
+            "reads": 50,
+            "saved_ms": -203.18807564227868
+          }
+        ],
+        "report_views": 3,
+        "seconds": 0.003206625
+      }
+    ],
+    "templates": [
+      "summary: [Depth(0, 3), Leaf, Depth(0, 0), Leaf, Leaf, Depth(0, 0), Leaf, Depth(0, 0)]",
+      "summary: [Leaf, Depth(0, 0), Depth(0, 0), Depth(0, 1), Leaf, Leaf, Leaf, Depth(0, 3)]",
+      "detail: [Leaf, Leaf, Leaf, Depth(0, 0), Leaf, Depth(0, 0), Leaf, Leaf]",
+      "detail: [Depth(0, 0), Leaf, Leaf, Leaf, Leaf, Leaf, Leaf, Depth(0, 0)]"
+    ],
+    "windows": [
+      {
+        "detail_reads_cold_us": {
+          "max": 59250.916,
+          "n": 100,
+          "p50": 29250.959,
+          "p95": 30757.334000000003,
+          "p99": 31794.959
+        },
+        "driver_change_seconds": 1.869158,
+        "driver_change_update_views_ms": 211.015,
+        "report_views": 5,
+        "summary_reads_cold_us": {
+          "max": 9066.708999999999,
+          "n": 100,
+          "p50": 1056.292,
+          "p95": 8577.167,
+          "p99": 8817.25
+        },
+        "template_reads_cold_us": {
+          "max": 59250.916,
+          "n": 200,
+          "p50": 1060.125,
+          "p95": 30193.959,
+          "p99": 31301.666999999998
+        },
+        "template_reads_needing_leaf_scan": 150,
+        "view_bytes": 92192824,
+        "views": 7,
+        "window": 1
+      },
+      {
+        "detail_reads_cold_us": {
+          "max": 18484.625,
+          "n": 100,
+          "p50": 10528.709,
+          "p95": 11040.875,
+          "p99": 12933.917
+        },
+        "driver_change_seconds": 2.459578,
+        "driver_change_update_views_ms": 712.54,
+        "report_views": 3,
+        "summary_reads_cold_us": {
+          "max": 5473.833,
+          "n": 100,
+          "p50": 261.875,
+          "p95": 365.375,
+          "p99": 476.209
+        },
+        "template_reads_cold_us": {
+          "max": 18484.625,
+          "n": 200,
+          "p50": 275.291,
+          "p95": 10901.459,
+          "p99": 12844.791
+        },
+        "template_reads_needing_leaf_scan": 50,
+        "view_bytes": 616382504,
+        "views": 5,
+        "window": 2
+      }
+    ]
+  },
+  "build_seconds": 5.352348209,
+  "build_steps": [
+    {
+      "seconds": 1.540240667,
+      "step": "load inputs"
+    },
+    {
+      "seconds": 2.005018334,
+      "step": "rule fx_reporting (8811136 cells)"
+    },
+    {
+      "seconds": 0.826420625,
+      "step": "rule alloc_overhead (1188864 cells)"
+    },
+    {
+      "seconds": 0.023119625,
+      "step": "compact leaf store"
+    },
+    {
+      "seconds": 0.957483667,
+      "step": "report views"
+    }
+  ],
+  "driver_changes": [
+    {
+      "batched_scans": 1,
+      "breakdown_ms": {
+        "evaluate": 815.875,
+        "find_affected": 381.494,
+        "update_store": 451.987,
+        "update_views": 236.597
+      },
+      "change": "reporting currency, all months",
+      "rate_cells_written": 24,
+      "read_top_after_ms": 0.28162499999999996,
+      "rule_cells_changed": 5624928,
+      "rule_cells_recomputed": 5624928,
+      "seconds": 1.89841,
+      "top_total_after": "46558002908.52"
+    },
+    {
+      "batched_scans": 1,
+      "breakdown_ms": {
+        "evaluate": 88.666,
+        "find_affected": 48.386,
+        "update_store": 43.757,
+        "update_views": 43.287
+      },
+      "change": "second currency, all months",
+      "rate_cells_written": 24,
+      "read_top_after_ms": 0.24004199999999998,
+      "rule_cells_changed": 703152,
+      "rule_cells_recomputed": 703152,
+      "seconds": 0.225735,
+      "top_total_after": "46611504130.38"
+    },
+    {
+      "batched_scans": 1,
+      "change": "second currency, one month",
+      "rate_cells_written": 1,
+      "rule_cells_changed": 29298,
+      "rule_cells_recomputed": 29298,
+      "seconds": 0.010699
+    }
+  ],
+  "max_rss_mb": 2048.704512,
+  "memory": [
+    {
+      "cube": "Finance",
+      "fed_empty_rule_cells": 0,
+      "input_cells": 10000000,
+      "key_bits": 49,
+      "key_type": "u64",
+      "leaf_bytes": 320033600,
+      "leaf_bytes_per_cell": 16.00168,
+      "leaf_cells": 20000000,
+      "leaf_chunks": 120,
+      "view_bytes": 616382504,
+      "view_cells": 19238118,
+      "views": [
+        {
+          "bytes": 35651592,
+          "cells": 1188864,
+          "name": "rule alloc_overhead ref 1"
+        },
+        {
+          "bytes": 278536,
+          "cells": 9216,
+          "name": "rule alloc_overhead ref 2"
+        },
+        {
+          "bytes": 8912904,
+          "cells": 299520,
+          "name": "Entity/Legal@4"
+        },
+        {
+          "bytes": 570425352,
+          "cells": 17698278,
+          "name": "adaptive Entity leaf, Account leaf, Department leaf, Time Calendar depth 0, Scenario leaf, Currency Currencies depth 0, Measure leaf, Product leaf"
+        },
+        {
+          "bytes": 1114120,
+          "cells": 42240,
+          "name": "adaptive Entity leaf, Account P&L depth 0, Department Organisation depth 0, Time Calendar depth 1, Scenario leaf, Currency leaf, Measure leaf, Product Main depth 3"
+        }
+      ]
+    },
+    {
+      "cube": "FX",
+      "fed_empty_rule_cells": 0,
+      "input_cells": 120,
+      "key_bits": 10,
+      "key_type": "u64",
+      "leaf_bytes": 2072,
+      "leaf_bytes_per_cell": 17.266666666666666,
+      "leaf_cells": 120,
+      "leaf_chunks": 1,
+      "view_bytes": 0,
+      "view_cells": 0,
+      "views": []
+    }
+  ],
+  "reads_us": {
+    "arbitrary_cached": {
+      "max": 2.25,
+      "n": 300,
+      "p50": 0.041999999999999996,
+      "p95": 1.292,
+      "p99": 1.584
+    },
+    "arbitrary_cold": {
+      "max": 46856.75,
+      "n": 300,
+      "p50": 430.625,
+      "p95": 4034.8340000000003,
+      "p99": 14747.334
+    },
+    "arbitrary_needing_leaf_scan": 280,
+    "report_shaped_cached": {
+      "max": 0.334,
+      "n": 300,
+      "p50": 0.041999999999999996,
+      "p95": 0.125,
+      "p99": 0.166
+    },
+    "report_shaped_cold": {
+      "max": 2601.083,
+      "n": 300,
+      "p50": 280.16700000000003,
+      "p95": 1518.625,
+      "p99": 2110.2909999999997
+    },
+    "report_shaped_needing_leaf_scan": 3
+  },
+  "single_writes": [
+    {
+      "kind": "pnl",
+      "read_top_after_write_us": {
+        "max": 356.625,
+        "n": 1600,
+        "p50": 214.958,
+        "p95": 235.25,
+        "p99": 257.125
+      },
+      "rule_cells_recomputed": {
+        "max": 1.0,
+        "n": 1600,
+        "p50": 1.0,
+        "p95": 1.0,
+        "p99": 1.0
+      },
+      "write_us": {
+        "max": 15.0,
+        "n": 1600,
+        "p50": 3.0,
+        "p95": 4.0,
+        "p99": 7.0
+      }
+    },
+    {
+      "kind": "headcount",
+      "read_top_after_write_us": {
+        "max": 263.5,
+        "n": 200,
+        "p50": 215.708,
+        "p95": 237.458,
+        "p99": 243.625
+      },
+      "rule_cells_recomputed": {
+        "max": 133.0,
+        "n": 200,
+        "p50": 133.0,
+        "p95": 133.0,
+        "p99": 133.0
+      },
+      "write_us": {
+        "max": 258.0,
+        "n": 200,
+        "p50": 166.0,
+        "p95": 195.0,
+        "p99": 215.0
+      }
+    },
+    {
+      "kind": "pool",
+      "read_top_after_write_us": {
+        "max": 256.792,
+        "n": 120,
+        "p50": 218.875,
+        "p95": 243.458,
+        "p99": 253.16599999999997
+      },
+      "rule_cells_recomputed": {
+        "max": 130.0,
+        "n": 120,
+        "p50": 130.0,
+        "p95": 130.0,
+        "p99": 130.0
+      },
+      "write_us": {
+        "max": 212.0,
+        "n": 120,
+        "p50": 138.0,
+        "p95": 175.0,
+        "p99": 187.0
+      }
+    }
+  ],
+  "threads": 8,
+  "top_total": {
+    "cells_scanned": 18720,
+    "served_by": "summary",
+    "value": "46342962144.75"
+  }
+}

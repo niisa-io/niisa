@@ -1,0 +1,15 @@
+element,attribute,value
+Actual,Code,ACT
+Actual,Short Name,Act
+Actual,Version Type,Actual
+Actual,FX Version,Actual
+Budget,Code,BUD
+Budget,Short Name,Bud
+Budget,Version Type,Plan
+Budget,FX Version,Budget
+Budget,Compare To,Actual
+Forecast,Code,FCST
+Forecast,Short Name,Fcst
+Forecast,Version Type,Plan
+Forecast,FX Version,Forecast
+Forecast,Compare To,Budget

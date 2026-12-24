@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The licence check: every crate in the niisa binary carries a licence the AGPL v3 core can include
+# (engine/deny.toml), and THIRD-PARTY-NOTICES.txt, shipped with the binary, matches Cargo.lock
+# (scripts/notices.sh). Runs on pull requests that change the dependencies or these files.
+name: licences
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["engine/Cargo.toml", "engine/Cargo.lock", "engine/deny.toml", "engine/about.toml", "engine/about.hbs",
+            "THIRD-PARTY-NOTICES.txt", "scripts/notices.sh", ".github/workflows/licences.yml"]
+  push:
+    branches: [main]
+    paths: ["engine/Cargo.toml", "engine/Cargo.lock"]
+
+permissions:
+  contents: read
+
+jobs:
+  licences:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny@0.22.3,cargo-about@0.9.3
+
+      - name: Every licence allowed
+        run: cd engine && cargo deny --locked check licenses
+
+      - name: The notices up to date
+        run: |
+          sh scripts/notices.sh
+          git diff --exit-code THIRD-PARTY-NOTICES.txt || {
+            echo "THIRD-PARTY-NOTICES.txt is out of date: run scripts/notices.sh and commit it." >&2
+            exit 1
+          }

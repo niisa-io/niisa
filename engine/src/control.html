@@ -1,0 +1,279 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2314532d'/%3E%3Cg fill='none' stroke='%2386efac' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round' transform='translate(4 4)'%3E%3Cpath d='M4 20c0-9 6-15 16-16-1 10-7 16-16 16z'/%3E%3Cpath d='M4 20 14 10'/%3E%3C/g%3E%3C/svg%3E">
+<title>Niisa Control</title>
+<style>
+:root { --red: #b3261e; --amber: #8a5a00; }
+@media (prefers-color-scheme: dark) { :root { --red: #ff8a80; --amber: #f0b35a; } }
+/* The theme colours: green is the source (docs/control.md, Themes). */
+/* themes: begin (written by scripts/themes.py from the green values) */
+:root, [data-theme="green"] { --ink: #15241b; --muted: #4b6355; --line: #dbe7df; --soft: #ecf5ef; --ground: #f6f9f6; --card: #fff; --brand: #1d6b43; }
+[data-theme="blue"] { --ink: #1b212e; --muted: #565d72; --line: #e1e4eb; --soft: #f0f3f7; --ground: #f7f8f9; --card: #ffffff; --brand: #3653c9; }
+[data-theme="purple"] { --ink: #261d2f; --muted: #665874; --line: #e6e2eb; --soft: #f4f2f8; --ground: #f8f8fa; --card: #ffffff; --brand: #833ab6; }
+[data-theme="orange"] { --ink: #281f18; --muted: #695b50; --line: #eae3df; --soft: #f7f2ef; --ground: #faf8f8; --card: #ffffff; --brand: #815423; }
+[data-theme="monochrome"] { --ink: #212121; --muted: #5e5e5e; --line: #e4e4e4; --soft: #f3f3f3; --ground: #f8f8f8; --card: #ffffff; --brand: #5e5e5e; }
+@media (prefers-color-scheme: dark) {
+  :root, [data-theme="green"] { --ink: #e6efe9; --muted: #9db3a5; --line: #2c3a31; --soft: #1c2721; --ground: #121915; --card: #18211c; --brand: #5cc28b; }
+  [data-theme="blue"] { --ink: #eaedf2; --muted: #a8aebb; --line: #323742; --soft: #21242e; --ground: #15171d; --card: #1c1f27; --brand: #a0addc; }
+  [data-theme="purple"] { --ink: #eeecf2; --muted: #b3aabd; --line: #3b3444; --soft: #29222e; --ground: #1a161d; --card: #221d27; --brand: #c1a3d9; }
+  [data-theme="orange"] { --ink: #f1ece9; --muted: #b8aba3; --line: #3e352f; --soft: #2a241e; --ground: #1b1713; --card: #231e1a; --brand: #d0a780; }
+  [data-theme="monochrome"] { --ink: #ededed; --muted: #aeaeae; --line: #373737; --soft: #252525; --ground: #171717; --card: #1f1f1f; --brand: #afafaf; }
+}
+[data-theme="dark"] { --ink: #e6efe9; --muted: #9db3a5; --line: #2c3a31; --soft: #1c2721; --ground: #121915; --card: #18211c; --brand: #4ade80; --on-brand: #06140b; --red: #ff8a80; --amber: #f0b35a; }
+:root[data-theme="dark"] { color-scheme: dark; }
+[data-theme="orange"] .error::before, [data-theme="orange"] .err::before { content: "\26A0\FE0E  "; }
+/* themes: end */
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--ink); background: var(--ground); }
+header { display: flex; align-items: center; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--card); position: sticky; top: 0; z-index: 2; }
+header h1 { font-size: 17px; margin: 0; }
+main { max-width: 1100px; margin: 0 auto; padding: 16px; display: grid; gap: 14px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.card h2 { font-size: 15px; margin: 0 0 10px; }
+.badge { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; padding: 4px 12px; border-radius: 999px; background: var(--soft); }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+.up .dot { background: var(--brand); } .down .dot { background: var(--red); } .busy .dot { background: var(--amber); animation: pulse 1s infinite; }
+@keyframes pulse { 50% { opacity: .3; } }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+button { font: inherit; border: 1px solid var(--line); background: var(--soft); color: var(--ink); border-radius: 8px; padding: 6px 14px; cursor: pointer; min-height: 34px; }
+button.main { background: var(--brand); color: var(--on-brand, #fff); border-color: var(--brand); }
+button.danger { color: var(--red); }
+button:disabled { opacity: .45; cursor: default; }
+table { border-collapse: collapse; width: 100%; }
+td, th { text-align: left; padding: 4px 8px 4px 0; vertical-align: top; }
+th { color: var(--muted); font-weight: normal; width: 220px; }
+.muted { color: var(--muted); } .small { font-size: 12px; } .err { color: var(--red); }
+.about { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 10px 0; }
+.stat { background: var(--soft); border-radius: 10px; padding: 8px 12px; } .stat b { display: block; font-size: 18px; }
+code, .mono { font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.tabs button.on { background: var(--brand); color: var(--on-brand, #fff); border-color: var(--brand); }
+.logbox { max-height: 55vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; background: var(--ground); }
+.ev { padding: 3px 0; border-bottom: 1px solid var(--line); word-break: break-word; }
+.ev.error { color: var(--red); } .ev.warn { color: var(--amber); }
+input, select { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); }
+.cfg { display: grid; grid-template-columns: 220px 1fr; gap: 8px 12px; align-items: center; }
+.cfg input[type=text], .cfg input[type=number] { width: 100%; max-width: 420px; }
+@media (max-width: 640px) { .cfg { grid-template-columns: 1fr; } th { width: 120px; } }
+.progress { margin: 10px 0 4px; }
+.bar { height: 10px; border-radius: 999px; background: var(--soft); overflow: hidden; border: 1px solid var(--line); }
+.bar > div { height: 100%; width: 0; background: var(--brand); border-radius: 999px; transition: width .6s ease; }
+.toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--ground); padding: 8px 14px; border-radius: 10px; max-width: 90vw; }
+</style>
+</head>
+<body>
+<header><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--brand)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20c0-9 6-15 16-16-1 10-7 16-16 16z"></path><path d="M4 20 14 10"></path></svg><h1>Niisa Control</h1><span id="state" class="badge"><span class="dot"></span><span>Reading…</span></span><span class="muted small" id="since"></span><span style="flex:1"></span><label class="small muted">Theme <select id="theme" aria-label="Colour theme for Niisa Control and Niisa Explorer"></select></label><!--about--><a id="explorer" target="_blank" rel="noopener" hidden>Open Niisa Explorer ↗</a></header>
+<main>
+  <div class="card">
+    <h2>Server</h2>
+    <div class="row">
+      <button class="main" id="start">Start</button>
+      <button id="restart">Restart</button>
+      <button id="stop">Stop</button>
+      <button class="danger" id="force">Force stop…</button>
+      <span class="muted small" id="busy"></span>
+    </div>
+    <div class="progress" id="progress" hidden>
+      <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div id="progressbar"></div></div>
+      <div class="small" id="progresstext"></div>
+    </div>
+    <p class="err" id="error" hidden></p>
+    <div class="stats" id="stats"></div>
+    <table id="facts"></table>
+  </div>
+  <div class="card">
+    <h2>Logs</h2>
+    <div class="tabs" id="tabs">
+      <button data-src="server" class="on">Server events</button><button data-src="startup">Start-up output</button>
+      <button data-src="launcher">Desktop launcher</button><button data-src="control">This page</button>
+    </div>
+    <div class="row small" style="margin-bottom:8px">
+      <label id="lvl-wrap">Level <select id="level"><option value="debug">everything</option><option value="info" selected>info and worse</option><option value="warn">warnings and errors</option><option value="error">errors</option></select></label>
+      <label id="calls-wrap"><input type="checkbox" id="calls"> calls and connections</label>
+      <input id="text" placeholder="Find text (model, tool, error…)" style="min-width:220px">
+      <label><input type="checkbox" id="live" checked> live</label>
+      <span class="muted" id="logfile"></span>
+    </div>
+    <div class="logbox mono" id="log"></div>
+  </div>
+  <div class="card">
+    <h2>Start-up options</h2>
+    <p class="muted small" style="margin-top:0">Kept in <code id="cfgfile"></code>. The Desktop launcher and the login item start the server with these. Save, then Restart to apply.</p>
+    <div class="cfg" id="cfg"></div>
+    <div class="row" style="margin-top:10px"><button class="main" id="save">Save</button><button id="reset">Undo changes</button><span class="muted small" id="saved"></span></div>
+    <p class="muted small">The server is started as: <code id="cmd"></code></p>
+  </div>
+</main>
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+// The token: from the link (?token=...), else the one this computer remembers (the user, Nov 30:
+// a plain http://127.0.0.1:8764 or a bookmark had none, and the page could only fail).
+const KEY = "niisa-control-token";
+let token = new URLSearchParams(location.search).get("token") || "";
+try { if (token) localStorage.setItem(KEY, token); else token = localStorage.getItem(KEY) || ""; } catch (e) { /* storage off: the link's token for this visit */ }
+if (location.search) history.replaceState(null, "", location.pathname);
+function askToken(why) {
+  if ($("#tokenbox")) return;
+  const d = document.createElement("div");
+  d.className = "card"; d.id = "tokenbox";
+  d.innerHTML = `<h2>This page needs its token</h2><p class="muted small" style="margin-top:0">${why} Paste the token, or the whole link: it is in <code>~/.local/niisa/control.url</code> (and <code>~/.local/niisa/ui.token</code>, the same token as Niisa Explorer's). It is remembered on this computer.</p>
+    <div class="row"><input id="tokenin" type="password" placeholder="token, or http://127.0.0.1:8764/?token=..." style="min-width:320px;flex:1"><button class="main" id="tokengo">Use it</button></div>`;
+  $("main").prepend(d);
+  $("#tokengo").onclick = () => {
+    const v = $("#tokenin").value.trim();
+    token = (v.match(/[?&]token=([0-9A-Za-z]+)/) || [null, v])[1];
+    try { localStorage.setItem(KEY, token); } catch (e) { /* this visit only */ }
+    d.remove(); status(); logs(); loadCfg();
+  };
+  $("#tokenin").focus();
+}
+async function api(body) {
+  const r = await fetch("/api", {method: "POST", headers: {"Content-Type": "application/json", "X-Niisa-Token": token}, body: JSON.stringify(body)});
+  const j = await r.json().catch(() => ({error: `answered ${r.status}`}));
+  if (r.status === 403) { askToken(token ? "The token it has is not this page's." : "It was opened without one."); throw new Error("Waiting for the token."); }
+  if (!r.ok || j.ok === false) throw new Error(j.error || `answered ${r.status}`);
+  return j;
+}
+// The colour theme, shared with Niisa Explorer (theme.rs); the server keeps it in niisa's folder.
+const THEMES = ["green", "blue", "purple", "orange", "monochrome", "dark"];
+$("#theme").innerHTML = THEMES.map((t) => `<option value="${t}">${t[0].toUpperCase() + t.slice(1)}</option>`).join("");
+function showTheme(t) { if (!THEMES.includes(t)) return; document.documentElement.dataset.theme = t; if (document.activeElement !== $("#theme")) $("#theme").value = t; }
+showTheme(document.documentElement.dataset.theme || "green");
+$("#theme").onchange = async (ev) => {
+  const t = ev.target.value; showTheme(t);
+  try { await api({action: "theme", theme: t}); toast(`Theme: ${t}. Niisa Explorer changes too (at once in an open window, or when you click Refresh).`); }
+  catch (e) { toast(`The theme was not saved: ${e.message}`); }
+};
+function toast(t) { const d = document.createElement("div"); d.className = "toast"; d.textContent = t; document.body.appendChild(d); setTimeout(() => d.remove(), 5000); }
+const span = (s) => s < 60 ? `${Math.round(s)} s` : s < 3600 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.floor(s / 3600)} h ${Math.round(s % 3600 / 60)} min`;
+// A start still loading its models (startup.rs): a bar, the step, the time so far and about how long is left.
+function progress(s) {
+  const p = s.running ? s.startup : null, box = $("#progress");
+  if (!p) { box.hidden = true; return; }
+  box.hidden = false;
+  $("#progressbar").style.width = `${p.percent}%`;
+  box.querySelector(".bar").setAttribute("aria-valuenow", p.percent);
+  const what = p.kind === "links" ? "Filling the links between models" : p.step ? `Loading ${esc(p.step)}` : "Starting";
+  const left = p.longer_than_last_time ? "taking longer than last time" : p.left_seconds != null ? `about ${span(p.left_seconds)} left` : "time left not known yet (no start to compare with)";
+  $("#progresstext").innerHTML = `<b>${Math.floor(p.percent)}%</b> · ${what} <span class="muted">(${p.number} of ${p.of})</span> · ${span(p.seconds)} so far · ${left}`;
+  $("#progresstext").title = `Estimated from ${p.basis}.`;
+}
+const ago = (s) => s == null ? "" : s < 120 ? `${s} s` : s < 7200 ? `${Math.round(s / 60)} min` : s < 172800 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} days`;
+let last = null;
+async function status() {
+  let s;
+  try { const a = await api({action: "status"}); s = a.status; showTheme(a.theme); } catch (e) {
+    $("#state").className = "badge down"; $("#state").lastChild.textContent = $("#tokenbox") ? "Needs its token" : "Control page not answering";
+    $("#error").hidden = false; $("#error").textContent = e.message; return;
+  }
+  last = s;
+  progress(s);
+  const c = s.control || {}, busy = c.busy;
+  const answering = s.running && s.answering !== false;
+  const label = busy ? `${busy.action[0].toUpperCase() + busy.action.slice(1)}…` : !s.running ? "Stopped" : s.busy_server ? "Running (busy)" : answering ? "Running" : "Starting (not answering yet)";
+  $("#state").className = "badge " + (busy || (s.running && !answering) ? "busy" : s.running ? "up" : "down");
+  $("#state").lastChild.textContent = label;
+  $("#since").textContent = s.running && s.uptime_seconds != null ? `for ${ago(s.uptime_seconds)}${s.pid ? ` · pid ${s.pid}` : ""}` : "";
+  $("#busy").textContent = busy ? `${busy.action} running for ${busy.seconds} s` : "";
+  for (const id of ["start", "restart", "stop", "force"]) $("#" + id).disabled = !!busy;
+  $("#start").disabled = !!busy || s.running;
+  $("#stop").disabled = !!busy || !s.running;
+  $("#force").disabled = !s.running;
+  const ex = $("#explorer");
+  // Shown while the server runs: a busy server still serves the Explorer, which shows what it waits for.
+  if (c.explorer && s.running) { ex.hidden = false; ex.href = c.explorer; } else ex.hidden = true;
+  const errs = [c.last_error, c.gave_up ? "Automatic restarts stopped after three in ten minutes." : null].filter(Boolean);
+  $("#error").hidden = !errs.length; $("#error").textContent = errs.join(" ");
+  const now = s.now || {}, run = now.running;
+  const p = s.process || {};
+  $("#stats").innerHTML = s.running ? [
+    [run ? `${esc(run.tool)} <span class="small muted">${esc(run.model || "")}</span>` : "idle", run ? `running ${Math.round((run.ms || 0) / 1000)} s` : "now"],
+    [now.waiting ?? "?", "calls waiting"], [now.sessions ?? "?", "agents connected"],
+    [p.cpu_percent != null ? `${p.cpu_percent}%` : "?", "CPU"], [p.memory_mb != null ? `${Number(p.memory_mb).toLocaleString()} MB` : "?", "memory"],
+  ].map(([v, l]) => `<div class="stat"><b>${v}</b>${esc(l)}</div>`).join("") : "";
+  const models = (s.models || []).map((m) => esc(m.name ?? m)).sort((a, b) => a.localeCompare(b, undefined, {sensitivity: "base"}));
+  const un = (s.unavailable || []).map((u) => `<div class="${u.state === "down" || !u.state ? "err " : ""}small">${esc(u.name)}${u.state ? ` (${esc(u.state)})` : ""}: ${esc(u.problem)}</div>`).join("");
+  const built = c.binary_built ? new Date(c.binary_built * 1000).toLocaleString() : "?";
+  $("#facts").innerHTML = [
+    ["Models folder", `<code>${esc(s.dir)}</code>`],
+    ["Models", models.length ? models.join(", ") : s.running ? "<span class='muted'>reading…</span>" : "—"],
+    un ? ["Not served", un] : null,
+    ["Binary (niisa)", `<code>${esc(c.binary)}</code> <span class="small muted">built ${esc(built)}</span>${s.newer_build_installed ? " <b>· a newer build is installed: Restart to use it</b>" : ""}`],
+    ["Automatic restart", c.auto_restart ? `on <span class="small muted">(${c.restarts_last_10_min} in the last 10 min)</span>` : "off"],
+    s.running ? ["Socket", `<code>${esc(s.socket)}</code>`] : null,
+    ["Settings file", `<code>${esc(c.config_file)}</code>`],
+    ["This page", `running for ${ago(c.uptime_seconds)}`],
+  ].filter(Boolean).map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join("");
+}
+for (const [id, action, ask] of [["start", "start"], ["restart", "restart", "Restart the server? Open sandboxes are lost; agents reconnect by themselves."],
+                                 ["stop", "stop", "Stop the server? Agents and the Explorer lose it until it is started again. Open sandboxes are lost."],
+                                 ["force", "force_stop", "Force stop kills the server at once, even in the middle of a call. Committed work is safe; open sandboxes and the call running are lost. Use it only when Stop does not work."]]) {
+  $("#" + id).onclick = async () => {
+    if (ask && !confirm(ask)) return;
+    try { await api({action}); toast(`${action.replace("_", " ")}: asked`); } catch (e) { toast(e.message); }
+    status();
+  };
+}
+// ----- logs
+let src = "server";
+$("#tabs").onclick = (ev) => { const b = ev.target.closest("[data-src]"); if (!b) return; src = b.dataset.src; for (const x of $("#tabs").children) x.classList.toggle("on", x === b); logs(); };
+for (const id of ["level", "calls", "text"]) $("#" + id).addEventListener(id === "text" ? "input" : "change", () => logs());
+async function logs() {
+  $("#lvl-wrap").hidden = $("#calls-wrap").hidden = src !== "server";
+  let r;
+  try { r = (await api({action: "logs", source: src, lines: 400, level: $("#level").value, calls: $("#calls").checked, text: $("#text").value})).logs; } catch (e) { $("#log").textContent = e.message; return; }
+  $("#logfile").textContent = r.file;
+  if (r.events) {
+    $("#log").innerHTML = r.events.length ? r.events.map((e) => {
+      const {ts, level, kind, v, run, pid, ...rest} = e;
+      const t = ts ? new Date(ts).toLocaleString() : "";
+      const short = Object.entries(rest).map(([k, x]) => `${k}=${typeof x === "string" ? x : JSON.stringify(x)}`).join("  ");
+      return `<div class="ev ${esc(level)}"><span class="muted">${esc(t)}</span> <b>${esc(kind)}</b> ${esc(short.length > 600 ? short.slice(0, 600) + "…" : short)}</div>`;
+    }).join("") : `<p class="muted">Nothing matches.</p>`;
+  } else {
+    $("#log").innerHTML = r.lines.length ? r.lines.map((l) => `<div class="ev">${esc(l)}</div>`).join("") : `<p class="muted">Empty.</p>`;
+  }
+}
+// ----- settings
+const FIELDS = [
+  ["models_folder", "Models folder", "text"], ["explorer_port", "Explorer port (0: none)", "number"], ["control_port", "This page's port", "number"],
+  ["log_level", "Log level", ["debug", "info", "warn", "error", "off"]], ["auto_restart", "Restart automatically if it stops", "bool"],
+  ["safe", "Safe mode (every model read only)", "bool"], ["only", "Open only these models (comma-separated)", "list"],
+  ["skip", "Leave out these models (comma-separated)", "list"], ["extra_args", "Other serve options (space-separated)", "args"], ["token_file", "Token file", "text"],
+];
+let cfg = null;
+function drawCfg() {
+  $("#cfg").innerHTML = FIELDS.map(([k, label, kind]) => {
+    const v = cfg[k];
+    const input = kind === "bool" ? `<input type="checkbox" data-k="${k}"${v ? " checked" : ""}>`
+      : Array.isArray(kind) ? `<select data-k="${k}">${kind.map((o) => `<option${o === v ? " selected" : ""}>${o}</option>`).join("")}</select>`
+      : `<input type="${kind === "number" ? "number" : "text"}" data-k="${k}" value="${esc(kind === "list" ? v.join(", ") : kind === "args" ? v.join(" ") : v)}">`;
+    return `<label for="">${esc(label)}</label><div>${input}</div>`;
+  }).join("");
+}
+async function loadCfg() {
+  try { const r = await api({action: "config"}); cfg = r.config; $("#cfgfile").textContent = r.file; $("#cmd").textContent = "niisa serve " + r.serve.join(" "); drawCfg(); } catch (e) { $("#cfg").textContent = e.message; }
+}
+$("#reset").onclick = () => drawCfg();
+$("#save").onclick = async () => {
+  const out = {...cfg};
+  for (const [k, , kind] of FIELDS) {
+    const el = $(`[data-k="${k}"]`);
+    out[k] = kind === "bool" ? el.checked : kind === "number" ? Number(el.value) : kind === "list" ? el.value.split(",").map((x) => x.trim()).filter(Boolean)
+      : kind === "args" ? el.value.split(/\s+/).filter(Boolean) : el.value;
+  }
+  try { const r = await api({action: "save_config", config: out}); $("#saved").textContent = r.note; await loadCfg(); } catch (e) { $("#saved").textContent = e.message; }
+};
+status(); logs(); loadCfg();
+setInterval(status, 2000);
+setInterval(() => { if ($("#live").checked && !document.hidden) logs(); }, 4000);
+</script>
+</body>
+</html>

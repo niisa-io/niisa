@@ -1,0 +1,16 @@
+element,attribute,value
+AUD,Code,AUD
+AUD,Short Name,AUD
+AUD,Currency Name,Australian Dollar
+AUD,Symbol,A$
+AUD,ISO Number,36
+GBP,Code,GBP
+GBP,Short Name,GBP
+GBP,Currency Name,Pound Sterling
+GBP,Symbol,£
+GBP,ISO Number,826
+USD,Code,USD
+USD,Short Name,USD
+USD,Currency Name,US Dollar
+USD,Symbol,US$
+USD,ISO Number,840

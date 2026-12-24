@@ -1,0 +1,29 @@
+# Niisa Control: the server's own page
+
+The Explorer is served by the niisa server, so it is gone exactly when the server is stopped, stuck or starting. **Niisa Control** is a small page that is always there: `niisa control` serves it on 127.0.0.1:8764 (with the Explorer's token; the link is in `~/.local/niisa/control.url`). It loads no models, so it starts at once.
+
+- **Status:** running, stopped or starting; since when, which binary (and whether a newer build is installed), the models served and those that are not, the call running now and for how long, calls waiting, agents connected, CPU and memory.
+- **Start, Stop, Restart, Force stop.** Stop waits for the call in progress. Force stop kills the server at once: committed work is safe; open sandboxes and the running call are lost.
+- **Logs:** the server's events (filtered by level and text, calls and connections optional), its start-up output, the Desktop launcher's log and the page's own, live.
+- **Start-up options**, kept in `~/.local/niisa/control.json`: the models folder, the Explorer's port, the page's port, the log level, automatic restart, safe mode, only and skip, and other serve options. The page edits them; Restart applies them.
+- **It owns the server.** It starts it in a session of its own, and again if it stops without being asked to (at most three times in ten minutes; then it says so and leaves it). Once it is installed, the Claude Desktop launcher only starts the server when it is not running (`niisa control start`), and no longer replaces it when a newer build is installed: the page says so, and you restart when it suits you.
+
+## Theme
+
+The **Theme** choice in the header sets the colour theme of this page and of Niisa Explorer: Green (the default), Blue, Purple, Orange, Monochrome or Dark (dark greys with green accents). It is kept in `~/.local/niisa/theme`, applies at once, and an open Explorer window follows it (see [the Explorer](ui.md)).
+
+## Commands
+
+| Command | Does |
+|---|---|
+| `niisa control` (or `niisa control serve`) | Run the page on 127.0.0.1:8764, and start the server if it is not running |
+| `niisa control start` | Start the server with the saved options and return (what the Claude Desktop launcher runs) |
+| `niisa control install` | Start the page at login, and now (macOS: a LaunchAgent, `~/Library/LaunchAgents/io.niisa.control.plist`) |
+| `niisa control uninstall` | Stop starting it at login |
+| `niisa control config` | Print the saved options and the `niisa serve` options they give |
+
+Without the page, `niisa start`, `niisa stop`, `niisa restart` and `niisa status` do the same from a terminal ([running.md](running.md)).
+
+## Security
+
+The page listens on 127.0.0.1 only and needs the same token as the Explorer, in its link (`~/.local/niisa/control.url`). It acts as server admin. On a remote machine, reach it through an SSH tunnel.

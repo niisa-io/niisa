@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The PyPI package `niisa`: a wheel per platform carrying the server binary (maturin's bin
+# bindings), so `uvx niisa` or `pip install niisa` runs it without a compiler. Built by
+# .github/workflows/release.yml from this folder; the version is engine/Cargo.toml's.
+# LICENSE, NOTICE and THIRD-PARTY-NOTICES.txt are copied here from the repository root before a
+# build (release.yml does it; they are not committed here), and go into the wheel's licence files.
+[build-system]
+requires = ["maturin>=1.16,<2"]  # license-files: checked with 1.16
+build-backend = "maturin"
+
+[project]
+name = "niisa"
+dynamic = ["version"]
+description = "An in-memory planning engine for AI agents, served over MCP."
+readme = "README.md"
+requires-python = ">=3.8"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE", "NOTICE", "THIRD-PARTY-NOTICES.txt"]
+
+[project.urls]
+Homepage = "https://niisa.io"
+Source = "https://github.com/niisa-io/niisa"
+
+[tool.maturin]
+bindings = "bin"
+manifest-path = "../../engine/Cargo.toml"
+strip = true

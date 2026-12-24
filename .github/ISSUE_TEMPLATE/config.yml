@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+blank_issues_enabled: false
+contact_links:
+  - name: Ideas and questions
+    url: https://github.com/niisa-io/niisa/discussions
+    about: Ideas, questions and show-and-tell go in Discussions.
+  - name: Security vulnerability
+    url: https://github.com/niisa-io/niisa/blob/main/SECURITY.md
+    about: Please report vulnerabilities privately, as SECURITY.md describes, not in an issue.

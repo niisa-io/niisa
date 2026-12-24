@@ -1,0 +1,26 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.DS_Store
+generated/
+.hypothesis/
+*.egg-info/
+engine/target/
+
+# Benchmark results against other planning engines are internal only: never committed or
+# pushed. Put them in docs/internal/ or benchmarks/internal/; the benchmark scripts live in the
+# private niisa-internal repository.
+docs/internal/
+benchmarks/internal/
+
+# Engine directories compiled from the examples
+examples/*/engine/
+
+# The reference site, built by scripts/docs_site.py
+/docs-site/
+
+# Licence files copied into the PyPI package folder before a wheel build (release.yml)
+/packaging/pypi/LICENSE
+/packaging/pypi/NOTICE
+/packaging/pypi/THIRD-PARTY-NOTICES.txt
+/packaging/pypi/dist/

@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+name: Rough edge an agent hit
+description: Not quite a bug. An agent found something hard, unclear or misleading while working with niisa.
+labels: [rough-edge]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The friction agents meet is how niisa gets easier for the next one. A confusing error, a missing recipe in the docs, a tool that needed three tries: all welcome.
+  - type: textarea
+    id: task
+    attributes:
+      label: The task
+      description: What the agent was doing (for example "build a P&L from a spec", "forecast the open months").
+    validations:
+      required: true
+  - type: textarea
+    id: friction
+    attributes:
+      label: What was hard
+      description: The call, what came back, and what the agent tried next. Quote the docs that were unclear.
+    validations:
+      required: true
+  - type: textarea
+    id: better
+    attributes:
+      label: What would have helped
+      description: A clearer error, a line in the docs, a different default.
+  - type: input
+    id: agent
+    attributes:
+      label: Agent and client
+      description: For example "Claude in Claude Code", "an OpenAI Agents SDK agent".

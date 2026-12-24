@@ -1,0 +1,1512 @@
+{
+ "args": {
+  "model": "niisa-generated/standard30k",
+  "binary": "niisa (installed 2026-11-24 16:14, sha256 ed90ef43db286871)",
+  "agents": "10,50,100,200",
+  "workloads": "reads,mixed,conflict,hot,slow",
+  "rounds": 3,
+  "cells": 20,
+  "think": 1.0,
+  "seed": 1,
+  "out": "s1.json",
+  "max_mb": 700,
+  "max_s": 240,
+  "min_free": 12
+ },
+ "runs": [
+  {
+   "workload": "reads",
+   "agents": 10,
+   "wall_s": 7.5,
+   "calls": 60,
+   "calls_per_s": 8.0,
+   "commits": 0,
+   "commits_per_s": 0.0,
+   "refused": 0,
+   "refusals": {},
+   "server_busy": 0.004,
+   "client_lag_ms": 1.4,
+   "footprint_mb": [
+    53.0,
+    53.0
+   ],
+   "min_free_percent": 33,
+   "latency_ms": {
+    "read_cells": {
+     "n": 30,
+     "p50": 1.77,
+     "p95": 2.68,
+     "p99": 3.69,
+     "max": 3.69
+    },
+    "read_slice": {
+     "n": 30,
+     "p50": 2.07,
+     "p95": 2.88,
+     "p99": 2.9,
+     "max": 2.9
+    }
+   },
+   "side_latency_ms": {},
+   "side_refused": [],
+   "checks": {
+    "cells": 0,
+    "wrong_live": 0,
+    "wrong_after_restart": 0,
+    "top_live": "51683095.82",
+    "top_after_restart": "51683095.82",
+    "ok": true
+   }
+  },
+  {
+   "workload": "reads",
+   "agents": 50,
+   "wall_s": 11.67,
+   "calls": 300,
+   "calls_per_s": 25.7,
+   "commits": 0,
+   "commits_per_s": 0.0,
+   "refused": 0,
+   "refusals": {},
+   "server_busy": 0.012,
+   "client_lag_ms": 4.5,
+   "footprint_mb": [
+    55.0,
+    55.0
+   ],
+   "min_free_percent": 31,
+   "latency_ms": {
+    "read_cells": {
+     "n": 150,
+     "p50": 1.14,
+     "p95": 2.72,
+     "p99": 6.92,
+     "max": 8.73
+    },
+    "read_slice": {
+     "n": 150,
+     "p50": 1.32,
+     "p95": 3.97,
+     "p99": 10.7,
+     "max": 19.46
+    }
+   },
+   "side_latency_ms": {},
+   "side_refused": [],
+   "checks": {
+    "cells": 0,
+    "wrong_live": 0,
+    "wrong_after_restart": 0,
+    "top_live": "51683095.82",
+    "top_after_restart": "51683095.82",
+    "ok": true
+   }
+  },
+  {
+   "workload": "reads",
+   "agents": 100,
+   "wall_s": 11.72,
+   "calls": 600,
+   "calls_per_s": 51.2,
+   "commits": 0,
+   "commits_per_s": 0.0,
+   "refused": 0,
+   "refusals": {},
+   "server_busy": 0.017,
+   "client_lag_ms": 2.2,
+   "footprint_mb": [
+    56.0,
+    57.0
+   ],
+   "min_free_percent": 31,
+   "latency_ms": {
+    "read_cells": {
+     "n": 300,
+     "p50": 1.02,
+     "p95": 3.07,
+     "p99": 9.97,
+     "max": 11.29
+    },
+    "read_slice": {
+     "n": 300,
+     "p50": 1.11,
+     "p95": 2.68,
+     "p99": 4.98,
+     "max": 13.73
+    }
+   },
+   "side_latency_ms": {},
+   "side_refused": [],
+   "checks": {
+    "cells": 0,
+    "wrong_live": 0,
+    "wrong_after_restart": 0,
+    "top_live": "51683095.82",
+    "top_after_restart": "51683095.82",
+    "ok": true
+   }
+  },
+  {
+   "workload": "reads",
+   "agents": 200,
+   "wall_s": 13.31,
+   "calls": 1200,
+   "calls_per_s": 90.2,
+   "commits": 0,
+   "commits_per_s": 0.0,
+   "refused": 0,
+   "refusals": {},
+   "server_busy": 0.026,
+   "client_lag_ms": 17.3,
+   "footprint_mb": [
+    59.0,
+    60.0
+   ],
+   "min_free_percent": 31,
+   "latency_ms": {
+    "read_cells": {
+     "n": 600,
+     "p50": 1.12,
+     "p95": 2.2,
+     "p99": 2.99,
+     "max": 11.46
+    },
+    "read_slice": {
+     "n": 600,
+     "p50": 1.27,
+     "p95": 2.41,
+     "p99": 3.19,
+     "max": 5.24
+    }
+   },
+   "side_latency_ms": {},
+   "side_refused": [],
+   "checks": {
+    "cells": 0,
+    "wrong_live": 0,
+    "wrong_after_restart": 0,
+    "top_live": "51683095.82",
+    "top_after_restart": "51683095.82",
+    "ok": true
+   }
+  },
+  {
+   "workload": "mixed",
+   "agents": 10,
+   "wall_s": 17.38,
+   "calls": 180,
+   "calls_per_s": 10.4,
+   "commits": 30,
+   "commits_per_s": 1.7,
+   "refused": 0,
+   "refusals": {},
+   "server_busy": 0.018,
+   "client_lag_ms": 3.4,
+   "footprint_mb": [
+    55.0,
+    55.0
+   ],
+   "min_free_percent": 29,
+   "latency_ms": {
+    "commit_sandbox": {
+     "n": 30,
+     "p50": 6.69,
+     "p95": 10.07,
+     "p99": 10.11,
+     "max": 10.11
+    },
+    "create_sandbox": {
+     "n": 30,
+     "p50": 1.49,
+     "p95": 3.07,
+     "p99": 6.38,
+     "max": 6.38
+    },
+    "diff_sandbox": {
+     "n": 30,
+     "p50": 6.4,
+     "p95": 9.23,
+     "p99": 10.96,
+     "max": 10.96
+    },
+    "read_cells": {
+     "n": 30,
+     "p50": 1.26,
+     "p95": 1.76,
+     "p99": 2.2,
+     "max": 2.2
+    },
+    "read_slice": {
+     "n": 30,
+     "p50": 1.45,
+     "p95": 2.89,
+     "p99": 2.91,
+     "max": 2.91
+    },
+    "write_cells": {
+     "n": 30,
+     "p50": 3.63,
+     "p95": 7.26,
+     "p99": 7.34,
+     "max": 7.34
+    }
+   },
+   "side_latency_ms": {},
+   "side_refused": [],
+   "checks": {
+    "cells": 200,
+    "wrong_live": 0,
+    "wrong_after_restart": 0,
+    "top_live": "20423538.76",
+    "top_after_restart": "20423538.76",
+    "ok": true
+   }
+  },
+  {
+   "workload": "mixed",
+   "agents": 50,
+   "wall_s": 19.59,
+   "calls": 900,
+   "calls_per_s": 45.9,
+   "commits": 150,
+   "commits_per_s": 7.7,
+   "refused": 0,
+   "refusals": {},
+   "server_busy": 0.111,
+   "client_lag_ms": 71.1,
+   "footprint_mb": [
+    55.0,
+    56.0
+   ],
+   "min_free_percent": 28,
+   "latency_ms": {
+    "commit_sandbox": {
+     "n": 150,
+     "p50": 7.33,
+     "p95": 24.0,
+     "p99": 111.65,
+     "max": 238.38
+    },
+    "create_sandbox": {
+     "n": 150,
+     "p50": 1.1,
+     "p95": 5.37,
+     "p99": 10.01,
+     "max": 22.7
+    },
+    "diff_sandbox": {
+     "n": 150,
+     "p50": 5.81,
+     "p95": 10.72,
+     "p99": 72.17,
+     "max": 112.69
+    },
+    "read_cells": {
+     "n": 150,
+     "p50": 0.96,
+     "p95": 2.56,
+     "p99": 11.33,
+     "max": 11.76
+    },
+    "read_slice": {
+     "n": 150,
+     "p50": 1.2,
+     "p95": 5.96,
+     "p99": 13.72,
+     "max": 18.89
+    },
+    "write_cells": {
+     "n": 150,
+     "p50": 2.35,
+     "p95": 10.15,
+     "p99": 24.21,
+     "max": 58.89
+    }
+   },
+   "side_latency_ms": {},
+   "side_refused": [],
+   "checks": {
+    "cells": 1000,
+    "wrong_live": 0,
+    "wrong_after_restart": 0,
+    "top_live": "-86606810.14",
+    "top_after_restart": "-86606810.14",
+    "ok": true
+   }
+  },
+  {
+   "workload": "mixed",
+   "agents": 100,
+   "wall_s": 19.56,
+   "calls": 1800,
+   "calls_per_s": 92.0,
+   "commits": 300,
+   "commits_per_s": 15.3,
+   "refused": 0,
+   "refusals": {},
+   "server_busy": 0.188,
+   "client_lag_ms": 86.8,
+   "footprint_mb": [
+    57.0,
+    94.0
+   ],
+   "min_free_percent": 28,
+   "latency_ms": {
+    "commit_sandbox": {
+     "n": 300,
+     "p50": 8.6,
+     "p95": 17.36,
+     "p99": 36.01,
+     "max": 52.9
+    },
+    "create_sandbox": {
+     "n": 300,
+     "p50": 1.39,
+     "p95": 31.74,
+     "p99": 49.41,
+     "max": 165.82
+    },
+    "diff_sandbox": {
+     "n": 300,
+     "p50": 6.31,
+     "p95": 14.82,
+     "p99": 31.06,
+     "max": 46.77
+    },
+    "read_cells": {
+     "n": 300,
+     "p50": 0.98,
+     "p95": 9.72,
+     "p99": 30.06,
+     "max": 41.41
+    },
+    "read_slice": {
+     "n": 300,
+     "p50": 1.02,
+     "p95": 15.57,
+     "p99": 45.61,
+     "max": 167.65
+    },
+    "write_cells": {
+     "n": 300,
+     "p50": 2.01,
+     "p95": 14.45,
+     "p99": 49.89,
+     "max": 122.52
+    }
+   },
+   "side_latency_ms": {},
+   "side_refused": [],
+   "checks": {
+    "cells": 2000,
+    "wrong_live": 0,
+    "wrong_after_restart": 0,
+    "top_live": "-235286112.36",
+    "top_after_restart": "-235286112.36",
+    "ok": true
+   }
+  },
+  {
+   "workload": "mixed",
+   "agents": 200,
+   "wall_s": 24.13,
+   "calls": 3600,
+   "calls_per_s": 149.2,
+   "commits": 600,
+   "commits_per_s": 24.9,
+   "refused": 0,
+   "refusals": {},
+   "server_busy": 0.551,
+   "client_lag_ms": 328.3,
+   "footprint_mb": [
+    58.0,
+    203.0
+   ],
+   "min_free_percent": 28,
+   "latency_ms": {
+    "commit_sandbox": {
+     "n": 600,
+     "p50": 55.61,
+     "p95": 1034.46,
+     "p99": 1429.33,
+     "max": 2245.19
+    },
+    "create_sandbox": {
+     "n": 600,
+     "p50": 24.07,
+     "p95": 576.86,
+     "p99": 1475.61,
+     "max": 2317.63
+    },
+    "diff_sandbox": {
+     "n": 600,
+     "p50": 49.65,
+     "p95": 1241.72,
+     "p99": 1547.22,
+     "max": 2143.42
+    },
+    "read_cells": {
+     "n": 600,
+     "p50": 37.29,
+     "p95": 1234.87,
+     "p99": 1399.84,
+     "max": 1873.86
+    },
+    "read_slice": {
+     "n": 600,
+     "p50": 33.54,
+     "p95": 1229.14,
+     "p99": 1532.8,
+     "max": 2820.04
+    },
+    "write_cells": {
+     "n": 600,
+     "p50": 38.08,
+     "p95": 1353.31,
+     "p99": 1517.74,
+     "max": 1626.72
+    }
+   },
+   "side_latency_ms": {},
+   "side_refused": [],
+   "checks": {
+    "cells": 4000,
+    "wrong_live": 0,
+    "wrong_after_restart": 0,
+    "top_live": "-532067219.29",
+    "top_after_restart": "-532067219.29",
+    "ok": true
+   }
+  },
+  {
+   "workload": "conflict",
+   "agents": 10,
+   "wall_s": 17.45,
+   "calls": 204,
+   "calls_per_s": 11.7,
+   "commits": 6,
+   "commits_per_s": 0.3,
+   "refused": 24,
+   "refusals": {
+    "Sandbox 'sbN' branched at version N and the base has since changed what it ": 8,
+    "Sandbox 'sbN' branched at version N and the base has since changed what it": 16
+   },
+   "server_busy": 0.013,
+   "client_lag_ms": 3.3,
+   "footprint_mb": [
+    53.0,
+    54.0
+   ],
+   "min_free_percent": 29,
+   "latency_ms": {
+    "commit_sandbox": {
+     "n": 30,
+     "p50": 2.93,
+     "p95": 13.44,
+     "p99": 20.46,
+     "max": 20.46
+    },
+    "create_sandbox": {
+     "n": 30,
+     "p50": 1.36,
+     "p95": 3.13,
+     "p99": 4.92,
+     "max": 4.92
+    },
+    "diff_sandbox": {
+     "n": 30,
+     "p50": 6.04,
+     "p95": 11.55,
+     "p99": 21.41,
+     "max": 21.41
+    },
+    "discard_sandbox": {
+     "n": 24,
+     "p50": 0.58,
+     "p95": 1.19,
+     "p99": 1.72,
+     "max": 1.72
+    },
+    "read_cells": {
+     "n": 30,
+     "p50": 1.12,
+     "p95": 2.55,
+     "p99": 2.84,
+     "max": 2.84
+    },
+    "read_slice": {
+     "n": 30,
+     "p50": 1.49,
+     "p95": 3.31,
+     "p99": 3.94,
+     "max": 3.94
+    },
+    "write_cells": {
+     "n": 30,
+     "p50": 3.0,
+     "p95": 6.22,
+     "p99": 12.73,
+     "max": 12.73
+    }
+   },
+   "side_latency_ms": {},
+   "side_refused": [],
+   "checks": {
+    "cells": 0,
+    "wrong_live": 0,
+    "wrong_after_restart": 0,
+    "top_live": "48398349.89",
+    "top_after_restart": "48398349.89",
+    "ok": true
+   }
+  },
+  {
+   "workload": "conflict",
+   "agents": 50,
+   "wall_s": 19.4,
+   "calls": 1038,
+   "calls_per_s": 53.5,
+   "commits": 12,
+   "commits_per_s": 0.6,
+   "refused": 138,
+   "refusals": {
+    "Sandbox 'sbN' branched at version N and the base has since changed what it": 85,
+    "Sandbox 'sbN' branched at version N and the base has since changed what it ": 8,
+    "Sandbox 'sbN' branched at version N and the base has since changed what i": 42,
+    "Sandbox 'sbN' branched at version N and the base has since changed what ": 3
+   },
+   "server_busy": 0.037,
+   "client_lag_ms": 1.7,
+   "footprint_mb": [
+    54.0,
+    55.0
+   ],
+   "min_free_percent": 30,
+   "latency_ms": {
+    "commit_sandbox": {
+     "n": 150,
+     "p50": 1.89,
+     "p95": 6.02,
+     "p99": 9.24,
+     "max": 9.66
+    },
+    "create_sandbox": {
+     "n": 150,
+     "p50": 1.15,
+     "p95": 2.77,
+     "p99": 6.88,
+     "max": 9.84
+    },
+    "diff_sandbox": {
+     "n": 150,
+     "p50": 4.92,
+     "p95": 7.44,
+     "p99": 8.96,
+     "max": 9.79
+    },
+    "discard_sandbox": {
+     "n": 138,
+     "p50": 0.47,
+     "p95": 1.52,
+     "p99": 1.99,
+     "max": 2.01
+    },
+    "read_cells": {
+     "n": 150,
+     "p50": 1.04,
+     "p95": 2.05,
+     "p99": 4.37,
+     "max": 8.39
+    },
+    "read_slice": {
+     "n": 150,
+     "p50": 1.07,
+     "p95": 2.56,
+     "p99": 4.04,
+     "max": 5.18
+    },
+    "write_cells": {
+     "n": 150,
+     "p50": 2.24,
+     "p95": 4.23,
+     "p99": 10.85,
+     "max": 11.13
+    }
+   },
+   "side_latency_ms": {},
+   "side_refused": [],
+   "checks": {
+    "cells": 0,
+    "wrong_live": 0,
+    "wrong_after_restart": 0,
+    "top_live": "47874853.66",
+    "top_after_restart": "47874853.66",
+    "ok": true
+   }
+  },
+  {
+   "workload": "conflict",
+   "agents": 100,
+   "wall_s": 19.5,
+   "calls": 2085,
+   "calls_per_s": 106.9,
+   "commits": 15,
+   "commits_per_s": 0.8,
+   "refused": 285,
+   "refusals": {
+    "Sandbox 'sbN' branched at version N and the base has since changed what it": 88,
+    "Sandbox 'sbN' branched at version N and the base has since changed what it ": 8,
+    "Sandbox 'sbN' branched at version N and the base has since changed what i": 159,
+    "Sandbox 'sbN' branched at version N and the base has since changed what ": 30
+   },
+   "server_busy": 0.072,
+   "client_lag_ms": 17.1,
+   "footprint_mb": [
+    57.0,
+    62.0
+   ],
+   "min_free_percent": 28,
+   "latency_ms": {
+    "commit_sandbox": {
+     "n": 300,
+     "p50": 1.8,
+     "p95": 7.43,
+     "p99": 10.26,
+     "max": 14.36
+    },
+    "create_sandbox": {
+     "n": 300,
+     "p50": 1.09,
+     "p95": 3.78,
+     "p99": 19.89,
+     "max": 46.99
+    },
+    "diff_sandbox": {
+     "n": 300,
+     "p50": 4.75,
+     "p95": 7.76,
+     "p99": 11.81,
+     "max": 25.67
+    },
+    "discard_sandbox": {
+     "n": 285,
+     "p50": 0.46,
+     "p95": 1.89,
+     "p99": 3.59,
+     "max": 14.05
+    },
+    "read_cells": {
+     "n": 300,
+     "p50": 1.1,
+     "p95": 3.13,
+     "p99": 13.4,
+     "max": 21.43
+    },
+    "read_slice": {
+     "n": 300,
+     "p50": 1.03,
+     "p95": 3.92,
+     "p99": 16.5,
+     "max": 47.31
+    },
+    "write_cells": {
+     "n": 300,
+     "p50": 2.11,
+     "p95": 5.33,
+     "p99": 14.58,
+     "max": 40.9
+    }
+   },
+   "side_latency_ms": {},
+   "side_refused": [],
+   "checks": {
+    "cells": 0,
+    "wrong_live": 0,
+    "wrong_after_restart": 0,
+    "top_live": "50646704.96",
+    "top_after_restart": "50646704.96",
+    "ok": true
+   }
+  },
+  {
+   "workload": "conflict",
+   "agents": 200,
+   "wall_s": 22.29,
+   "calls": 4184,
+   "calls_per_s": 187.7,
+   "commits": 16,
+   "commits_per_s": 0.7,
+   "refused": 584,
+   "refusals": {
+    "Sandbox 'sbN' branched at version N and the base has since changed what it": 88,
+    "Sandbox 'sbN' branched at version N and the base has since changed what it ": 9,
+    "Sandbox 'sbN' branched at version N and the base has since changed what i": 356,
+    "Sandbox 'sbN' branched at version N and the base has since changed what ": 131
+   },
+   "server_busy": 0.12,
+   "client_lag_ms": 4.2,
+   "footprint_mb": [
+    59.0,
+    104.0
+   ],
+   "min_free_percent": 28,
+   "latency_ms": {
+    "commit_sandbox": {
+     "n": 600,
+     "p50": 1.83,
+     "p95": 10.91,
+     "p99": 14.2,
+     "max": 43.01
+    },
+    "create_sandbox": {
+     "n": 600,
+     "p50": 0.96,
+     "p95": 5.25,
+     "p99": 12.93,
+     "max": 40.03
+    },
+    "diff_sandbox": {
+     "n": 600,
+     "p50": 4.54,
+     "p95": 11.8,
+     "p99": 16.5,
+     "max": 26.93
+    },
+    "discard_sandbox": {
+     "n": 584,
+     "p50": 0.52,
+     "p95": 3.29,
+     "p99": 10.93,
+     "max": 14.2
+    },
+    "read_cells": {
+     "n": 600,
+     "p50": 1.04,
+     "p95": 4.45,
+     "p99": 12.75,
+     "max": 14.56
+    },
+    "read_slice": {
+     "n": 600,
+     "p50": 0.96,
+     "p95": 4.52,
+     "p99": 11.08,
+     "max": 39.51
+    },
+    "write_cells": {
+     "n": 600,
+     "p50": 1.97,
+     "p95": 6.96,
+     "p99": 13.99,
+     "max": 34.55
+    }
+   },
+   "side_latency_ms": {},
+   "side_refused": [],
+   "checks": {
+    "cells": 0,
+    "wrong_live": 0,
+    "wrong_after_restart": 0,
+    "top_live": "50646704.96",
+    "top_after_restart": "50646704.96",
+    "ok": true
+   }
+  },
+  {
+   "workload": "hot",
+   "agents": 10,
+   "wall_s": 20.22,
+   "calls": 198,
+   "calls_per_s": 9.8,
+   "commits": 30,
+   "commits_per_s": 1.5,
+   "refused": 0,
+   "refusals": {},
+   "server_busy": 0.216,
+   "client_lag_ms": 195.1,
+   "footprint_mb": [
+    53.0,
+    53.0
+   ],
+   "min_free_percent": 28,
+   "latency_ms": {
+    "commit_sandbox": {
+     "n": 30,
+     "p50": 26.23,
+     "p95": 87.37,
+     "p99": 732.03,
+     "max": 732.03
+    },
+    "create_sandbox": {
+     "n": 30,
+     "p50": 7.29,
+     "p95": 53.8,
+     "p99": 58.81,
+     "max": 58.81
+    },
+    "diff_sandbox": {
+     "n": 30,
+     "p50": 15.88,
+     "p95": 51.32,
+     "p99": 68.66,
+     "max": 68.66
+    },
+    "read_cells": {
+     "n": 30,
+     "p50": 8.28,
+     "p95": 67.81,
+     "p99": 1272.29,
+     "max": 1272.29
+    },
+    "read_slice": {
+     "n": 30,
+     "p50": 7.1,
+     "p95": 80.98,
+     "p99": 88.42,
+     "max": 88.42
+    },
+    "write_cells": {
+     "n": 30,
+     "p50": 16.31,
+     "p95": 88.33,
+     "p99": 135.87,
+     "max": 135.87
+    }
+   },
+   "side_latency_ms": {
+    "write_cells": {
+     "n": 18,
+     "p50": 15.96,
+     "p95": 1264.02,
+     "p99": 1264.02,
+     "max": 1264.02
+    }
+   },
+   "side_refused": [],
+   "checks": {
+    "cells": 200,
+    "wrong_live": 0,
+    "wrong_after_restart": 0,
+    "top_live": "20357279.96",
+    "top_after_restart": "20357279.96",
+    "ok": true
+   }
+  },
+  {
+   "workload": "hot",
+   "agents": 50,
+   "wall_s": 20.52,
+   "calls": 919,
+   "calls_per_s": 44.8,
+   "commits": 150,
+   "commits_per_s": 7.3,
+   "refused": 0,
+   "refusals": {},
+   "server_busy": 0.465,
+   "client_lag_ms": 253.3,
+   "footprint_mb": [
+    54.0,
+    72.0
+   ],
+   "min_free_percent": 29,
+   "latency_ms": {
+    "commit_sandbox": {
+     "n": 150,
+     "p50": 58.46,
+     "p95": 229.69,
+     "p99": 445.44,
+     "max": 514.44
+    },
+    "create_sandbox": {
+     "n": 150,
+     "p50": 21.6,
+     "p95": 136.58,
+     "p99": 233.11,
+     "max": 234.08
+    },
+    "diff_sandbox": {
+     "n": 150,
+     "p50": 47.17,
+     "p95": 235.48,
+     "p99": 319.05,
+     "max": 436.4
+    },
+    "read_cells": {
+     "n": 150,
+     "p50": 25.84,
+     "p95": 145.08,
+     "p99": 194.21,
+     "max": 203.23
+    },
+    "read_slice": {
+     "n": 150,
+     "p50": 28.65,
+     "p95": 157.63,
+     "p99": 288.95,
+     "max": 418.87
+    },
+    "write_cells": {
+     "n": 150,
+     "p50": 35.55,
+     "p95": 174.69,
+     "p99": 316.19,
+     "max": 383.47
+    }
+   },
+   "side_latency_ms": {
+    "write_cells": {
+     "n": 19,
+     "p50": 35.12,
+     "p95": 548.91,
+     "p99": 548.91,
+     "max": 548.91
+    }
+   },
+   "side_refused": [],
+   "checks": {
+    "cells": 1000,
+    "wrong_live": 0,
+    "wrong_after_restart": 0,
+    "top_live": "-86631383.80",
+    "top_after_restart": "-86631383.80",
+    "ok": true
+   }
+  },
+  {
+   "workload": "hot",
+   "agents": 100,
+   "wall_s": 35.31,
+   "calls": 1820,
+   "calls_per_s": 51.6,
+   "commits": 300,
+   "commits_per_s": 8.5,
+   "refused": 0,
+   "refusals": {},
+   "server_busy": 0.73,
+   "client_lag_ms": 216.5,
+   "footprint_mb": [
+    56.0,
+    109.0
+   ],
+   "min_free_percent": 29,
+   "latency_ms": {
+    "commit_sandbox": {
+     "n": 300,
+     "p50": 613.01,
+     "p95": 2469.7,
+     "p99": 5829.13,
+     "max": 7229.64
+    },
+    "create_sandbox": {
+     "n": 300,
+     "p50": 661.05,
+     "p95": 3130.27,
+     "p99": 5827.25,
+     "max": 5903.31
+    },
+    "diff_sandbox": {
+     "n": 300,
+     "p50": 619.62,
+     "p95": 5198.69,
+     "p99": 5889.12,
+     "max": 7087.92
+    },
+    "read_cells": {
+     "n": 300,
+     "p50": 597.35,
+     "p95": 2899.71,
+     "p99": 5751.28,
+     "max": 5785.79
+    },
+    "read_slice": {
+     "n": 300,
+     "p50": 675.56,
+     "p95": 4761.37,
+     "p99": 5820.2,
+     "max": 7279.43
+    },
+    "write_cells": {
+     "n": 300,
+     "p50": 705.8,
+     "p95": 5303.22,
+     "p99": 5867.26,
+     "max": 7190.79
+    }
+   },
+   "side_latency_ms": {
+    "write_cells": {
+     "n": 20,
+     "p50": 506.25,
+     "p95": 5570.9,
+     "p99": 5570.9,
+     "max": 5570.9
+    }
+   },
+   "side_refused": [],
+   "checks": {
+    "cells": 2000,
+    "wrong_live": 0,
+    "wrong_after_restart": 0,
+    "top_live": "-235134853.12",
+    "top_after_restart": "-235134853.12",
+    "ok": true
+   }
+  },
+  {
+   "workload": "hot",
+   "agents": 200,
+   "wall_s": 58.99,
+   "calls": 3621,
+   "calls_per_s": 61.4,
+   "commits": 600,
+   "commits_per_s": 10.2,
+   "refused": 0,
+   "refusals": {},
+   "server_busy": 0.869,
+   "client_lag_ms": 187.6,
+   "footprint_mb": [
+    58.0,
+    262.0
+   ],
+   "min_free_percent": 29,
+   "latency_ms": {
+    "commit_sandbox": {
+     "n": 600,
+     "p50": 1784.4,
+     "p95": 4990.34,
+     "p99": 7496.06,
+     "max": 13072.96
+    },
+    "create_sandbox": {
+     "n": 600,
+     "p50": 891.09,
+     "p95": 5119.82,
+     "p99": 6756.57,
+     "max": 9241.49
+    },
+    "diff_sandbox": {
+     "n": 600,
+     "p50": 1905.3,
+     "p95": 5294.41,
+     "p99": 7460.27,
+     "max": 12204.6
+    },
+    "read_cells": {
+     "n": 600,
+     "p50": 1365.73,
+     "p95": 4968.43,
+     "p99": 7579.72,
+     "max": 9981.54
+    },
+    "read_slice": {
+     "n": 600,
+     "p50": 979.17,
+     "p95": 5111.12,
+     "p99": 5680.37,
+     "max": 9714.16
+    },
+    "write_cells": {
+     "n": 600,
+     "p50": 1172.72,
+     "p95": 5047.92,
+     "p99": 6956.19,
+     "max": 10859.46
+    }
+   },
+   "side_latency_ms": {
+    "write_cells": {
+     "n": 21,
+     "p50": 1006.0,
+     "p95": 4562.14,
+     "p99": 4943.72,
+     "max": 4943.72
+    }
+   },
+   "side_refused": [],
+   "checks": {
+    "cells": 4000,
+    "wrong_live": 0,
+    "wrong_after_restart": 0,
+    "top_live": "-531117157.78",
+    "top_after_restart": "-531117157.78",
+    "ok": true
+   }
+  },
+  {
+   "workload": "slow",
+   "agents": 10,
+   "wall_s": 21.49,
+   "calls": 216,
+   "calls_per_s": 10.1,
+   "commits": 30,
+   "commits_per_s": 1.4,
+   "refused": 0,
+   "refusals": {},
+   "server_busy": 0.523,
+   "client_lag_ms": 127.4,
+   "footprint_mb": [
+    46.0,
+    77.0
+   ],
+   "min_free_percent": 29,
+   "latency_ms": {
+    "commit_sandbox": {
+     "n": 30,
+     "p50": 34.96,
+     "p95": 323.39,
+     "p99": 902.79,
+     "max": 902.79
+    },
+    "create_sandbox": {
+     "n": 30,
+     "p50": 365.39,
+     "p95": 1655.82,
+     "p99": 2081.45,
+     "max": 2081.45
+    },
+    "diff_sandbox": {
+     "n": 30,
+     "p50": 64.82,
+     "p95": 1809.88,
+     "p99": 1908.48,
+     "max": 1908.48
+    },
+    "read_cells": {
+     "n": 30,
+     "p50": 9.15,
+     "p95": 208.15,
+     "p99": 216.29,
+     "max": 216.29
+    },
+    "read_slice": {
+     "n": 30,
+     "p50": 59.67,
+     "p95": 1987.59,
+     "p99": 2137.48,
+     "max": 2137.48
+    },
+    "write_cells": {
+     "n": 30,
+     "p50": 46.44,
+     "p95": 1883.6,
+     "p99": 1971.03,
+     "max": 1971.03
+    }
+   },
+   "side_latency_ms": {
+    "create_sandbox": {
+     "n": 12,
+     "p50": 3.11,
+     "p95": 64.06,
+     "p99": 64.06,
+     "max": 64.06
+    },
+    "save_rule": {
+     "n": 12,
+     "p50": 568.27,
+     "p95": 2288.08,
+     "p99": 2288.08,
+     "max": 2288.08
+    },
+    "discard_sandbox": {
+     "n": 12,
+     "p50": 29.62,
+     "p95": 256.84,
+     "p99": 256.84,
+     "max": 256.84
+    }
+   },
+   "side_refused": [],
+   "checks": {
+    "cells": 200,
+    "wrong_live": 0,
+    "wrong_after_restart": 0,
+    "top_live": "20423538.76",
+    "top_after_restart": "20423538.76",
+    "ok": true
+   }
+  },
+  {
+   "workload": "slow",
+   "agents": 50,
+   "wall_s": 22.14,
+   "calls": 939,
+   "calls_per_s": 42.4,
+   "commits": 150,
+   "commits_per_s": 6.8,
+   "refused": 0,
+   "refusals": {},
+   "server_busy": 0.698,
+   "client_lag_ms": 63.9,
+   "footprint_mb": [
+    54.0,
+    127.0
+   ],
+   "min_free_percent": 25,
+   "latency_ms": {
+    "commit_sandbox": {
+     "n": 150,
+     "p50": 57.3,
+     "p95": 218.73,
+     "p99": 660.09,
+     "max": 2148.72
+    },
+    "create_sandbox": {
+     "n": 150,
+     "p50": 67.21,
+     "p95": 391.5,
+     "p99": 571.26,
+     "max": 611.67
+    },
+    "diff_sandbox": {
+     "n": 150,
+     "p50": 61.97,
+     "p95": 623.74,
+     "p99": 1769.84,
+     "max": 1840.39
+    },
+    "read_cells": {
+     "n": 150,
+     "p50": 32.12,
+     "p95": 205.74,
+     "p99": 297.19,
+     "max": 609.25
+    },
+    "read_slice": {
+     "n": 150,
+     "p50": 73.56,
+     "p95": 434.51,
+     "p99": 1631.94,
+     "max": 1864.81
+    },
+    "write_cells": {
+     "n": 150,
+     "p50": 60.33,
+     "p95": 377.12,
+     "p99": 537.44,
+     "max": 594.19
+    }
+   },
+   "side_latency_ms": {
+    "create_sandbox": {
+     "n": 13,
+     "p50": 15.11,
+     "p95": 202.36,
+     "p99": 202.36,
+     "max": 202.36
+    },
+    "save_rule": {
+     "n": 13,
+     "p50": 495.89,
+     "p95": 1505.49,
+     "p99": 1505.49,
+     "max": 1505.49
+    },
+    "discard_sandbox": {
+     "n": 13,
+     "p50": 62.41,
+     "p95": 702.32,
+     "p99": 702.32,
+     "max": 702.32
+    }
+   },
+   "side_refused": [],
+   "checks": {
+    "cells": 1000,
+    "wrong_live": 0,
+    "wrong_after_restart": 0,
+    "top_live": "-86606810.14",
+    "top_after_restart": "-86606810.14",
+    "ok": true
+   }
+  },
+  {
+   "workload": "slow",
+   "agents": 100,
+   "wall_s": 39.34,
+   "calls": 1830,
+   "calls_per_s": 46.5,
+   "commits": 300,
+   "commits_per_s": 7.6,
+   "refused": 0,
+   "refusals": {},
+   "server_busy": 0.832,
+   "client_lag_ms": 124.0,
+   "footprint_mb": [
+    56.0,
+    163.0
+   ],
+   "min_free_percent": 28,
+   "latency_ms": {
+    "commit_sandbox": {
+     "n": 300,
+     "p50": 1197.08,
+     "p95": 2593.3,
+     "p99": 2779.45,
+     "max": 4056.66
+    },
+    "create_sandbox": {
+     "n": 300,
+     "p50": 1104.07,
+     "p95": 2664.84,
+     "p99": 2943.67,
+     "max": 3964.93
+    },
+    "diff_sandbox": {
+     "n": 300,
+     "p50": 1217.45,
+     "p95": 2794.52,
+     "p99": 3736.97,
+     "max": 4179.33
+    },
+    "read_cells": {
+     "n": 300,
+     "p50": 1095.58,
+     "p95": 2636.43,
+     "p99": 4097.9,
+     "max": 4402.36
+    },
+    "read_slice": {
+     "n": 300,
+     "p50": 1122.59,
+     "p95": 2724.05,
+     "p99": 2950.71,
+     "max": 3109.63
+    },
+    "write_cells": {
+     "n": 300,
+     "p50": 1239.52,
+     "p95": 2790.1,
+     "p99": 3828.43,
+     "max": 3879.72
+    }
+   },
+   "side_latency_ms": {
+    "create_sandbox": {
+     "n": 10,
+     "p50": 917.46,
+     "p95": 1380.85,
+     "p99": 1380.85,
+     "max": 1380.85
+    },
+    "save_rule": {
+     "n": 10,
+     "p50": 1502.24,
+     "p95": 2488.1,
+     "p99": 2488.1,
+     "max": 2488.1
+    },
+    "discard_sandbox": {
+     "n": 10,
+     "p50": 1179.58,
+     "p95": 2900.94,
+     "p99": 2900.94,
+     "max": 2900.94
+    }
+   },
+   "side_refused": [],
+   "checks": {
+    "cells": 2000,
+    "wrong_live": 0,
+    "wrong_after_restart": 0,
+    "top_live": "-235286112.36",
+    "top_after_restart": "-235286112.36",
+    "ok": true
+   }
+  },
+  {
+   "workload": "slow",
+   "agents": 200,
+   "wall_s": 28.33,
+   "calls": 3651,
+   "calls_per_s": 128.9,
+   "commits": 600,
+   "commits_per_s": 21.2,
+   "refused": 0,
+   "refusals": {},
+   "server_busy": 0.641,
+   "client_lag_ms": 66.2,
+   "footprint_mb": [
+    58.0,
+    297.0
+   ],
+   "min_free_percent": 33,
+   "latency_ms": {
+    "commit_sandbox": {
+     "n": 600,
+     "p50": 277.96,
+     "p95": 1284.93,
+     "p99": 1430.75,
+     "max": 1470.6
+    },
+    "create_sandbox": {
+     "n": 600,
+     "p50": 261.34,
+     "p95": 1291.52,
+     "p99": 1409.79,
+     "max": 2296.9
+    },
+    "diff_sandbox": {
+     "n": 600,
+     "p50": 323.1,
+     "p95": 1327.17,
+     "p99": 1416.91,
+     "max": 2271.96
+    },
+    "read_cells": {
+     "n": 600,
+     "p50": 268.31,
+     "p95": 1343.54,
+     "p99": 1440.32,
+     "max": 3749.82
+    },
+    "read_slice": {
+     "n": 600,
+     "p50": 313.62,
+     "p95": 1283.94,
+     "p99": 1382.64,
+     "max": 2565.94
+    },
+    "write_cells": {
+     "n": 600,
+     "p50": 296.9,
+     "p95": 1322.16,
+     "p99": 1411.86,
+     "max": 2534.14
+    }
+   },
+   "side_latency_ms": {
+    "create_sandbox": {
+     "n": 17,
+     "p50": 4.66,
+     "p95": 1207.43,
+     "p99": 1207.43,
+     "max": 1207.43
+    },
+    "save_rule": {
+     "n": 17,
+     "p50": 169.43,
+     "p95": 1165.87,
+     "p99": 1165.87,
+     "max": 1165.87
+    },
+    "discard_sandbox": {
+     "n": 17,
+     "p50": 60.7,
+     "p95": 1193.38,
+     "p99": 1193.38,
+     "max": 1193.38
+    }
+   },
+   "side_refused": [],
+   "checks": {
+    "cells": 4000,
+    "wrong_live": 0,
+    "wrong_after_restart": 0,
+    "top_live": "-532067219.29",
+    "top_after_restart": "-532067219.29",
+    "ok": true
+   }
+  }
+ ]
+}

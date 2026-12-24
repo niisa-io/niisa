@@ -1,0 +1,28 @@
+element,attribute,value
+Group,Code,GRP
+Group,Short Name,Group
+Group,Currency,AUD
+Hockey Stick AU,Code,HS-AU
+Hockey Stick AU,Short Name,AU
+Hockey Stick AU,Currency,AUD
+Hockey Stick AU,Country,Australia
+Hockey Stick AU,Country Code,AU
+Hockey Stick AU,Hemisphere,South
+Hockey Stick AU,Tax Rate,0.3000
+Hockey Stick AU,Opened,2016-07-01
+Hockey Stick UK,Code,HS-UK
+Hockey Stick UK,Short Name,UK
+Hockey Stick UK,Currency,GBP
+Hockey Stick UK,Country,United Kingdom
+Hockey Stick UK,Country Code,GB
+Hockey Stick UK,Hemisphere,North
+Hockey Stick UK,Tax Rate,0.2500
+Hockey Stick UK,Opened,2019-03-01
+Hockey Stick US,Code,HS-US
+Hockey Stick US,Short Name,US
+Hockey Stick US,Currency,USD
+Hockey Stick US,Country,United States
+Hockey Stick US,Country Code,US
+Hockey Stick US,Hemisphere,North
+Hockey Stick US,Tax Rate,0.2100
+Hockey Stick US,Opened,2021-09-01

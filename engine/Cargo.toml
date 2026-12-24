@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "niisa"
+version = "0.1.0"
+edition = "2021"
+description = "The planning engine for AI agents: in-memory cubes, dimensions and rules, changed through sandboxes and commits, served over MCP."
+license = "AGPL-3.0-only"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+rayon = "1"
+hashbrown = { version = "0.15", features = ["rayon"] }
+rustc-hash = "2"
+libc = "0.2"
+# The hub's lock (docs/concurrency.md, step A): shared for reads, fair to writers.
+parking_lot = "0.12"
+regex = "1.13.1"
+num-bigint = "0.4"
+num-integer = "0.1"
+num-traits = "0.2"
+parquet = { version = "53.3.0", default-features = false, features = ["arrow", "zstd", "snap"] }
+arrow-array = "53.3.0"
+arrow-cast = "53.3.0"
+arrow-schema = "53.3.0"
+# The allocator (main.rs): hands freed memory back to the system, which glibc's malloc holds on to
+# after big loads (scale test, Nov 27: 5.9 GB of a 10 GB process).
+mimalloc = { version = "0.1", default-features = false }
+flate2 = "1"
+# The data files' checksums (integrity.rs): with the processor's own instructions, and combined
+# from parts checked on every core.
+crc32fast = "1"
+tar = { version = "0.4", default-features = false }
+sha2 = "0.10"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = { version = "1", features = ["std"] }
+
+[features]
+# A build that counts every allocation, to check the memory figures (resources.rs).
+count-alloc = []
+
+[profile.release]
+opt-level = 3
+overflow-checks = true
+lto = "thin"
+codegen-units = 4

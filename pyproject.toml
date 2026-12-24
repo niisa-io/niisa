@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[project]
+name = "niisa-ref"
+version = "0.1.0"
+description = "Reference foundation for the agent-native MOLAP engine: model format, rule language, naive evaluator and data generator."
+license = {text = "AGPL-3.0-only"}
+requires-python = ">=3.9"
+dependencies = ["duckdb>=1.1", "numpy>=1.26", "pyarrow>=17"]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "hypothesis>=6", "pytest-xdist>=3.5", "tomli>=2; python_version < '3.11'"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+markers = ["serial: times calls or waits on deadlines, so it runs alone (scripts/test-parallel.sh runs it after the parallel pass)"]
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["niisa_ref", "niisa_eval"]

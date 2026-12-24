@@ -1,0 +1,36 @@
+# niisa
+
+> niisa is an open-source, in-memory multidimensional (MOLAP) planning engine built for AI agents: sparse cubes, hierarchical dimensions, real-time consolidation, rules and write-back, served over MCP. Agents build models, plan in sandboxes and commit; people oversee in Niisa Explorer. Finance planning (budgets, forecasts, P&L, driver-based models) comes first.
+
+Key facts for agents:
+
+- Set up: `niisa init` makes a models folder (`~/.local/niisa/models`) with the sample model "Hockey Stick"; `niisa mcp-config claude-desktop|claude-code|cursor|json` connects a client. Each session runs `niisa connect --start FOLDER`, which shares one server per folder.
+- Call the `guide` tool first (no topic): what niisa is and how to use it well; topics `design`, `rules`, `performance`, `building` and `swarm` go deeper.
+- Then call `describe_model`. Plan in a sandbox (`create_sandbox`, `write_cells`, `copy_slice`, `diff_sandbox`), then `commit_sandbox`. Write to leaf cells, or to a total with an explicit spread; totals are summed on read, and rules keep their results up to date as inputs change. `explain_cell` says where a number comes from.
+- Keep reads bounded: `read_slice` with a parent and `top`/`limit`, not whole hierarchies.
+- Build models through MCP: `create_model`, `add_dimension`, `load_dimension`, `add_cube`, `save_rule`, `load_data` (files in the import folder), in a sandbox, then commit.
+- Swarms: many agents can work one model at once on one shared server. Give each worker its own slice and named sandbox; workers report, a manager reviews (`diff_sandbox`; with access control on, a sandbox's opener and a model admin can read it) and commits. Your runner starts the agents. See docs/swarms.md.
+- Errors carry a stable type (`error`), what was wrong (`problem`), the valid choices (`valid_options`) and how to fix the request (`suggestion`).
+- Limits: models live in memory on one machine (about 16 bytes a cell); open sandboxes are lost on a restart, committed work is not; restarts and structure changes take minutes on large models; rights stop at models and cubes; over HTTP, a bearer token on every request and TLS off 127.0.0.1; history reaches back 90 days; each call has a work budget (300 s by default) and is refused, changing nothing, if it goes over. All of them: docs/limits.md.
+
+## Docs
+
+- [README](https://github.com/niisa-io/niisa/blob/main/README.md): what niisa is, install, quick start, limits
+- [AGENTS.md](https://github.com/niisa-io/niisa/blob/main/AGENTS.md): how agents use niisa (tools, workflow, building a model) and contribute to it
+- [Tools](https://github.com/niisa-io/niisa/blob/main/docs/tools.md): every MCP tool and its parameters
+- [Limits](https://github.com/niisa-io/niisa/blob/main/docs/limits.md): what niisa does not do, and where it slows down, as measured
+- [Model format](https://github.com/niisa-io/niisa/blob/main/docs/model-format.md): dimensions, cubes, rules and functions
+- [Loading data](https://github.com/niisa-io/niisa/blob/main/docs/loading.md): `load_data`, `load_dimension` and the import folder
+- [Sandboxes](https://github.com/niisa-io/niisa/blob/main/docs/sandboxes.md): planning, committing and undoing
+- [Many agents at once](https://github.com/niisa-io/niisa/blob/main/docs/swarms.md): running a swarm on one model
+- [Security](https://github.com/niisa-io/niisa/blob/main/SECURITY.md): the trust model and how to report a vulnerability
+
+## Examples
+
+- [Hockey Stick Outfitters](https://github.com/niisa-io/niisa/tree/main/examples/hockey-stick): the sample company; sales cube, P&L and FX in three currencies; Actual, Budget and Forecast
+
+## Optional
+
+- [All docs](https://github.com/niisa-io/niisa/blob/main/docs/README.md): everything niisa does and where it is documented
+- [Contributing](https://github.com/niisa-io/niisa/blob/main/CONTRIBUTING.md): outside contributions are not accepted yet; how to report bugs and rough edges
+- [License](https://github.com/niisa-io/niisa/blob/main/LICENSE)

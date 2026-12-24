@@ -1,0 +1,162 @@
+{
+  "name": "fy27_group_pnl",
+  "description": "FY2027 group P&L budget, three entities in local currency, reported in AUD.",
+  "dimensions": [
+    {
+      "name": "Entity",
+      "hierarchies": {
+        "Legal": [
+          "Group",
+          "  AU Pty Ltd",
+          "  UK Ltd",
+          "  US Inc"
+        ]
+      },
+      "elements": {
+        "AU Pty Ltd": {
+          "attributes": {
+            "Currency": "AUD",
+            "Country": "Australia"
+          }
+        },
+        "UK Ltd": {
+          "attributes": {
+            "Currency": "GBP",
+            "Country": "United Kingdom"
+          }
+        },
+        "US Inc": {
+          "attributes": {
+            "Currency": "USD",
+            "Country": "United States"
+          }
+        }
+      },
+      "attributes": {
+        "Currency": {
+          "kind": "text"
+        },
+        "Country": {
+          "kind": "text"
+        }
+      }
+    },
+    {
+      "name": "Account",
+      "description": "P&L. Costs are stored positive and subtracted by weight.",
+      "hierarchies": {
+        "P&L": [
+          "EBIT",
+          "  EBITDA",
+          "    Gross Profit",
+          "      Revenue",
+          "        Product Sales",
+          "        Services",
+          "      -Cost of Sales",
+          "    -Operating Expenses",
+          "      Salaries",
+          "      Rent",
+          "      Marketing",
+          "      Other Opex",
+          "  -Depreciation"
+        ]
+      }
+    },
+    {
+      "name": "Time",
+      "hierarchies": {
+        "Fiscal": [
+          "FY2027",
+          "  FY2027 Q1",
+          "    Jul-26",
+          "    Aug-26",
+          "    Sep-26",
+          "  FY2027 Q2",
+          "    Oct-26",
+          "    Nov-26",
+          "    Dec-26",
+          "  FY2027 Q3",
+          "    Jan-27",
+          "    Feb-27",
+          "    Mar-27",
+          "  FY2027 Q4",
+          "    Apr-27",
+          "    May-27",
+          "    Jun-27"
+        ]
+      }
+    },
+    {
+      "name": "Version",
+      "elements": [
+        "Actual",
+        "Budget"
+      ]
+    },
+    {
+      "name": "Currency",
+      "description": "Local currency the amount was entered in. Totals only mean something for AUD Amt.",
+      "hierarchies": {
+        "Currencies": [
+          "All Currencies",
+          "  AUD",
+          "  GBP",
+          "  USD"
+        ]
+      }
+    },
+    {
+      "name": "Measure",
+      "elements": {
+        "Local Amt": {
+          "type": "fixed(2)",
+          "description": "Amount in the entity's local currency (enter here)."
+        },
+        "AUD Amt": {
+          "type": "fixed(2)",
+          "description": "Amount translated to AUD at the monthly rate (rule)."
+        }
+      }
+    },
+    {
+      "name": "FX Measure",
+      "elements": {
+        "Rate": {
+          "type": "fixed(6)",
+          "description": "AUD per unit of local currency."
+        }
+      }
+    }
+  ],
+  "cubes": [
+    {
+      "name": "PnL",
+      "dimensions": [
+        "Entity",
+        "Account",
+        "Time",
+        "Version",
+        "Currency",
+        "Measure"
+      ],
+      "type_dimensions": [
+        "Measure"
+      ],
+      "rules": [
+        "rule fx_to_aud at leaf_only: [AUD Amt] = [Local Amt] * FX![Rate]"
+      ]
+    },
+    {
+      "name": "FX",
+      "dimensions": [
+        "Currency",
+        "Time",
+        "Version",
+        "FX Measure"
+      ],
+      "type_dimensions": [
+        "FX Measure"
+      ]
+    }
+  ]
+}

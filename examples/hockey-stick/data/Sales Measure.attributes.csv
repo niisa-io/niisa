@@ -1,0 +1,15 @@
+element,attribute,value
+Units,Code,QTY
+Units,Short Name,Units
+Units,Unit,units
+Units,Input,1
+Price,Code,PRC
+Price,Short Name,Price
+Price,Unit,local currency
+Price,Input,1
+Revenue,Code,REV
+Revenue,Short Name,Revenue
+Revenue,Unit,local currency
+COGS,Code,CST
+COGS,Short Name,COGS
+COGS,Unit,local currency

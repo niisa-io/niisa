@@ -1,0 +1,919 @@
+Entity,Account,Time,Version,Currency,value
+Hockey Stick AU,Interest,Jul-25,Actual,AUD,6000.00
+Hockey Stick AU,Interest,Aug-25,Actual,AUD,6000.00
+Hockey Stick AU,Interest,Sep-25,Actual,AUD,6000.00
+Hockey Stick AU,Interest,Oct-25,Actual,AUD,6000.00
+Hockey Stick AU,Interest,Nov-25,Actual,AUD,6000.00
+Hockey Stick AU,Interest,Dec-25,Actual,AUD,6000.00
+Hockey Stick AU,Interest,Jan-26,Actual,AUD,6000.00
+Hockey Stick AU,Interest,Feb-26,Actual,AUD,6000.00
+Hockey Stick AU,Interest,Mar-26,Actual,AUD,6000.00
+Hockey Stick AU,Interest,Apr-26,Actual,AUD,6000.00
+Hockey Stick AU,Interest,May-26,Actual,AUD,6000.00
+Hockey Stick AU,Interest,Jun-26,Actual,AUD,6000.00
+Hockey Stick AU,Interest,Jul-26,Actual,AUD,6300.00
+Hockey Stick AU,Interest,Jul-26,Budget,AUD,6360.00
+Hockey Stick AU,Interest,Jul-26,Forecast,AUD,6300.00
+Hockey Stick AU,Interest,Aug-26,Actual,AUD,6300.00
+Hockey Stick AU,Interest,Aug-26,Budget,AUD,6360.00
+Hockey Stick AU,Interest,Aug-26,Forecast,AUD,6300.00
+Hockey Stick AU,Interest,Sep-26,Actual,AUD,6300.00
+Hockey Stick AU,Interest,Sep-26,Budget,AUD,6360.00
+Hockey Stick AU,Interest,Sep-26,Forecast,AUD,6300.00
+Hockey Stick AU,Interest,Oct-26,Actual,AUD,6300.00
+Hockey Stick AU,Interest,Oct-26,Budget,AUD,6360.00
+Hockey Stick AU,Interest,Oct-26,Forecast,AUD,6300.00
+Hockey Stick AU,Interest,Nov-26,Actual,AUD,6300.00
+Hockey Stick AU,Interest,Nov-26,Budget,AUD,6360.00
+Hockey Stick AU,Interest,Nov-26,Forecast,AUD,6300.00
+Hockey Stick AU,Interest,Dec-26,Budget,AUD,6360.00
+Hockey Stick AU,Interest,Jan-27,Budget,AUD,6360.00
+Hockey Stick AU,Interest,Feb-27,Budget,AUD,6360.00
+Hockey Stick AU,Interest,Mar-27,Budget,AUD,6360.00
+Hockey Stick AU,Interest,Apr-27,Budget,AUD,6360.00
+Hockey Stick AU,Interest,May-27,Budget,AUD,6360.00
+Hockey Stick AU,Interest,Jun-27,Budget,AUD,6360.00
+Hockey Stick AU,Depreciation,Jul-25,Actual,AUD,11000.00
+Hockey Stick AU,Depreciation,Aug-25,Actual,AUD,11000.00
+Hockey Stick AU,Depreciation,Sep-25,Actual,AUD,11000.00
+Hockey Stick AU,Depreciation,Oct-25,Actual,AUD,11000.00
+Hockey Stick AU,Depreciation,Nov-25,Actual,AUD,11000.00
+Hockey Stick AU,Depreciation,Dec-25,Actual,AUD,11000.00
+Hockey Stick AU,Depreciation,Jan-26,Actual,AUD,11000.00
+Hockey Stick AU,Depreciation,Feb-26,Actual,AUD,11000.00
+Hockey Stick AU,Depreciation,Mar-26,Actual,AUD,11000.00
+Hockey Stick AU,Depreciation,Apr-26,Actual,AUD,11000.00
+Hockey Stick AU,Depreciation,May-26,Actual,AUD,11000.00
+Hockey Stick AU,Depreciation,Jun-26,Actual,AUD,11000.00
+Hockey Stick AU,Depreciation,Jul-26,Actual,AUD,11550.00
+Hockey Stick AU,Depreciation,Jul-26,Budget,AUD,11660.00
+Hockey Stick AU,Depreciation,Jul-26,Forecast,AUD,11550.00
+Hockey Stick AU,Depreciation,Aug-26,Actual,AUD,11550.00
+Hockey Stick AU,Depreciation,Aug-26,Budget,AUD,11660.00
+Hockey Stick AU,Depreciation,Aug-26,Forecast,AUD,11550.00
+Hockey Stick AU,Depreciation,Sep-26,Actual,AUD,11550.00
+Hockey Stick AU,Depreciation,Sep-26,Budget,AUD,11660.00
+Hockey Stick AU,Depreciation,Sep-26,Forecast,AUD,11550.00
+Hockey Stick AU,Depreciation,Oct-26,Actual,AUD,11550.00
+Hockey Stick AU,Depreciation,Oct-26,Budget,AUD,11660.00
+Hockey Stick AU,Depreciation,Oct-26,Forecast,AUD,11550.00
+Hockey Stick AU,Depreciation,Nov-26,Actual,AUD,11550.00
+Hockey Stick AU,Depreciation,Nov-26,Budget,AUD,11660.00
+Hockey Stick AU,Depreciation,Nov-26,Forecast,AUD,11550.00
+Hockey Stick AU,Depreciation,Dec-26,Budget,AUD,11660.00
+Hockey Stick AU,Depreciation,Jan-27,Budget,AUD,11660.00
+Hockey Stick AU,Depreciation,Feb-27,Budget,AUD,11660.00
+Hockey Stick AU,Depreciation,Mar-27,Budget,AUD,11660.00
+Hockey Stick AU,Depreciation,Apr-27,Budget,AUD,11660.00
+Hockey Stick AU,Depreciation,May-27,Budget,AUD,11660.00
+Hockey Stick AU,Depreciation,Jun-27,Budget,AUD,11660.00
+Hockey Stick AU,Salaries,Jul-25,Actual,AUD,179200.65
+Hockey Stick AU,Salaries,Aug-25,Actual,AUD,192593.36
+Hockey Stick AU,Salaries,Sep-25,Actual,AUD,177318.96
+Hockey Stick AU,Salaries,Oct-25,Actual,AUD,194997.77
+Hockey Stick AU,Salaries,Nov-25,Actual,AUD,189834.46
+Hockey Stick AU,Salaries,Dec-25,Actual,AUD,193144.50
+Hockey Stick AU,Salaries,Jan-26,Actual,AUD,175400.40
+Hockey Stick AU,Salaries,Feb-26,Actual,AUD,181983.52
+Hockey Stick AU,Salaries,Mar-26,Actual,AUD,180797.51
+Hockey Stick AU,Salaries,Apr-26,Actual,AUD,180639.55
+Hockey Stick AU,Salaries,May-26,Actual,AUD,187570.96
+Hockey Stick AU,Salaries,Jun-26,Actual,AUD,189149.03
+Hockey Stick AU,Salaries,Jul-26,Actual,AUD,187375.82
+Hockey Stick AU,Salaries,Jul-26,Budget,AUD,196100.00
+Hockey Stick AU,Salaries,Jul-26,Forecast,AUD,187375.82
+Hockey Stick AU,Salaries,Aug-26,Actual,AUD,194814.34
+Hockey Stick AU,Salaries,Aug-26,Budget,AUD,196100.00
+Hockey Stick AU,Salaries,Aug-26,Forecast,AUD,194814.34
+Hockey Stick AU,Salaries,Sep-26,Actual,AUD,196380.08
+Hockey Stick AU,Salaries,Sep-26,Budget,AUD,196100.00
+Hockey Stick AU,Salaries,Sep-26,Forecast,AUD,196380.08
+Hockey Stick AU,Salaries,Oct-26,Actual,AUD,196420.59
+Hockey Stick AU,Salaries,Oct-26,Budget,AUD,196100.00
+Hockey Stick AU,Salaries,Oct-26,Forecast,AUD,196420.59
+Hockey Stick AU,Salaries,Nov-26,Actual,AUD,183714.11
+Hockey Stick AU,Salaries,Nov-26,Budget,AUD,196100.00
+Hockey Stick AU,Salaries,Nov-26,Forecast,AUD,183714.11
+Hockey Stick AU,Salaries,Dec-26,Budget,AUD,196100.00
+Hockey Stick AU,Salaries,Jan-27,Budget,AUD,196100.00
+Hockey Stick AU,Salaries,Feb-27,Budget,AUD,196100.00
+Hockey Stick AU,Salaries,Mar-27,Budget,AUD,196100.00
+Hockey Stick AU,Salaries,Apr-27,Budget,AUD,196100.00
+Hockey Stick AU,Salaries,May-27,Budget,AUD,196100.00
+Hockey Stick AU,Salaries,Jun-27,Budget,AUD,196100.00
+Hockey Stick AU,Marketing,Jul-25,Actual,AUD,49233.05
+Hockey Stick AU,Marketing,Aug-25,Actual,AUD,52918.19
+Hockey Stick AU,Marketing,Sep-25,Actual,AUD,47136.33
+Hockey Stick AU,Marketing,Oct-25,Actual,AUD,48316.98
+Hockey Stick AU,Marketing,Nov-25,Actual,AUD,52423.50
+Hockey Stick AU,Marketing,Dec-25,Actual,AUD,49370.61
+Hockey Stick AU,Marketing,Jan-26,Actual,AUD,52778.15
+Hockey Stick AU,Marketing,Feb-26,Actual,AUD,52128.82
+Hockey Stick AU,Marketing,Mar-26,Actual,AUD,49089.45
+Hockey Stick AU,Marketing,Apr-26,Actual,AUD,49052.93
+Hockey Stick AU,Marketing,May-26,Actual,AUD,50751.51
+Hockey Stick AU,Marketing,Jun-26,Actual,AUD,48509.75
+Hockey Stick AU,Marketing,Jul-26,Actual,AUD,50690.62
+Hockey Stick AU,Marketing,Jul-26,Budget,AUD,53000.00
+Hockey Stick AU,Marketing,Jul-26,Forecast,AUD,50690.62
+Hockey Stick AU,Marketing,Aug-26,Actual,AUD,55188.10
+Hockey Stick AU,Marketing,Aug-26,Budget,AUD,53000.00
+Hockey Stick AU,Marketing,Aug-26,Forecast,AUD,55188.10
+Hockey Stick AU,Marketing,Sep-26,Actual,AUD,55021.82
+Hockey Stick AU,Marketing,Sep-26,Budget,AUD,53000.00
+Hockey Stick AU,Marketing,Sep-26,Forecast,AUD,55021.82
+Hockey Stick AU,Marketing,Oct-26,Actual,AUD,54181.54
+Hockey Stick AU,Marketing,Oct-26,Budget,AUD,53000.00
+Hockey Stick AU,Marketing,Oct-26,Forecast,AUD,54181.54
+Hockey Stick AU,Marketing,Nov-26,Actual,AUD,50769.88
+Hockey Stick AU,Marketing,Nov-26,Budget,AUD,53000.00
+Hockey Stick AU,Marketing,Nov-26,Forecast,AUD,50769.88
+Hockey Stick AU,Marketing,Dec-26,Budget,AUD,53000.00
+Hockey Stick AU,Marketing,Jan-27,Budget,AUD,95400.00
+Hockey Stick AU,Marketing,Feb-27,Budget,AUD,95400.00
+Hockey Stick AU,Marketing,Mar-27,Budget,AUD,95400.00
+Hockey Stick AU,Marketing,Apr-27,Budget,AUD,95400.00
+Hockey Stick AU,Marketing,May-27,Budget,AUD,95400.00
+Hockey Stick AU,Marketing,Jun-27,Budget,AUD,95400.00
+Hockey Stick AU,Rent,Jul-25,Actual,AUD,32284.98
+Hockey Stick AU,Rent,Aug-25,Actual,AUD,33869.80
+Hockey Stick AU,Rent,Sep-25,Actual,AUD,33411.08
+Hockey Stick AU,Rent,Oct-25,Actual,AUD,32899.71
+Hockey Stick AU,Rent,Nov-25,Actual,AUD,32490.63
+Hockey Stick AU,Rent,Dec-25,Actual,AUD,34695.42
+Hockey Stick AU,Rent,Jan-26,Actual,AUD,33825.95
+Hockey Stick AU,Rent,Feb-26,Actual,AUD,31645.58
+Hockey Stick AU,Rent,Mar-26,Actual,AUD,34424.40
+Hockey Stick AU,Rent,Apr-26,Actual,AUD,31476.10
+Hockey Stick AU,Rent,May-26,Actual,AUD,33212.08
+Hockey Stick AU,Rent,Jun-26,Actual,AUD,31991.70
+Hockey Stick AU,Rent,Jul-26,Actual,AUD,32712.51
+Hockey Stick AU,Rent,Jul-26,Budget,AUD,34980.00
+Hockey Stick AU,Rent,Jul-26,Forecast,AUD,32712.51
+Hockey Stick AU,Rent,Aug-26,Actual,AUD,36572.27
+Hockey Stick AU,Rent,Aug-26,Budget,AUD,34980.00
+Hockey Stick AU,Rent,Aug-26,Forecast,AUD,36572.27
+Hockey Stick AU,Rent,Sep-26,Actual,AUD,35555.81
+Hockey Stick AU,Rent,Sep-26,Budget,AUD,34980.00
+Hockey Stick AU,Rent,Sep-26,Forecast,AUD,35555.81
+Hockey Stick AU,Rent,Oct-26,Actual,AUD,33100.57
+Hockey Stick AU,Rent,Oct-26,Budget,AUD,34980.00
+Hockey Stick AU,Rent,Oct-26,Forecast,AUD,33100.57
+Hockey Stick AU,Rent,Nov-26,Actual,AUD,35729.50
+Hockey Stick AU,Rent,Nov-26,Budget,AUD,34980.00
+Hockey Stick AU,Rent,Nov-26,Forecast,AUD,35729.50
+Hockey Stick AU,Rent,Dec-26,Budget,AUD,34980.00
+Hockey Stick AU,Rent,Jan-27,Budget,AUD,34980.00
+Hockey Stick AU,Rent,Feb-27,Budget,AUD,34980.00
+Hockey Stick AU,Rent,Mar-27,Budget,AUD,34980.00
+Hockey Stick AU,Rent,Apr-27,Budget,AUD,34980.00
+Hockey Stick AU,Rent,May-27,Budget,AUD,34980.00
+Hockey Stick AU,Rent,Jun-27,Budget,AUD,34980.00
+Hockey Stick AU,Freight,Jul-25,Actual,AUD,27364.70
+Hockey Stick AU,Freight,Aug-25,Actual,AUD,28686.27
+Hockey Stick AU,Freight,Sep-25,Actual,AUD,24200.12
+Hockey Stick AU,Freight,Oct-25,Actual,AUD,22301.72
+Hockey Stick AU,Freight,Nov-25,Actual,AUD,25429.92
+Hockey Stick AU,Freight,Dec-25,Actual,AUD,37610.86
+Hockey Stick AU,Freight,Jan-26,Actual,AUD,25820.87
+Hockey Stick AU,Freight,Feb-26,Actual,AUD,25915.22
+Hockey Stick AU,Freight,Mar-26,Actual,AUD,23956.96
+Hockey Stick AU,Freight,Apr-26,Actual,AUD,23297.60
+Hockey Stick AU,Freight,May-26,Actual,AUD,23342.01
+Hockey Stick AU,Freight,Jun-26,Actual,AUD,26782.48
+Hockey Stick AU,Freight,Jul-26,Actual,AUD,28315.06
+Hockey Stick AU,Freight,Jul-26,Budget,AUD,30740.33
+Hockey Stick AU,Freight,Jul-26,Forecast,AUD,28315.06
+Hockey Stick AU,Freight,Aug-26,Actual,AUD,28543.38
+Hockey Stick AU,Freight,Aug-26,Budget,AUD,30485.23
+Hockey Stick AU,Freight,Aug-26,Forecast,AUD,28543.38
+Hockey Stick AU,Freight,Sep-26,Actual,AUD,23263.53
+Hockey Stick AU,Freight,Sep-26,Budget,AUD,27525.32
+Hockey Stick AU,Freight,Sep-26,Forecast,AUD,23263.53
+Hockey Stick AU,Freight,Oct-26,Actual,AUD,22875.28
+Hockey Stick AU,Freight,Oct-26,Budget,AUD,27375.87
+Hockey Stick AU,Freight,Oct-26,Forecast,AUD,22875.28
+Hockey Stick AU,Freight,Nov-26,Actual,AUD,25535.34
+Hockey Stick AU,Freight,Nov-26,Budget,AUD,30688.92
+Hockey Stick AU,Freight,Nov-26,Forecast,AUD,25535.34
+Hockey Stick AU,Freight,Dec-26,Budget,AUD,44904.23
+Hockey Stick AU,Freight,Jan-27,Budget,AUD,31965.95
+Hockey Stick AU,Freight,Feb-27,Budget,AUD,39900.88
+Hockey Stick AU,Freight,Mar-27,Budget,AUD,37806.59
+Hockey Stick AU,Freight,Apr-27,Budget,AUD,33064.08
+Hockey Stick AU,Freight,May-27,Budget,AUD,34949.93
+Hockey Stick AU,Freight,Jun-27,Budget,AUD,40187.19
+Hockey Stick AU,IT,Jul-25,Actual,AUD,12803.02
+Hockey Stick AU,IT,Aug-25,Actual,AUD,12367.44
+Hockey Stick AU,IT,Sep-25,Actual,AUD,13198.35
+Hockey Stick AU,IT,Oct-25,Actual,AUD,13594.03
+Hockey Stick AU,IT,Nov-25,Actual,AUD,12255.64
+Hockey Stick AU,IT,Dec-25,Actual,AUD,13725.26
+Hockey Stick AU,IT,Jan-26,Actual,AUD,12679.59
+Hockey Stick AU,IT,Feb-26,Actual,AUD,12626.37
+Hockey Stick AU,IT,Mar-26,Actual,AUD,13488.79
+Hockey Stick AU,IT,Apr-26,Actual,AUD,13274.14
+Hockey Stick AU,IT,May-26,Actual,AUD,13191.08
+Hockey Stick AU,IT,Jun-26,Actual,AUD,12307.49
+Hockey Stick AU,IT,Jul-26,Actual,AUD,13624.32
+Hockey Stick AU,IT,Jul-26,Budget,AUD,13780.00
+Hockey Stick AU,IT,Jul-26,Forecast,AUD,13624.32
+Hockey Stick AU,IT,Aug-26,Actual,AUD,12945.83
+Hockey Stick AU,IT,Aug-26,Budget,AUD,13780.00
+Hockey Stick AU,IT,Aug-26,Forecast,AUD,12945.83
+Hockey Stick AU,IT,Sep-26,Actual,AUD,13796.41
+Hockey Stick AU,IT,Sep-26,Budget,AUD,13780.00
+Hockey Stick AU,IT,Sep-26,Forecast,AUD,13796.41
+Hockey Stick AU,IT,Oct-26,Actual,AUD,13342.78
+Hockey Stick AU,IT,Oct-26,Budget,AUD,13780.00
+Hockey Stick AU,IT,Oct-26,Forecast,AUD,13342.78
+Hockey Stick AU,IT,Nov-26,Actual,AUD,13737.25
+Hockey Stick AU,IT,Nov-26,Budget,AUD,13780.00
+Hockey Stick AU,IT,Nov-26,Forecast,AUD,13737.25
+Hockey Stick AU,IT,Dec-26,Budget,AUD,13780.00
+Hockey Stick AU,IT,Jan-27,Budget,AUD,13780.00
+Hockey Stick AU,IT,Feb-27,Budget,AUD,13780.00
+Hockey Stick AU,IT,Mar-27,Budget,AUD,13780.00
+Hockey Stick AU,IT,Apr-27,Budget,AUD,13780.00
+Hockey Stick AU,IT,May-27,Budget,AUD,13780.00
+Hockey Stick AU,IT,Jun-27,Budget,AUD,13780.00
+Hockey Stick AU,Travel,Jul-25,Actual,AUD,6453.73
+Hockey Stick AU,Travel,Aug-25,Actual,AUD,6598.21
+Hockey Stick AU,Travel,Sep-25,Actual,AUD,6785.01
+Hockey Stick AU,Travel,Oct-25,Actual,AUD,6741.04
+Hockey Stick AU,Travel,Nov-25,Actual,AUD,6537.10
+Hockey Stick AU,Travel,Dec-25,Actual,AUD,6537.99
+Hockey Stick AU,Travel,Jan-26,Actual,AUD,6234.57
+Hockey Stick AU,Travel,Feb-26,Actual,AUD,6568.24
+Hockey Stick AU,Travel,Mar-26,Actual,AUD,6401.64
+Hockey Stick AU,Travel,Apr-26,Actual,AUD,6842.15
+Hockey Stick AU,Travel,May-26,Actual,AUD,6707.87
+Hockey Stick AU,Travel,Jun-26,Actual,AUD,6144.40
+Hockey Stick AU,Travel,Jul-26,Actual,AUD,8964.03
+Hockey Stick AU,Travel,Jul-26,Budget,AUD,6890.00
+Hockey Stick AU,Travel,Jul-26,Forecast,AUD,8964.03
+Hockey Stick AU,Travel,Aug-26,Actual,AUD,8665.33
+Hockey Stick AU,Travel,Aug-26,Budget,AUD,6890.00
+Hockey Stick AU,Travel,Aug-26,Forecast,AUD,8665.33
+Hockey Stick AU,Travel,Sep-26,Actual,AUD,8600.91
+Hockey Stick AU,Travel,Sep-26,Budget,AUD,6890.00
+Hockey Stick AU,Travel,Sep-26,Forecast,AUD,8600.91
+Hockey Stick AU,Travel,Oct-26,Actual,AUD,8262.63
+Hockey Stick AU,Travel,Oct-26,Budget,AUD,6890.00
+Hockey Stick AU,Travel,Oct-26,Forecast,AUD,8262.63
+Hockey Stick AU,Travel,Nov-26,Actual,AUD,8858.89
+Hockey Stick AU,Travel,Nov-26,Budget,AUD,6890.00
+Hockey Stick AU,Travel,Nov-26,Forecast,AUD,8858.89
+Hockey Stick AU,Travel,Dec-26,Budget,AUD,6890.00
+Hockey Stick AU,Travel,Jan-27,Budget,AUD,6890.00
+Hockey Stick AU,Travel,Feb-27,Budget,AUD,6890.00
+Hockey Stick AU,Travel,Mar-27,Budget,AUD,6890.00
+Hockey Stick AU,Travel,Apr-27,Budget,AUD,6890.00
+Hockey Stick AU,Travel,May-27,Budget,AUD,6890.00
+Hockey Stick AU,Travel,Jun-27,Budget,AUD,6890.00
+Hockey Stick AU,Other Opex,Jul-25,Actual,AUD,8105.25
+Hockey Stick AU,Other Opex,Aug-25,Actual,AUD,8949.73
+Hockey Stick AU,Other Opex,Sep-25,Actual,AUD,8563.26
+Hockey Stick AU,Other Opex,Oct-25,Actual,AUD,8484.62
+Hockey Stick AU,Other Opex,Nov-25,Actual,AUD,8564.39
+Hockey Stick AU,Other Opex,Dec-25,Actual,AUD,9005.84
+Hockey Stick AU,Other Opex,Jan-26,Actual,AUD,8678.06
+Hockey Stick AU,Other Opex,Feb-26,Actual,AUD,8455.94
+Hockey Stick AU,Other Opex,Mar-26,Actual,AUD,8939.22
+Hockey Stick AU,Other Opex,Apr-26,Actual,AUD,8881.89
+Hockey Stick AU,Other Opex,May-26,Actual,AUD,8722.07
+Hockey Stick AU,Other Opex,Jun-26,Actual,AUD,8025.22
+Hockey Stick AU,Other Opex,Jul-26,Actual,AUD,8777.17
+Hockey Stick AU,Other Opex,Jul-26,Budget,AUD,9010.00
+Hockey Stick AU,Other Opex,Jul-26,Forecast,AUD,8777.17
+Hockey Stick AU,Other Opex,Aug-26,Actual,AUD,8765.92
+Hockey Stick AU,Other Opex,Aug-26,Budget,AUD,9010.00
+Hockey Stick AU,Other Opex,Aug-26,Forecast,AUD,8765.92
+Hockey Stick AU,Other Opex,Sep-26,Actual,AUD,9346.06
+Hockey Stick AU,Other Opex,Sep-26,Budget,AUD,9010.00
+Hockey Stick AU,Other Opex,Sep-26,Forecast,AUD,9346.06
+Hockey Stick AU,Other Opex,Oct-26,Actual,AUD,8737.52
+Hockey Stick AU,Other Opex,Oct-26,Budget,AUD,9010.00
+Hockey Stick AU,Other Opex,Oct-26,Forecast,AUD,8737.52
+Hockey Stick AU,Other Opex,Nov-26,Actual,AUD,9250.99
+Hockey Stick AU,Other Opex,Nov-26,Budget,AUD,9010.00
+Hockey Stick AU,Other Opex,Nov-26,Forecast,AUD,9250.99
+Hockey Stick AU,Other Opex,Dec-26,Budget,AUD,9010.00
+Hockey Stick AU,Other Opex,Jan-27,Budget,AUD,9010.00
+Hockey Stick AU,Other Opex,Feb-27,Budget,AUD,9010.00
+Hockey Stick AU,Other Opex,Mar-27,Budget,AUD,9010.00
+Hockey Stick AU,Other Opex,Apr-27,Budget,AUD,9010.00
+Hockey Stick AU,Other Opex,May-27,Budget,AUD,9010.00
+Hockey Stick AU,Other Opex,Jun-27,Budget,AUD,9010.00
+Hockey Stick UK,Interest,Jul-25,Actual,GBP,1085.09
+Hockey Stick UK,Interest,Aug-25,Actual,GBP,1085.09
+Hockey Stick UK,Interest,Sep-25,Actual,GBP,1085.09
+Hockey Stick UK,Interest,Oct-25,Actual,GBP,1085.09
+Hockey Stick UK,Interest,Nov-25,Actual,GBP,1085.09
+Hockey Stick UK,Interest,Dec-25,Actual,GBP,1085.09
+Hockey Stick UK,Interest,Jan-26,Actual,GBP,1085.09
+Hockey Stick UK,Interest,Feb-26,Actual,GBP,1085.09
+Hockey Stick UK,Interest,Mar-26,Actual,GBP,1085.09
+Hockey Stick UK,Interest,Apr-26,Actual,GBP,1085.09
+Hockey Stick UK,Interest,May-26,Actual,GBP,1085.09
+Hockey Stick UK,Interest,Jun-26,Actual,GBP,1085.09
+Hockey Stick UK,Interest,Jul-26,Actual,GBP,1139.34
+Hockey Stick UK,Interest,Jul-26,Budget,GBP,1150.20
+Hockey Stick UK,Interest,Jul-26,Forecast,GBP,1139.34
+Hockey Stick UK,Interest,Aug-26,Actual,GBP,1139.34
+Hockey Stick UK,Interest,Aug-26,Budget,GBP,1150.20
+Hockey Stick UK,Interest,Aug-26,Forecast,GBP,1139.34
+Hockey Stick UK,Interest,Sep-26,Actual,GBP,1139.34
+Hockey Stick UK,Interest,Sep-26,Budget,GBP,1150.20
+Hockey Stick UK,Interest,Sep-26,Forecast,GBP,1139.34
+Hockey Stick UK,Interest,Oct-26,Actual,GBP,1139.34
+Hockey Stick UK,Interest,Oct-26,Budget,GBP,1150.20
+Hockey Stick UK,Interest,Oct-26,Forecast,GBP,1139.34
+Hockey Stick UK,Interest,Nov-26,Actual,GBP,1139.34
+Hockey Stick UK,Interest,Nov-26,Budget,GBP,1150.20
+Hockey Stick UK,Interest,Nov-26,Forecast,GBP,1139.34
+Hockey Stick UK,Interest,Dec-26,Budget,GBP,1150.20
+Hockey Stick UK,Interest,Jan-27,Budget,GBP,1150.20
+Hockey Stick UK,Interest,Feb-27,Budget,GBP,1150.20
+Hockey Stick UK,Interest,Mar-27,Budget,GBP,1150.20
+Hockey Stick UK,Interest,Apr-27,Budget,GBP,1150.20
+Hockey Stick UK,Interest,May-27,Budget,GBP,1150.20
+Hockey Stick UK,Interest,Jun-27,Budget,GBP,1150.20
+Hockey Stick UK,Depreciation,Jul-25,Actual,GBP,1989.33
+Hockey Stick UK,Depreciation,Aug-25,Actual,GBP,1989.33
+Hockey Stick UK,Depreciation,Sep-25,Actual,GBP,1989.33
+Hockey Stick UK,Depreciation,Oct-25,Actual,GBP,1989.33
+Hockey Stick UK,Depreciation,Nov-25,Actual,GBP,1989.33
+Hockey Stick UK,Depreciation,Dec-25,Actual,GBP,1989.33
+Hockey Stick UK,Depreciation,Jan-26,Actual,GBP,1989.33
+Hockey Stick UK,Depreciation,Feb-26,Actual,GBP,1989.33
+Hockey Stick UK,Depreciation,Mar-26,Actual,GBP,1989.33
+Hockey Stick UK,Depreciation,Apr-26,Actual,GBP,1989.33
+Hockey Stick UK,Depreciation,May-26,Actual,GBP,1989.33
+Hockey Stick UK,Depreciation,Jun-26,Actual,GBP,1989.33
+Hockey Stick UK,Depreciation,Jul-26,Actual,GBP,2088.80
+Hockey Stick UK,Depreciation,Jul-26,Budget,GBP,2108.69
+Hockey Stick UK,Depreciation,Jul-26,Forecast,GBP,2088.80
+Hockey Stick UK,Depreciation,Aug-26,Actual,GBP,2088.80
+Hockey Stick UK,Depreciation,Aug-26,Budget,GBP,2108.69
+Hockey Stick UK,Depreciation,Aug-26,Forecast,GBP,2088.80
+Hockey Stick UK,Depreciation,Sep-26,Actual,GBP,2088.80
+Hockey Stick UK,Depreciation,Sep-26,Budget,GBP,2108.69
+Hockey Stick UK,Depreciation,Sep-26,Forecast,GBP,2088.80
+Hockey Stick UK,Depreciation,Oct-26,Actual,GBP,2088.80
+Hockey Stick UK,Depreciation,Oct-26,Budget,GBP,2108.69
+Hockey Stick UK,Depreciation,Oct-26,Forecast,GBP,2088.80
+Hockey Stick UK,Depreciation,Nov-26,Actual,GBP,2088.80
+Hockey Stick UK,Depreciation,Nov-26,Budget,GBP,2108.69
+Hockey Stick UK,Depreciation,Nov-26,Forecast,GBP,2088.80
+Hockey Stick UK,Depreciation,Dec-26,Budget,GBP,2108.69
+Hockey Stick UK,Depreciation,Jan-27,Budget,GBP,2108.69
+Hockey Stick UK,Depreciation,Feb-27,Budget,GBP,2108.69
+Hockey Stick UK,Depreciation,Mar-27,Budget,GBP,2108.69
+Hockey Stick UK,Depreciation,Apr-27,Budget,GBP,2108.69
+Hockey Stick UK,Depreciation,May-27,Budget,GBP,2108.69
+Hockey Stick UK,Depreciation,Jun-27,Budget,GBP,2108.69
+Hockey Stick UK,Salaries,Jul-25,Actual,GBP,31793.73
+Hockey Stick UK,Salaries,Aug-25,Actual,GBP,31761.40
+Hockey Stick UK,Salaries,Sep-25,Actual,GBP,32067.64
+Hockey Stick UK,Salaries,Oct-25,Actual,GBP,33737.09
+Hockey Stick UK,Salaries,Nov-25,Actual,GBP,32876.27
+Hockey Stick UK,Salaries,Dec-25,Actual,GBP,31496.97
+Hockey Stick UK,Salaries,Jan-26,Actual,GBP,34317.88
+Hockey Stick UK,Salaries,Feb-26,Actual,GBP,34042.05
+Hockey Stick UK,Salaries,Mar-26,Actual,GBP,34087.67
+Hockey Stick UK,Salaries,Apr-26,Actual,GBP,33424.02
+Hockey Stick UK,Salaries,May-26,Actual,GBP,33813.94
+Hockey Stick UK,Salaries,Jun-26,Actual,GBP,34017.34
+Hockey Stick UK,Salaries,Jul-26,Actual,GBP,33209.27
+Hockey Stick UK,Salaries,Jul-26,Budget,GBP,35464.36
+Hockey Stick UK,Salaries,Jul-26,Forecast,GBP,33209.27
+Hockey Stick UK,Salaries,Aug-26,Actual,GBP,36723.33
+Hockey Stick UK,Salaries,Aug-26,Budget,GBP,35464.36
+Hockey Stick UK,Salaries,Aug-26,Forecast,GBP,36723.33
+Hockey Stick UK,Salaries,Sep-26,Actual,GBP,35127.52
+Hockey Stick UK,Salaries,Sep-26,Budget,GBP,35464.36
+Hockey Stick UK,Salaries,Sep-26,Forecast,GBP,35127.52
+Hockey Stick UK,Salaries,Oct-26,Actual,GBP,36183.33
+Hockey Stick UK,Salaries,Oct-26,Budget,GBP,35464.36
+Hockey Stick UK,Salaries,Oct-26,Forecast,GBP,36183.33
+Hockey Stick UK,Salaries,Nov-26,Actual,GBP,34075.19
+Hockey Stick UK,Salaries,Nov-26,Budget,GBP,35464.36
+Hockey Stick UK,Salaries,Nov-26,Forecast,GBP,34075.19
+Hockey Stick UK,Salaries,Dec-26,Budget,GBP,35464.36
+Hockey Stick UK,Salaries,Jan-27,Budget,GBP,35464.36
+Hockey Stick UK,Salaries,Feb-27,Budget,GBP,35464.36
+Hockey Stick UK,Salaries,Mar-27,Budget,GBP,35464.36
+Hockey Stick UK,Salaries,Apr-27,Budget,GBP,35464.36
+Hockey Stick UK,Salaries,May-27,Budget,GBP,35464.36
+Hockey Stick UK,Salaries,Jun-27,Budget,GBP,35464.36
+Hockey Stick UK,Marketing,Jul-25,Actual,GBP,9316.06
+Hockey Stick UK,Marketing,Aug-25,Actual,GBP,8591.24
+Hockey Stick UK,Marketing,Sep-25,Actual,GBP,9191.81
+Hockey Stick UK,Marketing,Oct-25,Actual,GBP,8759.23
+Hockey Stick UK,Marketing,Nov-25,Actual,GBP,8914.17
+Hockey Stick UK,Marketing,Dec-25,Actual,GBP,9297.47
+Hockey Stick UK,Marketing,Jan-26,Actual,GBP,8684.47
+Hockey Stick UK,Marketing,Feb-26,Actual,GBP,9438.94
+Hockey Stick UK,Marketing,Mar-26,Actual,GBP,9015.21
+Hockey Stick UK,Marketing,Apr-26,Actual,GBP,9067.01
+Hockey Stick UK,Marketing,May-26,Actual,GBP,8843.38
+Hockey Stick UK,Marketing,Jun-26,Actual,GBP,9420.65
+Hockey Stick UK,Marketing,Jul-26,Actual,GBP,9185.65
+Hockey Stick UK,Marketing,Jul-26,Budget,GBP,9584.96
+Hockey Stick UK,Marketing,Jul-26,Forecast,GBP,9185.65
+Hockey Stick UK,Marketing,Aug-26,Actual,GBP,8954.65
+Hockey Stick UK,Marketing,Aug-26,Budget,GBP,9584.96
+Hockey Stick UK,Marketing,Aug-26,Forecast,GBP,8954.65
+Hockey Stick UK,Marketing,Sep-26,Actual,GBP,9474.14
+Hockey Stick UK,Marketing,Sep-26,Budget,GBP,9584.96
+Hockey Stick UK,Marketing,Sep-26,Forecast,GBP,9474.14
+Hockey Stick UK,Marketing,Oct-26,Actual,GBP,9425.06
+Hockey Stick UK,Marketing,Oct-26,Budget,GBP,9584.96
+Hockey Stick UK,Marketing,Oct-26,Forecast,GBP,9425.06
+Hockey Stick UK,Marketing,Nov-26,Actual,GBP,9404.70
+Hockey Stick UK,Marketing,Nov-26,Budget,GBP,9584.96
+Hockey Stick UK,Marketing,Nov-26,Forecast,GBP,9404.70
+Hockey Stick UK,Marketing,Dec-26,Budget,GBP,9584.96
+Hockey Stick UK,Marketing,Jan-27,Budget,GBP,17252.93
+Hockey Stick UK,Marketing,Feb-27,Budget,GBP,17252.93
+Hockey Stick UK,Marketing,Mar-27,Budget,GBP,17252.93
+Hockey Stick UK,Marketing,Apr-27,Budget,GBP,17252.93
+Hockey Stick UK,Marketing,May-27,Budget,GBP,17252.93
+Hockey Stick UK,Marketing,Jun-27,Budget,GBP,17252.93
+Hockey Stick UK,Rent,Jul-25,Actual,GBP,5999.20
+Hockey Stick UK,Rent,Aug-25,Actual,GBP,5638.44
+Hockey Stick UK,Rent,Sep-25,Actual,GBP,5834.39
+Hockey Stick UK,Rent,Oct-25,Actual,GBP,6278.11
+Hockey Stick UK,Rent,Nov-25,Actual,GBP,6301.59
+Hockey Stick UK,Rent,Dec-25,Actual,GBP,6101.27
+Hockey Stick UK,Rent,Jan-26,Actual,GBP,5945.78
+Hockey Stick UK,Rent,Feb-26,Actual,GBP,5813.26
+Hockey Stick UK,Rent,Mar-26,Actual,GBP,6243.27
+Hockey Stick UK,Rent,Apr-26,Actual,GBP,5888.48
+Hockey Stick UK,Rent,May-26,Actual,GBP,5991.73
+Hockey Stick UK,Rent,Jun-26,Actual,GBP,6290.40
+Hockey Stick UK,Rent,Jul-26,Actual,GBP,5914.98
+Hockey Stick UK,Rent,Jul-26,Budget,GBP,6326.07
+Hockey Stick UK,Rent,Jul-26,Forecast,GBP,5914.98
+Hockey Stick UK,Rent,Aug-26,Actual,GBP,6631.12
+Hockey Stick UK,Rent,Aug-26,Budget,GBP,6326.07
+Hockey Stick UK,Rent,Aug-26,Forecast,GBP,6631.12
+Hockey Stick UK,Rent,Sep-26,Actual,GBP,6253.23
+Hockey Stick UK,Rent,Sep-26,Budget,GBP,6326.07
+Hockey Stick UK,Rent,Sep-26,Forecast,GBP,6253.23
+Hockey Stick UK,Rent,Oct-26,Actual,GBP,6024.72
+Hockey Stick UK,Rent,Oct-26,Budget,GBP,6326.07
+Hockey Stick UK,Rent,Oct-26,Forecast,GBP,6024.72
+Hockey Stick UK,Rent,Nov-26,Actual,GBP,6512.40
+Hockey Stick UK,Rent,Nov-26,Budget,GBP,6326.07
+Hockey Stick UK,Rent,Nov-26,Forecast,GBP,6512.40
+Hockey Stick UK,Rent,Dec-26,Budget,GBP,6326.07
+Hockey Stick UK,Rent,Jan-27,Budget,GBP,6326.07
+Hockey Stick UK,Rent,Feb-27,Budget,GBP,6326.07
+Hockey Stick UK,Rent,Mar-27,Budget,GBP,6326.07
+Hockey Stick UK,Rent,Apr-27,Budget,GBP,6326.07
+Hockey Stick UK,Rent,May-27,Budget,GBP,6326.07
+Hockey Stick UK,Rent,Jun-27,Budget,GBP,6326.07
+Hockey Stick UK,Freight,Jul-25,Actual,GBP,4559.91
+Hockey Stick UK,Freight,Aug-25,Actual,GBP,4695.32
+Hockey Stick UK,Freight,Sep-25,Actual,GBP,4616.96
+Hockey Stick UK,Freight,Oct-25,Actual,GBP,4056.08
+Hockey Stick UK,Freight,Nov-25,Actual,GBP,4229.88
+Hockey Stick UK,Freight,Dec-25,Actual,GBP,6926.07
+Hockey Stick UK,Freight,Jan-26,Actual,GBP,4945.41
+Hockey Stick UK,Freight,Feb-26,Actual,GBP,5120.01
+Hockey Stick UK,Freight,Mar-26,Actual,GBP,4352.04
+Hockey Stick UK,Freight,Apr-26,Actual,GBP,4439.79
+Hockey Stick UK,Freight,May-26,Actual,GBP,4740.61
+Hockey Stick UK,Freight,Jun-26,Actual,GBP,4629.93
+Hockey Stick UK,Freight,Jul-26,Actual,GBP,4892.18
+Hockey Stick UK,Freight,Jul-26,Budget,GBP,5488.42
+Hockey Stick UK,Freight,Jul-26,Forecast,GBP,4892.18
+Hockey Stick UK,Freight,Aug-26,Actual,GBP,5122.87
+Hockey Stick UK,Freight,Aug-26,Budget,GBP,5526.76
+Hockey Stick UK,Freight,Aug-26,Forecast,GBP,5122.87
+Hockey Stick UK,Freight,Sep-26,Actual,GBP,5208.44
+Hockey Stick UK,Freight,Sep-26,Budget,GBP,5791.71
+Hockey Stick UK,Freight,Sep-26,Forecast,GBP,5208.44
+Hockey Stick UK,Freight,Oct-26,Actual,GBP,4385.50
+Hockey Stick UK,Freight,Oct-26,Budget,GBP,5136.61
+Hockey Stick UK,Freight,Oct-26,Forecast,GBP,4385.50
+Hockey Stick UK,Freight,Nov-26,Actual,GBP,4431.91
+Hockey Stick UK,Freight,Nov-26,Budget,GBP,5158.15
+Hockey Stick UK,Freight,Nov-26,Forecast,GBP,4431.91
+Hockey Stick UK,Freight,Dec-26,Budget,GBP,8326.42
+Hockey Stick UK,Freight,Jan-27,Budget,GBP,5920.39
+Hockey Stick UK,Freight,Feb-27,Budget,GBP,6507.99
+Hockey Stick UK,Freight,Mar-27,Budget,GBP,6055.71
+Hockey Stick UK,Freight,Apr-27,Budget,GBP,6305.80
+Hockey Stick UK,Freight,May-27,Budget,GBP,7377.70
+Hockey Stick UK,Freight,Jun-27,Budget,GBP,8347.96
+Hockey Stick UK,IT,Jul-25,Actual,GBP,2232.51
+Hockey Stick UK,IT,Aug-25,Actual,GBP,2468.41
+Hockey Stick UK,IT,Sep-25,Actual,GBP,2213.63
+Hockey Stick UK,IT,Oct-25,Actual,GBP,2292.47
+Hockey Stick UK,IT,Nov-25,Actual,GBP,2279.06
+Hockey Stick UK,IT,Dec-25,Actual,GBP,2264.85
+Hockey Stick UK,IT,Jan-26,Actual,GBP,2333.48
+Hockey Stick UK,IT,Feb-26,Actual,GBP,2395.04
+Hockey Stick UK,IT,Mar-26,Actual,GBP,2410.66
+Hockey Stick UK,IT,Apr-26,Actual,GBP,2384.59
+Hockey Stick UK,IT,May-26,Actual,GBP,2254.27
+Hockey Stick UK,IT,Jun-26,Actual,GBP,2441.22
+Hockey Stick UK,IT,Jul-26,Actual,GBP,2476.39
+Hockey Stick UK,IT,Jul-26,Budget,GBP,2492.09
+Hockey Stick UK,IT,Jul-26,Forecast,GBP,2476.39
+Hockey Stick UK,IT,Aug-26,Actual,GBP,2365.27
+Hockey Stick UK,IT,Aug-26,Budget,GBP,2492.09
+Hockey Stick UK,IT,Aug-26,Forecast,GBP,2365.27
+Hockey Stick UK,IT,Sep-26,Actual,GBP,2408.67
+Hockey Stick UK,IT,Sep-26,Budget,GBP,2492.09
+Hockey Stick UK,IT,Sep-26,Forecast,GBP,2408.67
+Hockey Stick UK,IT,Oct-26,Actual,GBP,2404.95
+Hockey Stick UK,IT,Oct-26,Budget,GBP,2492.09
+Hockey Stick UK,IT,Oct-26,Forecast,GBP,2404.95
+Hockey Stick UK,IT,Nov-26,Actual,GBP,2512.24
+Hockey Stick UK,IT,Nov-26,Budget,GBP,2492.09
+Hockey Stick UK,IT,Nov-26,Forecast,GBP,2512.24
+Hockey Stick UK,IT,Dec-26,Budget,GBP,2492.09
+Hockey Stick UK,IT,Jan-27,Budget,GBP,2492.09
+Hockey Stick UK,IT,Feb-27,Budget,GBP,2492.09
+Hockey Stick UK,IT,Mar-27,Budget,GBP,2492.09
+Hockey Stick UK,IT,Apr-27,Budget,GBP,2492.09
+Hockey Stick UK,IT,May-27,Budget,GBP,2492.09
+Hockey Stick UK,IT,Jun-27,Budget,GBP,2492.09
+Hockey Stick UK,Travel,Jul-25,Actual,GBP,1227.64
+Hockey Stick UK,Travel,Aug-25,Actual,GBP,1218.24
+Hockey Stick UK,Travel,Sep-25,Actual,GBP,1157.66
+Hockey Stick UK,Travel,Oct-25,Actual,GBP,1244.51
+Hockey Stick UK,Travel,Nov-25,Actual,GBP,1195.67
+Hockey Stick UK,Travel,Dec-25,Actual,GBP,1187.09
+Hockey Stick UK,Travel,Jan-26,Actual,GBP,1221.48
+Hockey Stick UK,Travel,Feb-26,Actual,GBP,1127.98
+Hockey Stick UK,Travel,Mar-26,Actual,GBP,1121.35
+Hockey Stick UK,Travel,Apr-26,Actual,GBP,1148.18
+Hockey Stick UK,Travel,May-26,Actual,GBP,1158.44
+Hockey Stick UK,Travel,Jun-26,Actual,GBP,1214.25
+Hockey Stick UK,Travel,Jul-26,Actual,GBP,1614.37
+Hockey Stick UK,Travel,Jul-26,Budget,GBP,1246.05
+Hockey Stick UK,Travel,Jul-26,Forecast,GBP,1614.37
+Hockey Stick UK,Travel,Aug-26,Actual,GBP,1594.80
+Hockey Stick UK,Travel,Aug-26,Budget,GBP,1246.05
+Hockey Stick UK,Travel,Aug-26,Forecast,GBP,1594.80
+Hockey Stick UK,Travel,Sep-26,Actual,GBP,1483.57
+Hockey Stick UK,Travel,Sep-26,Budget,GBP,1246.05
+Hockey Stick UK,Travel,Sep-26,Forecast,GBP,1483.57
+Hockey Stick UK,Travel,Oct-26,Actual,GBP,1552.92
+Hockey Stick UK,Travel,Oct-26,Budget,GBP,1246.05
+Hockey Stick UK,Travel,Oct-26,Forecast,GBP,1552.92
+Hockey Stick UK,Travel,Nov-26,Actual,GBP,1512.40
+Hockey Stick UK,Travel,Nov-26,Budget,GBP,1246.05
+Hockey Stick UK,Travel,Nov-26,Forecast,GBP,1512.40
+Hockey Stick UK,Travel,Dec-26,Budget,GBP,1246.05
+Hockey Stick UK,Travel,Jan-27,Budget,GBP,1246.05
+Hockey Stick UK,Travel,Feb-27,Budget,GBP,1246.05
+Hockey Stick UK,Travel,Mar-27,Budget,GBP,1246.05
+Hockey Stick UK,Travel,Apr-27,Budget,GBP,1246.05
+Hockey Stick UK,Travel,May-27,Budget,GBP,1246.05
+Hockey Stick UK,Travel,Jun-27,Budget,GBP,1246.05
+Hockey Stick UK,Other Opex,Jul-25,Actual,GBP,1476.04
+Hockey Stick UK,Other Opex,Aug-25,Actual,GBP,1465.26
+Hockey Stick UK,Other Opex,Sep-25,Actual,GBP,1613.15
+Hockey Stick UK,Other Opex,Oct-25,Actual,GBP,1537.16
+Hockey Stick UK,Other Opex,Nov-25,Actual,GBP,1489.05
+Hockey Stick UK,Other Opex,Dec-25,Actual,GBP,1599.84
+Hockey Stick UK,Other Opex,Jan-26,Actual,GBP,1447.87
+Hockey Stick UK,Other Opex,Feb-26,Actual,GBP,1483.55
+Hockey Stick UK,Other Opex,Mar-26,Actual,GBP,1586.96
+Hockey Stick UK,Other Opex,Apr-26,Actual,GBP,1625.60
+Hockey Stick UK,Other Opex,May-26,Actual,GBP,1450.36
+Hockey Stick UK,Other Opex,Jun-26,Actual,GBP,1500.69
+Hockey Stick UK,Other Opex,Jul-26,Actual,GBP,1654.08
+Hockey Stick UK,Other Opex,Jul-26,Budget,GBP,1629.44
+Hockey Stick UK,Other Opex,Jul-26,Forecast,GBP,1654.08
+Hockey Stick UK,Other Opex,Aug-26,Actual,GBP,1526.33
+Hockey Stick UK,Other Opex,Aug-26,Budget,GBP,1629.44
+Hockey Stick UK,Other Opex,Aug-26,Forecast,GBP,1526.33
+Hockey Stick UK,Other Opex,Sep-26,Actual,GBP,1544.90
+Hockey Stick UK,Other Opex,Sep-26,Budget,GBP,1629.44
+Hockey Stick UK,Other Opex,Sep-26,Forecast,GBP,1544.90
+Hockey Stick UK,Other Opex,Oct-26,Actual,GBP,1547.19
+Hockey Stick UK,Other Opex,Oct-26,Budget,GBP,1629.44
+Hockey Stick UK,Other Opex,Oct-26,Forecast,GBP,1547.19
+Hockey Stick UK,Other Opex,Nov-26,Actual,GBP,1669.26
+Hockey Stick UK,Other Opex,Nov-26,Budget,GBP,1629.44
+Hockey Stick UK,Other Opex,Nov-26,Forecast,GBP,1669.26
+Hockey Stick UK,Other Opex,Dec-26,Budget,GBP,1629.44
+Hockey Stick UK,Other Opex,Jan-27,Budget,GBP,1629.44
+Hockey Stick UK,Other Opex,Feb-27,Budget,GBP,1629.44
+Hockey Stick UK,Other Opex,Mar-27,Budget,GBP,1629.44
+Hockey Stick UK,Other Opex,Apr-27,Budget,GBP,1629.44
+Hockey Stick UK,Other Opex,May-27,Budget,GBP,1629.44
+Hockey Stick UK,Other Opex,Jun-27,Budget,GBP,1629.44
+Hockey Stick US,Interest,Jul-25,Actual,USD,2197.45
+Hockey Stick US,Interest,Aug-25,Actual,USD,2197.45
+Hockey Stick US,Interest,Sep-25,Actual,USD,2197.45
+Hockey Stick US,Interest,Oct-25,Actual,USD,2197.45
+Hockey Stick US,Interest,Nov-25,Actual,USD,2197.45
+Hockey Stick US,Interest,Dec-25,Actual,USD,2197.45
+Hockey Stick US,Interest,Jan-26,Actual,USD,2197.45
+Hockey Stick US,Interest,Feb-26,Actual,USD,2197.45
+Hockey Stick US,Interest,Mar-26,Actual,USD,2197.45
+Hockey Stick US,Interest,Apr-26,Actual,USD,2197.45
+Hockey Stick US,Interest,May-26,Actual,USD,2197.45
+Hockey Stick US,Interest,Jun-26,Actual,USD,2197.45
+Hockey Stick US,Interest,Jul-26,Actual,USD,2307.33
+Hockey Stick US,Interest,Jul-26,Budget,USD,2329.30
+Hockey Stick US,Interest,Jul-26,Forecast,USD,2307.33
+Hockey Stick US,Interest,Aug-26,Actual,USD,2307.33
+Hockey Stick US,Interest,Aug-26,Budget,USD,2329.30
+Hockey Stick US,Interest,Aug-26,Forecast,USD,2307.33
+Hockey Stick US,Interest,Sep-26,Actual,USD,2307.33
+Hockey Stick US,Interest,Sep-26,Budget,USD,2329.30
+Hockey Stick US,Interest,Sep-26,Forecast,USD,2307.33
+Hockey Stick US,Interest,Oct-26,Actual,USD,2307.33
+Hockey Stick US,Interest,Oct-26,Budget,USD,2329.30
+Hockey Stick US,Interest,Oct-26,Forecast,USD,2307.33
+Hockey Stick US,Interest,Nov-26,Actual,USD,2307.33
+Hockey Stick US,Interest,Nov-26,Budget,USD,2329.30
+Hockey Stick US,Interest,Nov-26,Forecast,USD,2307.33
+Hockey Stick US,Interest,Dec-26,Budget,USD,2329.30
+Hockey Stick US,Interest,Jan-27,Budget,USD,2329.30
+Hockey Stick US,Interest,Feb-27,Budget,USD,2329.30
+Hockey Stick US,Interest,Mar-27,Budget,USD,2329.30
+Hockey Stick US,Interest,Apr-27,Budget,USD,2329.30
+Hockey Stick US,Interest,May-27,Budget,USD,2329.30
+Hockey Stick US,Interest,Jun-27,Budget,USD,2329.30
+Hockey Stick US,Depreciation,Jul-25,Actual,USD,4028.66
+Hockey Stick US,Depreciation,Aug-25,Actual,USD,4028.66
+Hockey Stick US,Depreciation,Sep-25,Actual,USD,4028.66
+Hockey Stick US,Depreciation,Oct-25,Actual,USD,4028.66
+Hockey Stick US,Depreciation,Nov-25,Actual,USD,4028.66
+Hockey Stick US,Depreciation,Dec-25,Actual,USD,4028.66
+Hockey Stick US,Depreciation,Jan-26,Actual,USD,4028.66
+Hockey Stick US,Depreciation,Feb-26,Actual,USD,4028.66
+Hockey Stick US,Depreciation,Mar-26,Actual,USD,4028.66
+Hockey Stick US,Depreciation,Apr-26,Actual,USD,4028.66
+Hockey Stick US,Depreciation,May-26,Actual,USD,4028.66
+Hockey Stick US,Depreciation,Jun-26,Actual,USD,4028.66
+Hockey Stick US,Depreciation,Jul-26,Actual,USD,4230.10
+Hockey Stick US,Depreciation,Jul-26,Budget,USD,4270.38
+Hockey Stick US,Depreciation,Jul-26,Forecast,USD,4230.10
+Hockey Stick US,Depreciation,Aug-26,Actual,USD,4230.10
+Hockey Stick US,Depreciation,Aug-26,Budget,USD,4270.38
+Hockey Stick US,Depreciation,Aug-26,Forecast,USD,4230.10
+Hockey Stick US,Depreciation,Sep-26,Actual,USD,4230.10
+Hockey Stick US,Depreciation,Sep-26,Budget,USD,4270.38
+Hockey Stick US,Depreciation,Sep-26,Forecast,USD,4230.10
+Hockey Stick US,Depreciation,Oct-26,Actual,USD,4230.10
+Hockey Stick US,Depreciation,Oct-26,Budget,USD,4270.38
+Hockey Stick US,Depreciation,Oct-26,Forecast,USD,4230.10
+Hockey Stick US,Depreciation,Nov-26,Actual,USD,4230.10
+Hockey Stick US,Depreciation,Nov-26,Budget,USD,4270.38
+Hockey Stick US,Depreciation,Nov-26,Forecast,USD,4230.10
+Hockey Stick US,Depreciation,Dec-26,Budget,USD,4270.38
+Hockey Stick US,Depreciation,Jan-27,Budget,USD,4270.38
+Hockey Stick US,Depreciation,Feb-27,Budget,USD,4270.38
+Hockey Stick US,Depreciation,Mar-27,Budget,USD,4270.38
+Hockey Stick US,Depreciation,Apr-27,Budget,USD,4270.38
+Hockey Stick US,Depreciation,May-27,Budget,USD,4270.38
+Hockey Stick US,Depreciation,Jun-27,Budget,USD,4270.38
+Hockey Stick US,Salaries,Jul-25,Actual,USD,66489.73
+Hockey Stick US,Salaries,Aug-25,Actual,USD,64998.95
+Hockey Stick US,Salaries,Sep-25,Actual,USD,67157.81
+Hockey Stick US,Salaries,Oct-25,Actual,USD,70481.24
+Hockey Stick US,Salaries,Nov-25,Actual,USD,65342.25
+Hockey Stick US,Salaries,Dec-25,Actual,USD,65831.82
+Hockey Stick US,Salaries,Jan-26,Actual,USD,67110.69
+Hockey Stick US,Salaries,Feb-26,Actual,USD,69744.44
+Hockey Stick US,Salaries,Mar-26,Actual,USD,65012.96
+Hockey Stick US,Salaries,Apr-26,Actual,USD,66210.66
+Hockey Stick US,Salaries,May-26,Actual,USD,71307.34
+Hockey Stick US,Salaries,Jun-26,Actual,USD,71120.88
+Hockey Stick US,Salaries,Jul-26,Actual,USD,69941.26
+Hockey Stick US,Salaries,Jul-26,Budget,USD,71820.09
+Hockey Stick US,Salaries,Jul-26,Forecast,USD,69941.26
+Hockey Stick US,Salaries,Aug-26,Actual,USD,67449.66
+Hockey Stick US,Salaries,Aug-26,Budget,USD,71820.09
+Hockey Stick US,Salaries,Aug-26,Forecast,USD,67449.66
+Hockey Stick US,Salaries,Sep-26,Actual,USD,69355.26
+Hockey Stick US,Salaries,Sep-26,Budget,USD,71820.09
+Hockey Stick US,Salaries,Sep-26,Forecast,USD,69355.26
+Hockey Stick US,Salaries,Oct-26,Actual,USD,67544.61
+Hockey Stick US,Salaries,Oct-26,Budget,USD,71820.09
+Hockey Stick US,Salaries,Oct-26,Forecast,USD,67544.61
+Hockey Stick US,Salaries,Nov-26,Actual,USD,66892.26
+Hockey Stick US,Salaries,Nov-26,Budget,USD,71820.09
+Hockey Stick US,Salaries,Nov-26,Forecast,USD,66892.26
+Hockey Stick US,Salaries,Dec-26,Budget,USD,71820.09
+Hockey Stick US,Salaries,Jan-27,Budget,USD,71820.09
+Hockey Stick US,Salaries,Feb-27,Budget,USD,71820.09
+Hockey Stick US,Salaries,Mar-27,Budget,USD,71820.09
+Hockey Stick US,Salaries,Apr-27,Budget,USD,71820.09
+Hockey Stick US,Salaries,May-27,Budget,USD,71820.09
+Hockey Stick US,Salaries,Jun-27,Budget,USD,71820.09
+Hockey Stick US,Marketing,Jul-25,Actual,USD,19310.95
+Hockey Stick US,Marketing,Aug-25,Actual,USD,18945.53
+Hockey Stick US,Marketing,Sep-25,Actual,USD,18089.22
+Hockey Stick US,Marketing,Oct-25,Actual,USD,18987.95
+Hockey Stick US,Marketing,Nov-25,Actual,USD,17285.53
+Hockey Stick US,Marketing,Dec-25,Actual,USD,18220.46
+Hockey Stick US,Marketing,Jan-26,Actual,USD,19259.29
+Hockey Stick US,Marketing,Feb-26,Actual,USD,18776.83
+Hockey Stick US,Marketing,Mar-26,Actual,USD,17877.14
+Hockey Stick US,Marketing,Apr-26,Actual,USD,18831.00
+Hockey Stick US,Marketing,May-26,Actual,USD,17480.23
+Hockey Stick US,Marketing,Jun-26,Actual,USD,18803.67
+Hockey Stick US,Marketing,Jul-26,Actual,USD,18233.07
+Hockey Stick US,Marketing,Jul-26,Budget,USD,19410.83
+Hockey Stick US,Marketing,Jul-26,Forecast,USD,18233.07
+Hockey Stick US,Marketing,Aug-26,Actual,USD,19291.18
+Hockey Stick US,Marketing,Aug-26,Budget,USD,19410.83
+Hockey Stick US,Marketing,Aug-26,Forecast,USD,19291.18
+Hockey Stick US,Marketing,Sep-26,Actual,USD,18670.11
+Hockey Stick US,Marketing,Sep-26,Budget,USD,19410.83
+Hockey Stick US,Marketing,Sep-26,Forecast,USD,18670.11
+Hockey Stick US,Marketing,Oct-26,Actual,USD,18259.01
+Hockey Stick US,Marketing,Oct-26,Budget,USD,19410.83
+Hockey Stick US,Marketing,Oct-26,Forecast,USD,18259.01
+Hockey Stick US,Marketing,Nov-26,Actual,USD,19762.42
+Hockey Stick US,Marketing,Nov-26,Budget,USD,19410.83
+Hockey Stick US,Marketing,Nov-26,Forecast,USD,19762.42
+Hockey Stick US,Marketing,Dec-26,Budget,USD,19410.83
+Hockey Stick US,Marketing,Jan-27,Budget,USD,34939.50
+Hockey Stick US,Marketing,Feb-27,Budget,USD,34939.50
+Hockey Stick US,Marketing,Mar-27,Budget,USD,34939.50
+Hockey Stick US,Marketing,Apr-27,Budget,USD,34939.50
+Hockey Stick US,Marketing,May-27,Budget,USD,34939.50
+Hockey Stick US,Marketing,Jun-27,Budget,USD,34939.50
+Hockey Stick US,Rent,Jul-25,Actual,USD,11571.26
+Hockey Stick US,Rent,Aug-25,Actual,USD,11402.43
+Hockey Stick US,Rent,Sep-25,Actual,USD,11915.70
+Hockey Stick US,Rent,Oct-25,Actual,USD,11969.43
+Hockey Stick US,Rent,Nov-25,Actual,USD,11849.87
+Hockey Stick US,Rent,Dec-25,Actual,USD,11583.64
+Hockey Stick US,Rent,Jan-26,Actual,USD,11959.23
+Hockey Stick US,Rent,Feb-26,Actual,USD,11361.58
+Hockey Stick US,Rent,Mar-26,Actual,USD,11950.13
+Hockey Stick US,Rent,Apr-26,Actual,USD,11487.59
+Hockey Stick US,Rent,May-26,Actual,USD,11575.78
+Hockey Stick US,Rent,Jun-26,Actual,USD,12262.02
+Hockey Stick US,Rent,Jul-26,Actual,USD,13140.42
+Hockey Stick US,Rent,Jul-26,Budget,USD,12811.15
+Hockey Stick US,Rent,Jul-26,Forecast,USD,13140.42
+Hockey Stick US,Rent,Aug-26,Actual,USD,12242.78
+Hockey Stick US,Rent,Aug-26,Budget,USD,12811.15
+Hockey Stick US,Rent,Aug-26,Forecast,USD,12242.78
+Hockey Stick US,Rent,Sep-26,Actual,USD,12293.35
+Hockey Stick US,Rent,Sep-26,Budget,USD,12811.15
+Hockey Stick US,Rent,Sep-26,Forecast,USD,12293.35
+Hockey Stick US,Rent,Oct-26,Actual,USD,12394.96
+Hockey Stick US,Rent,Oct-26,Budget,USD,12811.15
+Hockey Stick US,Rent,Oct-26,Forecast,USD,12394.96
+Hockey Stick US,Rent,Nov-26,Actual,USD,12484.93
+Hockey Stick US,Rent,Nov-26,Budget,USD,12811.15
+Hockey Stick US,Rent,Nov-26,Forecast,USD,12484.93
+Hockey Stick US,Rent,Dec-26,Budget,USD,12811.15
+Hockey Stick US,Rent,Jan-27,Budget,USD,12811.15
+Hockey Stick US,Rent,Feb-27,Budget,USD,12811.15
+Hockey Stick US,Rent,Mar-27,Budget,USD,12811.15
+Hockey Stick US,Rent,Apr-27,Budget,USD,12811.15
+Hockey Stick US,Rent,May-27,Budget,USD,12811.15
+Hockey Stick US,Rent,Jun-27,Budget,USD,12811.15
+Hockey Stick US,Freight,Jul-25,Actual,USD,9574.46
+Hockey Stick US,Freight,Aug-25,Actual,USD,9900.47
+Hockey Stick US,Freight,Sep-25,Actual,USD,9081.31
+Hockey Stick US,Freight,Oct-25,Actual,USD,8676.33
+Hockey Stick US,Freight,Nov-25,Actual,USD,7963.71
+Hockey Stick US,Freight,Dec-25,Actual,USD,14408.15
+Hockey Stick US,Freight,Jan-26,Actual,USD,9834.75
+Hockey Stick US,Freight,Feb-26,Actual,USD,10566.94
+Hockey Stick US,Freight,Mar-26,Actual,USD,8180.39
+Hockey Stick US,Freight,Apr-26,Actual,USD,8323.24
+Hockey Stick US,Freight,May-26,Actual,USD,9160.75
+Hockey Stick US,Freight,Jun-26,Actual,USD,9384.57
+Hockey Stick US,Freight,Jul-26,Actual,USD,9386.41
+Hockey Stick US,Freight,Jul-26,Budget,USD,10719.42
+Hockey Stick US,Freight,Jul-26,Forecast,USD,9386.41
+Hockey Stick US,Freight,Aug-26,Actual,USD,10684.77
+Hockey Stick US,Freight,Aug-26,Budget,USD,11050.93
+Hockey Stick US,Freight,Aug-26,Forecast,USD,10684.77
+Hockey Stick US,Freight,Sep-26,Actual,USD,10940.13
+Hockey Stick US,Freight,Sep-26,Budget,USD,11181.14
+Hockey Stick US,Freight,Sep-26,Forecast,USD,10940.13
+Hockey Stick US,Freight,Oct-26,Actual,USD,8794.89
+Hockey Stick US,Freight,Oct-26,Budget,USD,10007.40
+Hockey Stick US,Freight,Oct-26,Forecast,USD,8794.89
+Hockey Stick US,Freight,Nov-26,Actual,USD,9233.43
+Hockey Stick US,Freight,Nov-26,Budget,USD,10057.41
+Hockey Stick US,Freight,Nov-26,Forecast,USD,9233.43
+Hockey Stick US,Freight,Dec-26,Budget,USD,15955.64
+Hockey Stick US,Freight,Jan-27,Budget,USD,11583.96
+Hockey Stick US,Freight,Feb-27,Budget,USD,12886.66
+Hockey Stick US,Freight,Mar-27,Budget,USD,11902.13
+Hockey Stick US,Freight,Apr-27,Budget,USD,12232.57
+Hockey Stick US,Freight,May-27,Budget,USD,14477.49
+Hockey Stick US,Freight,Jun-27,Budget,USD,16359.56
+Hockey Stick US,IT,Jul-25,Actual,USD,4942.88
+Hockey Stick US,IT,Aug-25,Actual,USD,4600.28
+Hockey Stick US,IT,Sep-25,Actual,USD,4800.92
+Hockey Stick US,IT,Oct-25,Actual,USD,4832.34
+Hockey Stick US,IT,Nov-25,Actual,USD,4894.77
+Hockey Stick US,IT,Dec-25,Actual,USD,4538.70
+Hockey Stick US,IT,Jan-26,Actual,USD,4480.33
+Hockey Stick US,IT,Feb-26,Actual,USD,4497.51
+Hockey Stick US,IT,Mar-26,Actual,USD,4765.01
+Hockey Stick US,IT,Apr-26,Actual,USD,4917.12
+Hockey Stick US,IT,May-26,Actual,USD,4955.19
+Hockey Stick US,IT,Jun-26,Actual,USD,4502.69
+Hockey Stick US,IT,Jul-26,Actual,USD,5096.67
+Hockey Stick US,IT,Jul-26,Budget,USD,5046.82
+Hockey Stick US,IT,Jul-26,Forecast,USD,5096.67
+Hockey Stick US,IT,Aug-26,Actual,USD,4751.19
+Hockey Stick US,IT,Aug-26,Budget,USD,5046.82
+Hockey Stick US,IT,Aug-26,Forecast,USD,4751.19
+Hockey Stick US,IT,Sep-26,Actual,USD,5155.57
+Hockey Stick US,IT,Sep-26,Budget,USD,5046.82
+Hockey Stick US,IT,Sep-26,Forecast,USD,5155.57
+Hockey Stick US,IT,Oct-26,Actual,USD,5152.91
+Hockey Stick US,IT,Oct-26,Budget,USD,5046.82
+Hockey Stick US,IT,Oct-26,Forecast,USD,5152.91
+Hockey Stick US,IT,Nov-26,Actual,USD,4900.47
+Hockey Stick US,IT,Nov-26,Budget,USD,5046.82
+Hockey Stick US,IT,Nov-26,Forecast,USD,4900.47
+Hockey Stick US,IT,Dec-26,Budget,USD,5046.82
+Hockey Stick US,IT,Jan-27,Budget,USD,5046.82
+Hockey Stick US,IT,Feb-27,Budget,USD,5046.82
+Hockey Stick US,IT,Mar-27,Budget,USD,5046.82
+Hockey Stick US,IT,Apr-27,Budget,USD,5046.82
+Hockey Stick US,IT,May-27,Budget,USD,5046.82
+Hockey Stick US,IT,Jun-27,Budget,USD,5046.82
+Hockey Stick US,Travel,Jul-25,Actual,USD,2493.72
+Hockey Stick US,Travel,Aug-25,Actual,USD,2285.29
+Hockey Stick US,Travel,Sep-25,Actual,USD,2254.32
+Hockey Stick US,Travel,Oct-25,Actual,USD,2347.56
+Hockey Stick US,Travel,Nov-25,Actual,USD,2451.04
+Hockey Stick US,Travel,Dec-25,Actual,USD,2437.11
+Hockey Stick US,Travel,Jan-26,Actual,USD,2425.63
+Hockey Stick US,Travel,Feb-26,Actual,USD,2435.19
+Hockey Stick US,Travel,Mar-26,Actual,USD,2385.94
+Hockey Stick US,Travel,Apr-26,Actual,USD,2437.76
+Hockey Stick US,Travel,May-26,Actual,USD,2305.00
+Hockey Stick US,Travel,Jun-26,Actual,USD,2315.87
+Hockey Stick US,Travel,Jul-26,Actual,USD,3087.53
+Hockey Stick US,Travel,Jul-26,Budget,USD,2523.41
+Hockey Stick US,Travel,Jul-26,Forecast,USD,3087.53
+Hockey Stick US,Travel,Aug-26,Actual,USD,3171.24
+Hockey Stick US,Travel,Aug-26,Budget,USD,2523.41
+Hockey Stick US,Travel,Aug-26,Forecast,USD,3171.24
+Hockey Stick US,Travel,Sep-26,Actual,USD,2950.55
+Hockey Stick US,Travel,Sep-26,Budget,USD,2523.41
+Hockey Stick US,Travel,Sep-26,Forecast,USD,2950.55
+Hockey Stick US,Travel,Oct-26,Actual,USD,3091.31
+Hockey Stick US,Travel,Oct-26,Budget,USD,2523.41
+Hockey Stick US,Travel,Oct-26,Forecast,USD,3091.31
+Hockey Stick US,Travel,Nov-26,Actual,USD,3046.82
+Hockey Stick US,Travel,Nov-26,Budget,USD,2523.41
+Hockey Stick US,Travel,Nov-26,Forecast,USD,3046.82
+Hockey Stick US,Travel,Dec-26,Budget,USD,2523.41
+Hockey Stick US,Travel,Jan-27,Budget,USD,2523.41
+Hockey Stick US,Travel,Feb-27,Budget,USD,2523.41
+Hockey Stick US,Travel,Mar-27,Budget,USD,2523.41
+Hockey Stick US,Travel,Apr-27,Budget,USD,2523.41
+Hockey Stick US,Travel,May-27,Budget,USD,2523.41
+Hockey Stick US,Travel,Jun-27,Budget,USD,2523.41
+Hockey Stick US,Other Opex,Jul-25,Actual,USD,3231.76
+Hockey Stick US,Other Opex,Aug-25,Actual,USD,2959.71
+Hockey Stick US,Other Opex,Sep-25,Actual,USD,3197.59
+Hockey Stick US,Other Opex,Oct-25,Actual,USD,3011.82
+Hockey Stick US,Other Opex,Nov-25,Actual,USD,3082.44
+Hockey Stick US,Other Opex,Dec-25,Actual,USD,3278.09
+Hockey Stick US,Other Opex,Jan-26,Actual,USD,2951.08
+Hockey Stick US,Other Opex,Feb-26,Actual,USD,3083.02
+Hockey Stick US,Other Opex,Mar-26,Actual,USD,2979.17
+Hockey Stick US,Other Opex,Apr-26,Actual,USD,3216.52
+Hockey Stick US,Other Opex,May-26,Actual,USD,3079.97
+Hockey Stick US,Other Opex,Jun-26,Actual,USD,3174.05
+Hockey Stick US,Other Opex,Jul-26,Actual,USD,3206.98
+Hockey Stick US,Other Opex,Jul-26,Budget,USD,3299.84
+Hockey Stick US,Other Opex,Jul-26,Forecast,USD,3206.98
+Hockey Stick US,Other Opex,Aug-26,Actual,USD,3207.86
+Hockey Stick US,Other Opex,Aug-26,Budget,USD,3299.84
+Hockey Stick US,Other Opex,Aug-26,Forecast,USD,3207.86
+Hockey Stick US,Other Opex,Sep-26,Actual,USD,3073.72
+Hockey Stick US,Other Opex,Sep-26,Budget,USD,3299.84
+Hockey Stick US,Other Opex,Sep-26,Forecast,USD,3073.72
+Hockey Stick US,Other Opex,Oct-26,Actual,USD,3428.29
+Hockey Stick US,Other Opex,Oct-26,Budget,USD,3299.84
+Hockey Stick US,Other Opex,Oct-26,Forecast,USD,3428.29
+Hockey Stick US,Other Opex,Nov-26,Actual,USD,3170.68
+Hockey Stick US,Other Opex,Nov-26,Budget,USD,3299.84
+Hockey Stick US,Other Opex,Nov-26,Forecast,USD,3170.68
+Hockey Stick US,Other Opex,Dec-26,Budget,USD,3299.84
+Hockey Stick US,Other Opex,Jan-27,Budget,USD,3299.84
+Hockey Stick US,Other Opex,Feb-27,Budget,USD,3299.84
+Hockey Stick US,Other Opex,Mar-27,Budget,USD,3299.84
+Hockey Stick US,Other Opex,Apr-27,Budget,USD,3299.84
+Hockey Stick US,Other Opex,May-27,Budget,USD,3299.84
+Hockey Stick US,Other Opex,Jun-27,Budget,USD,3299.84
