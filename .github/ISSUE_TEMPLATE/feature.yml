@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+name: Feature proposal
+description: Something niisa should do. Start from the problem, not the solution.
+labels: [proposal]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you were trying to do, and what got in the way.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: How you work around it today
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you would like niisa to do
+      description: Optional.
+  - type: dropdown
+    id: by
+    attributes:
+      label: Who is proposing it
+      options: [A person, An agent, An agent and a person]

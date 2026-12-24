@@ -1,0 +1,17 @@
+niisa
+Copyright 2026 The niisa authors
+
+Licensed under the GNU Affero General Public License, version 3 only
+(AGPL-3.0-only). See LICENSE.
+
+The examples and sample models in examples/, the tool schemas in
+engine/src/tools.json and the agent guide in engine/src/guide/ are licensed
+under the Apache License, Version 2.0 (Apache-2.0). See examples/LICENSE.
+
+The niisa binary includes third-party open-source software; its licences are
+in THIRD-PARTY-NOTICES.txt.
+
+"niisa" and the niisa logo are trademarks of the niisa project and are not licensed
+under either licence. See TRADEMARKS.md.
+
+Commercial licensing enquiries: niisa.information@gmail.com

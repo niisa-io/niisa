@@ -1,0 +1,659 @@
+{
+  "format": 1,
+  "name": "Hockey Stick",
+  "description": "Hockey Stick Outfitters: outdoor gear for the plan, not the trip. Three entities (AU, UK, US), three channels, 12 products. Financial year July to June, reported in AUD. Sales driver cube, P&L in local currency and AUD, FX rates. Versions Actual, Budget, Forecast.",
+  "dimensions": [
+    {
+      "name": "Entity",
+      "consolidations": {
+        "Group": [
+          "Hockey Stick AU",
+          "Hockey Stick UK",
+          "Hockey Stick US"
+        ]
+      },
+      "elements": {
+        "Group": {},
+        "Hockey Stick AU": {},
+        "Hockey Stick UK": {},
+        "Hockey Stick US": {}
+      },
+      "description": "Legal entities under Group. Each entity's amounts are entered in the currency its Currency attribute names, and translated to AUD; Group is in AUD only.",
+      "attributes": {
+        "Code": {
+          "kind": "alias",
+          "description": "Short stable code as a ledger has it (HS-UK); accepted wherever the name is."
+        },
+        "Short Name": {
+          "kind": "text",
+          "description": "Short display label (UK)."
+        },
+        "Currency": {
+          "kind": "text",
+          "description": "Local currency, a Currency element's name; FX lookups read it."
+        },
+        "Country": {
+          "kind": "text"
+        },
+        "Country Code": {
+          "kind": "text",
+          "description": "ISO 3166 two-letter code."
+        },
+        "Hemisphere": {
+          "kind": "text",
+          "description": "South or North: drives seasonality."
+        },
+        "Tax Rate": {
+          "kind": "numeric",
+          "type": "fixed(4)",
+          "description": "Corporate tax rate as a fraction (0.3000 = 30%); the PnL Tax rule reads it."
+        },
+        "Opened": {
+          "kind": "date",
+          "description": "Date the entity opened."
+        }
+      }
+    },
+    {
+      "name": "Product",
+      "consolidations": {
+        "All Products": [
+          "Tents",
+          "Packs",
+          "Apparel"
+        ],
+        "Tents": [
+          "Stretch Target 2P",
+          "Hockey Stick Dome",
+          "Base Case Bivvy",
+          "Blue Sky Pavilion"
+        ],
+        "Packs": [
+          "Run Rate 30L",
+          "Sandbagger 65L",
+          "Rounding Error Daypack",
+          "Carry Forward Duffel"
+        ],
+        "Apparel": [
+          "Variance Poncho",
+          "Headwind Shell",
+          "Tailwind Fleece",
+          "Plug Number Beanie"
+        ]
+      },
+      "elements": {
+        "All Products": {},
+        "Tents": {},
+        "Packs": {},
+        "Apparel": {},
+        "Stretch Target 2P": {},
+        "Hockey Stick Dome": {},
+        "Base Case Bivvy": {},
+        "Blue Sky Pavilion": {},
+        "Run Rate 30L": {},
+        "Sandbagger 65L": {},
+        "Rounding Error Daypack": {},
+        "Carry Forward Duffel": {},
+        "Variance Poncho": {},
+        "Headwind Shell": {},
+        "Tailwind Fleece": {},
+        "Plug Number Beanie": {}
+      },
+      "description": "12 products in 3 categories (Tents, Packs, Apparel), each named after a planning habit.",
+      "attributes": {
+        "Code": {
+          "kind": "alias",
+          "description": "Short stable product code (T-ST2P); accepted wherever the name is."
+        },
+        "Short Name": {
+          "kind": "text",
+          "description": "Short display label (ST 2P)."
+        },
+        "Category": {
+          "kind": "text"
+        },
+        "Unit Cost": {
+          "kind": "numeric",
+          "type": "fixed(2)",
+          "description": "Cost per unit in AUD; the Sales COGS rule reads it."
+        },
+        "List Price": {
+          "kind": "numeric",
+          "type": "fixed(2)",
+          "description": "List price per unit in AUD; the Budget's starting price (times the channel's Price Factor)."
+        },
+        "Launch Month": {
+          "kind": "text",
+          "description": "Name of the Time month the product launches; empty for products already selling."
+        },
+        "Status": {
+          "kind": "text",
+          "description": "Core, New or Discontinued."
+        },
+        "Description": {
+          "kind": "text",
+          "description": "The product's one-line joke."
+        }
+      }
+    },
+    {
+      "name": "Channel",
+      "consolidations": {
+        "All Channels": [
+          "Retail",
+          "Online",
+          "Wholesale"
+        ]
+      },
+      "elements": {
+        "All Channels": {},
+        "Retail": {},
+        "Online": {},
+        "Wholesale": {}
+      },
+      "description": "Sales channels under All Channels.",
+      "attributes": {
+        "Code": {
+          "kind": "alias",
+          "description": "Short stable channel code (CH-RET)."
+        },
+        "Short Name": {
+          "kind": "text",
+          "description": "Short display label."
+        },
+        "Price Factor": {
+          "kind": "numeric",
+          "type": "fixed(4)",
+          "description": "Multiplier applied to a product's List Price in this channel (Retail 1.0000, Online 0.9500, Wholesale 0.6000)."
+        },
+        "Payment Terms": {
+          "kind": "numeric",
+          "type": "fixed(0)",
+          "description": "Customer payment terms in days."
+        }
+      }
+    },
+    {
+      "name": "Account",
+      "consolidations": {
+        "Net Profit": [
+          "EBIT",
+          [
+            "Interest",
+            -1
+          ],
+          [
+            "Tax",
+            -1
+          ]
+        ],
+        "EBIT": [
+          "EBITDA",
+          [
+            "Depreciation",
+            -1
+          ]
+        ],
+        "EBITDA": [
+          "Gross Margin",
+          [
+            "Operating Expenses",
+            -1
+          ]
+        ],
+        "Gross Margin": [
+          "Revenue",
+          [
+            "COGS",
+            -1
+          ]
+        ],
+        "Operating Expenses": [
+          "Salaries",
+          "Marketing",
+          "Rent",
+          "Freight",
+          "IT",
+          "Travel",
+          "Other Opex"
+        ]
+      },
+      "elements": {
+        "Net Profit": {},
+        "EBIT": {},
+        "Interest": {
+          "description": "Input, stored positive."
+        },
+        "Tax": {
+          "description": "Rule: max(0, EBIT - Interest) x the entity's Tax Rate, by entity and month; a loss pays no tax and earns no credit."
+        },
+        "EBITDA": {},
+        "Depreciation": {
+          "description": "Input, stored positive."
+        },
+        "Gross Margin": {},
+        "Operating Expenses": {},
+        "Revenue": {
+          "description": "From the Sales cube by rule (all products and channels)."
+        },
+        "COGS": {
+          "description": "From the Sales cube by rule (all products and channels), stored positive."
+        },
+        "Salaries": {},
+        "Marketing": {},
+        "Rent": {},
+        "Freight": {},
+        "IT": {},
+        "Travel": {},
+        "Other Opex": {}
+      },
+      "description": "P&L of about 15 lines. Costs (COGS, opex, Depreciation, Interest, Tax) are stored positive and subtracted by weight -1. Revenue and COGS come from Sales by rule, Tax by rule; the rest are inputs.",
+      "attributes": {
+        "Code": {
+          "kind": "alias",
+          "description": "Ledger account code (4000) or total code (EBIT)."
+        },
+        "Short Name": {
+          "kind": "text",
+          "description": "Short display label."
+        },
+        "Account Type": {
+          "kind": "text",
+          "description": "Revenue, Cost of Sales, Expense, Below the line or Total."
+        },
+        "Source": {
+          "kind": "text",
+          "description": "Where its numbers come from: Sales (rule from the Sales cube), Input, Rule (Tax) or Total."
+        },
+        "Sign": {
+          "kind": "numeric",
+          "type": "fixed(0)",
+          "description": "+1 or -1: how the account adds to Net Profit."
+        },
+        "Favourable When": {
+          "kind": "text",
+          "description": "Higher or Lower: the direction that is a favourable variance."
+        },
+        "FX Rate Type": {
+          "kind": "text",
+          "description": "Name of the FX Measure element the account translates at (Average Rate for every P&L line; Closing Rate reserved for a balance sheet)."
+        }
+      }
+    },
+    {
+      "name": "Time",
+      "consolidations": {
+        "All Periods": [
+          "FY26",
+          "FY27"
+        ],
+        "FY26": [
+          "Q1 FY26",
+          "Q2 FY26",
+          "Q3 FY26",
+          "Q4 FY26"
+        ],
+        "Q1 FY26": [
+          "Jul-25",
+          "Aug-25",
+          "Sep-25"
+        ],
+        "Q2 FY26": [
+          "Oct-25",
+          "Nov-25",
+          "Dec-25"
+        ],
+        "Q3 FY26": [
+          "Jan-26",
+          "Feb-26",
+          "Mar-26"
+        ],
+        "Q4 FY26": [
+          "Apr-26",
+          "May-26",
+          "Jun-26"
+        ],
+        "FY27": [
+          "Q1 FY27",
+          "Q2 FY27",
+          "Q3 FY27",
+          "Q4 FY27"
+        ],
+        "Q1 FY27": [
+          "Jul-26",
+          "Aug-26",
+          "Sep-26"
+        ],
+        "Q2 FY27": [
+          "Oct-26",
+          "Nov-26",
+          "Dec-26"
+        ],
+        "Q3 FY27": [
+          "Jan-27",
+          "Feb-27",
+          "Mar-27"
+        ],
+        "Q4 FY27": [
+          "Apr-27",
+          "May-27",
+          "Jun-27"
+        ]
+      },
+      "elements": {
+        "All Periods": {},
+        "FY26": {},
+        "Q1 FY26": {},
+        "Q2 FY26": {},
+        "Q3 FY26": {},
+        "Q4 FY26": {},
+        "FY27": {},
+        "Q1 FY27": {},
+        "Q2 FY27": {},
+        "Q3 FY27": {},
+        "Q4 FY27": {},
+        "Jul-25": {},
+        "Aug-25": {},
+        "Sep-25": {},
+        "Oct-25": {},
+        "Nov-25": {},
+        "Dec-25": {},
+        "Jan-26": {},
+        "Feb-26": {},
+        "Mar-26": {},
+        "Apr-26": {},
+        "May-26": {},
+        "Jun-26": {},
+        "Jul-26": {},
+        "Aug-26": {},
+        "Sep-26": {},
+        "Oct-26": {},
+        "Nov-26": {},
+        "Dec-26": {},
+        "Jan-27": {},
+        "Feb-27": {},
+        "Mar-27": {},
+        "Apr-27": {},
+        "May-27": {},
+        "Jun-27": {}
+      },
+      "description": "Months Jul-25 to Jun-27 in fiscal quarters and years FY26 and FY27 (July to June). Closed through Nov-26: FY26 and Jul to Nov FY27 are actual.",
+      "attributes": {
+        "Code": {
+          "kind": "alias",
+          "description": "Stable period code (2026-07 for a month, FY27-Q1, FY27)."
+        },
+        "Short Name": {
+          "kind": "text",
+          "description": "Short label (Jul); repeats across years, so text, not an alias."
+        },
+        "Prior": {
+          "kind": "text",
+          "description": "Name of the period before at the same level; empty at the start."
+        },
+        "Next": {
+          "kind": "text",
+          "description": "Name of the period after at the same level; empty at the end."
+        },
+        "Same Month Last Year": {
+          "kind": "text",
+          "description": "Name of the same month a year earlier (FY27 months only)."
+        },
+        "Start Date": {
+          "kind": "date"
+        },
+        "End Date": {
+          "kind": "date"
+        },
+        "Days": {
+          "kind": "numeric",
+          "type": "fixed(0)",
+          "description": "Days in the period."
+        },
+        "Period Index": {
+          "kind": "numeric",
+          "type": "fixed(0)",
+          "description": "Month number 1 to 24 across FY26 and FY27, for arithmetic."
+        },
+        "Month Number": {
+          "kind": "numeric",
+          "type": "fixed(0)",
+          "description": "Calendar month number (Jul = 7)."
+        },
+        "Fiscal Month": {
+          "kind": "numeric",
+          "type": "fixed(0)",
+          "description": "Month of the financial year (Jul = 1)."
+        },
+        "Fiscal Quarter": {
+          "kind": "text",
+          "description": "Q1 to Q4."
+        },
+        "Fiscal Year": {
+          "kind": "text",
+          "description": "FY26 or FY27."
+        }
+      },
+      "closed_through": "Nov-26"
+    },
+    {
+      "name": "Version",
+      "elements": {
+        "Actual": {},
+        "Budget": {},
+        "Forecast": {}
+      },
+      "description": "Actual, Budget (FY27, set before the year) and Forecast (actuals Jul to Nov FY27; Dec to Jun left for the forecaster).",
+      "attributes": {
+        "Code": {
+          "kind": "alias",
+          "description": "Short version code (ACT)."
+        },
+        "Short Name": {
+          "kind": "text",
+          "description": "Short display label."
+        },
+        "Version Type": {
+          "kind": "text",
+          "description": "Actual or Plan."
+        },
+        "FX Version": {
+          "kind": "text",
+          "description": "Name of the FX cube Version whose rates this version translates at (each version its own)."
+        },
+        "Compare To": {
+          "kind": "text",
+          "description": "Name of the version this one is read against (Forecast against Budget)."
+        }
+      },
+      "default": "Actual"
+    },
+    {
+      "name": "Currency",
+      "elements": {
+        "AUD": {},
+        "GBP": {},
+        "USD": {}
+      },
+      "description": "A currency. Each entity's amounts are entered in its own currency (its Currency attribute: Hockey Stick UK in GBP), and translated to AUD, the reporting currency, by rule. Currencies are never added together: there is no total. Group has amounts in AUD only.",
+      "attributes": {
+        "Code": {
+          "kind": "alias",
+          "description": "ISO currency code."
+        },
+        "Short Name": {
+          "kind": "text",
+          "description": "Short display label."
+        },
+        "Currency Name": {
+          "kind": "text"
+        },
+        "Symbol": {
+          "kind": "text"
+        },
+        "ISO Number": {
+          "kind": "numeric",
+          "type": "fixed(0)",
+          "description": "ISO 4217 numeric code."
+        }
+      },
+      "default": "AUD"
+    },
+    {
+      "name": "Sales Measure",
+      "elements": {
+        "Units": {
+          "type": "fixed(0)"
+        },
+        "Price": {},
+        "Revenue": {},
+        "COGS": {},
+        "Gross Margin": {
+          "type": "fixed(2)",
+          "description": "Revenue less COGS, in local currency; matches the P&L's Gross Margin.",
+          "aliases": [
+            "GM"
+          ]
+        }
+      },
+      "description": "Sales cube measures: Units and Price (inputs, Price in local currency), Revenue and COGS (rules, local currency).",
+      "attributes": {
+        "Code": {
+          "kind": "alias",
+          "description": "Short measure code."
+        },
+        "Short Name": {
+          "kind": "text",
+          "description": "Short display label."
+        },
+        "Unit": {
+          "kind": "text",
+          "description": "What the measure is counted in: AUD, local currency, units or rate."
+        },
+        "Input": {
+          "kind": "numeric",
+          "type": "fixed(0)",
+          "description": "1 if entered, 0 if calculated by rule."
+        }
+      },
+      "default": "Revenue"
+    },
+    {
+      "name": "FX Measure",
+      "elements": {
+        "Average Rate": {},
+        "Closing Rate": {}
+      },
+      "description": "FX rate types, in AUD per unit of the currency: Average Rate (the P&L translates at it) and Closing Rate (for a balance sheet later).",
+      "attributes": {
+        "Code": {
+          "kind": "alias",
+          "description": "Short rate-type code."
+        },
+        "Short Name": {
+          "kind": "text",
+          "description": "Short display label."
+        },
+        "Unit": {
+          "kind": "text",
+          "description": "What the measure is counted in: AUD, local currency, units or rate."
+        },
+        "Input": {
+          "kind": "numeric",
+          "type": "fixed(0)",
+          "description": "1 if entered, 0 if calculated by rule."
+        }
+      },
+      "default": "Average Rate"
+    }
+  ],
+  "cubes": [
+    {
+      "name": "FX",
+      "description": "Monthly rates to AUD (AUD per unit of the currency) for each version: Average Rate (P&L translation) and Closing Rate (for a balance sheet later). AUD is 1. Forecast holds actual rates to Nov-26, then November's closing rate held flat.",
+      "dimensions": [
+        "Currency",
+        "Time",
+        "Version",
+        "FX Measure"
+      ],
+      "default_type": "fixed(6)"
+    },
+    {
+      "name": "Sales",
+      "description": "Sales drivers by entity, product, channel and month, in the entity's local currency: Units and Price are inputs; Revenue and COGS are rules.",
+      "dimensions": [
+        "Entity",
+        "Product",
+        "Channel",
+        "Time",
+        "Version",
+        "Sales Measure"
+      ],
+      "type_dimensions": [
+        "Sales Measure"
+      ],
+      "default_type": "fixed(2)",
+      "rules": [
+        {
+          "rule": "rule sales_revenue for leaves: [Revenue] = [Units] * [Price]",
+          "description": "Revenue = Units x Price, in local currency."
+        },
+        {
+          "rule": "rule sales_cogs for leaves: [COGS] = [Units] * attr(Product, \"Unit Cost\") / FX![Average Rate, Currency:attr(Entity, \"Currency\"), Version:attr(Version, \"FX Version\")]",
+          "description": "COGS = Units x the product's Unit Cost (AUD) / the entity's Average Rate (AUD per unit of local currency), giving local currency. Rates come from the version's FX Version."
+        },
+        {
+          "rule": "rule sales_gm for all: [Gross Margin] = [Revenue] - [COGS]",
+          "description": "Gross Margin is Revenue less COGS, at every level."
+        },
+        {
+          "rule": "rule sales_avg_price for totals: [Price] = [Revenue] / [Units]",
+          "description": "At totals Price is the average price, Revenue over Units, not a sum of prices."
+        }
+      ]
+    },
+    {
+      "name": "PnL",
+      "description": "P&L by entity and month, in each entity's own currency and in AUD, the reporting currency. Revenue, COGS and Tax are rules in the entity's own currency; other leaf accounts are inputs there. AUD is translated by rule at the month's average rate for entities not in AUD; an AUD entity's AUD amounts are its own. Group is in AUD only; for any figure in AUD, read Currency AUD (the default).",
+      "dimensions": [
+        "Entity",
+        "Account",
+        "Time",
+        "Version",
+        "Currency"
+      ],
+      "default_type": "fixed(2)",
+      "rules": [
+        {
+          "rule": "rule pnl_revenue for leaves: [Account:Revenue] = if(attr(Entity, \"Currency\") = Currency, Sales![Revenue, Product:All Products, Channel:All Channels], if(Currency = \"AUD\", Sales![Revenue, Product:All Products, Channel:All Channels] * FX![FX Measure:attr(Account, \"FX Rate Type\"), Currency:attr(Entity, \"Currency\"), Version:attr(Version, \"FX Version\")], 0))",
+          "description": "Revenue from the Sales cube (all products and channels) in the entity's own currency; in AUD, translated for entities not in AUD."
+        },
+        {
+          "rule": "rule pnl_cogs for leaves: [Account:COGS] = if(attr(Entity, \"Currency\") = Currency, Sales![COGS, Product:All Products, Channel:All Channels], if(Currency = \"AUD\", Sales![COGS, Product:All Products, Channel:All Channels] * FX![FX Measure:attr(Account, \"FX Rate Type\"), Currency:attr(Entity, \"Currency\"), Version:attr(Version, \"FX Version\")], 0))",
+          "description": "COGS from the Sales cube in the entity's own currency; in AUD, translated for entities not in AUD."
+        },
+        {
+          "rule": "rule pnl_tax_aud for leaves: [Account:Tax, Currency:AUD] = if(attr(Entity, \"Currency\") = \"GBP\", [Currency:GBP] * FX![FX Measure:attr(Account, \"FX Rate Type\"), Currency:GBP, Version:attr(Version, \"FX Version\")], if(attr(Entity, \"Currency\") = \"USD\", [Currency:USD] * FX![FX Measure:attr(Account, \"FX Rate Type\"), Currency:USD, Version:attr(Version, \"FX Version\")], max(0, [EBIT] - [Interest]) * attr(Entity, \"Tax Rate\")))",
+          "description": "Tax in AUD: an AUD entity's own tax; for the others, their own-currency tax translated."
+        },
+        {
+          "rule": "rule pnl_tax for leaves: [Account:Tax] = if(attr(Entity, \"Currency\") = Currency, max(0, [EBIT] - [Interest]) * attr(Entity, \"Tax Rate\"), 0)",
+          "description": "Tax on profit before tax, never below zero, in the entity's own currency."
+        },
+        {
+          "rule": "rule pnl_to_aud for leaves: [Currency:AUD] = if(attr(Entity, \"Currency\") = \"GBP\", [Currency:GBP] * FX![FX Measure:attr(Account, \"FX Rate Type\"), Currency:GBP, Version:attr(Version, \"FX Version\")], if(attr(Entity, \"Currency\") = \"USD\", [Currency:USD] * FX![FX Measure:attr(Account, \"FX Rate Type\"), Currency:USD, Version:attr(Version, \"FX Version\")], stet))",
+          "description": "AUD for an entity not in AUD: its own-currency amount at the rate its account's FX Rate Type names. An AUD entity's AUD amounts are its inputs. A new currency is added here too (the engine's cycle check cannot follow a currency chosen through an attribute)."
+        },
+        {
+          "rule": "rule pnl_group_gbp for totals: [Currency:GBP] = if(isleaf(Entity), stet, 0)",
+          "description": "Group is in AUD only: no GBP total across entities."
+        },
+        {
+          "rule": "rule pnl_group_usd for totals: [Currency:USD] = if(isleaf(Entity), stet, 0)",
+          "description": "Group is in AUD only: no USD total across entities."
+        }
+      ]
+    }
+  ]
+}

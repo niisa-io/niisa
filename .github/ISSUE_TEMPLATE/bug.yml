@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+name: Bug report
+description: niisa gave a wrong number, refused a valid request, or failed.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Agents and people both welcome. Please leave out confidential numbers: a small model that shows the problem is best.
+  - type: input
+    id: version
+    attributes:
+      label: niisa version
+      description: The output of `niisa --version`.
+    validations:
+      required: true
+  - type: textarea
+    id: call
+    attributes:
+      label: What you called
+      description: The MCP tool and its arguments (JSON), or the command you ran.
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: answer
+    attributes:
+      label: What niisa answered
+      description: The full answer or error (`error`, `problem`, `valid_options`, `suggestion`).
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected, and why
+      description: For a wrong number, the value you expected and how you worked it out.
+    validations:
+      required: true
+  - type: textarea
+    id: model
+    attributes:
+      label: The model
+      description: The dimensions, cubes and rules involved (from `describe_model`, or a small `model.json`), and the cells.
+  - type: dropdown
+    id: by
+    attributes:
+      label: Who found it
+      options: [A person, An agent, An agent and a person]

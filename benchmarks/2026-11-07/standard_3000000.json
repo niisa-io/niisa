@@ -1,0 +1,221 @@
+{
+  "build_seconds": 1.770123958,
+  "build_steps": [
+    {
+      "seconds": 0.095392625,
+      "step": "load inputs"
+    },
+    {
+      "seconds": 0.339683583,
+      "step": "rule fx_reporting (2253504 cells)"
+    },
+    {
+      "seconds": 0.725574208,
+      "step": "rule alloc_overhead (3732480 cells)"
+    },
+    {
+      "seconds": 0.609466541,
+      "step": "report views"
+    }
+  ],
+  "driver_changes": [
+    {
+      "batched_scans": 1,
+      "change": "reporting currency, all months",
+      "rate_cells_written": 24,
+      "read_top_after_ms": 0.261417,
+      "rule_cells_changed": 1687176,
+      "rule_cells_recomputed": 1687176,
+      "seconds": 0.921484,
+      "top_total_after": "11943138722.33"
+    },
+    {
+      "batched_scans": 1,
+      "change": "second currency, all months",
+      "rate_cells_written": 24,
+      "read_top_after_ms": 0.24870799999999998,
+      "rule_cells_changed": 211104,
+      "rule_cells_recomputed": 211104,
+      "seconds": 0.144497,
+      "top_total_after": "11957054283.28"
+    },
+    {
+      "batched_scans": 1,
+      "change": "second currency, one month",
+      "rate_cells_written": 1,
+      "rule_cells_changed": 8796,
+      "rule_cells_recomputed": 8796,
+      "seconds": 0.01154
+    }
+  ],
+  "max_rss_mb": 819.003392,
+  "memory": [
+    {
+      "cube": "Finance",
+      "fed_empty_rule_cells": 2985984,
+      "input_cells": 3000000,
+      "key_bits": 49,
+      "key_type": "u64",
+      "leaf_bytes": 285212680,
+      "leaf_bytes_per_cell": 31.739727112801447,
+      "leaf_cells": 8985984,
+      "view_bytes": 74367032,
+      "view_cells": 2899792,
+      "views": [
+        {
+          "bytes": 17825800,
+          "cells": 746496,
+          "name": "rule alloc_overhead ref 1"
+        },
+        {
+          "bytes": 278536,
+          "cells": 9216,
+          "name": "rule alloc_overhead ref 2"
+        },
+        {
+          "bytes": 557064,
+          "cells": 18720,
+          "name": "summary"
+        },
+        {
+          "bytes": 8912904,
+          "cells": 299520,
+          "name": "Entity/Legal@4"
+        },
+        {
+          "bytes": 8912904,
+          "cells": 313254,
+          "name": "Department/Organisation@4"
+        },
+        {
+          "bytes": 2228232,
+          "cells": 93600,
+          "name": "Currency/Currencies@1"
+        },
+        {
+          "bytes": 35651592,
+          "cells": 1418986,
+          "name": "Product/Main@4"
+        }
+      ]
+    },
+    {
+      "cube": "FX",
+      "fed_empty_rule_cells": 0,
+      "input_cells": 120,
+      "key_bits": 10,
+      "key_type": "u64",
+      "leaf_bytes": 4360,
+      "leaf_bytes_per_cell": 36.333333333333336,
+      "leaf_cells": 120,
+      "view_bytes": 4912,
+      "view_cells": 144,
+      "views": [
+        {
+          "bytes": 552,
+          "cells": 24,
+          "name": "summary"
+        },
+        {
+          "bytes": 4360,
+          "cells": 120,
+          "name": "Currency/Currencies@1"
+        }
+      ]
+    }
+  ],
+  "reads_us": {
+    "arbitrary_cached": {
+      "max": 15186.25,
+      "n": 300,
+      "p50": 0.041999999999999996,
+      "p95": 0.20800000000000002,
+      "p99": 0.417
+    },
+    "arbitrary_cold": {
+      "max": 18477.5,
+      "n": 300,
+      "p50": 6942.459,
+      "p95": 9543.292,
+      "p99": 15044.375
+    },
+    "arbitrary_needing_leaf_scan": 290,
+    "report_shaped_cached": {
+      "max": 0.20900000000000002,
+      "n": 300,
+      "p50": 0.041999999999999996,
+      "p95": 0.125,
+      "p99": 0.167
+    },
+    "report_shaped_cold": {
+      "max": 3207.542,
+      "n": 300,
+      "p50": 316.0,
+      "p95": 1546.459,
+      "p99": 2108.208
+    },
+    "report_shaped_needing_leaf_scan": 0
+  },
+  "single_writes": [
+    {
+      "kind": "pnl",
+      "read_top_after_write_us": {
+        "max": 282.08299999999997,
+        "n": 1600,
+        "p50": 213.0,
+        "p95": 229.625,
+        "p99": 244.667
+      },
+      "rule_cells_recomputed": {
+        "max": 1.0,
+        "n": 1600,
+        "p50": 1.0,
+        "p95": 1.0,
+        "p99": 1.0
+      },
+      "write_us": {
+        "max": 43.0,
+        "n": 1600,
+        "p50": 4.0,
+        "p95": 28.0,
+        "p99": 37.0
+      }
+    },
+    {
+      "kind": "headcount",
+      "read_top_after_write_us": {
+        "max": 255.54100000000003,
+        "n": 200,
+        "p50": 222.542,
+        "p95": 236.333,
+        "p99": 248.791
+      },
+      "rule_cells_recomputed": {
+        "max": 405.0,
+        "n": 200,
+        "p50": 405.0,
+        "p95": 405.0,
+        "p99": 405.0
+      },
+      "write_us": {
+        "max": 297.0,
+        "n": 200,
+        "p50": 201.0,
+        "p95": 254.0,
+        "p99": 282.0
+      }
+    },
+    {
+      "kind": "pool",
+      "read_top_after_write_us": null,
+      "rule_cells_recomputed": null,
+      "write_us": null
+    }
+  ],
+  "threads": 8,
+  "top_total": {
+    "cells_scanned": 18720,
+    "served_by": "summary",
+    "value": "11888234114.51"
+  }
+}

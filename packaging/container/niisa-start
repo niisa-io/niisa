@@ -1,0 +1,19 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-only
+# The container's entry point: the first start puts the sample model (Hockey Stick, as `niisa init`
+# does) in /data/models, then one
+# server holds every model there and answers MCP sessions on a socket inside the container.
+# Clients connect with: docker exec -i niisa niisa connect /tmp/niisa.sock --wait 120
+# People open Niisa Explorer with the link in /data/ui.url.
+set -e
+MODELS=/data/models
+mkdir -p "$MODELS" /data/import
+if [ -z "$(ls -A "$MODELS")" ]; then
+  NIISA_MODELS="$MODELS" niisa init >/dev/null
+fi
+export NIISA_IMPORT_DIR="${NIISA_IMPORT_DIR:-/data/import}"
+rm -f /tmp/niisa.sock
+# Niisa Explorer on port 8765, which install.sh maps to the host's 127.0.0.1 only; its link
+# (with the access token) is in /data/ui.url.
+exec niisa serve "$MODELS" --models --socket /tmp/niisa.sock --log-level "${NIISA_LOG_LEVEL:-info}" \
+  --ui 8765 --ui-bind 0.0.0.0 --ui-url-file /data/ui.url

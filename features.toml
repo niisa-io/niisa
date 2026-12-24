@@ -1,0 +1,303 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The feature register: every tool, command, setting and switch niisa has, each with its tier.
+#
+# Everything here is open, and a feature without a tier is left out of a release.
+# tests/test_features.py checks this file against the code: every MCP tool (docs/tools.md),
+# command line command (COMMANDS in engine/src/main.rs), model setting and NIISA_ environment
+# variable must be listed exactly once, and nothing may be listed that no longer exists. Add
+# the entry in the same pull request as the feature.
+#
+# [[feature]]: something a user or agent uses.
+#   tier    open
+#   state   built | part built | in work | designed | planned | idea
+#   reason  why it is open, the first that holds:
+#           1 results, security, durability or audit depend on it; 2 one company needs it to
+#           plan with agents and trust the numbers; 3 leaving it out would stop agents adopting
+#           niisa
+#   group   the capability group its tools belong to
+#   release "leave-out": built here but not in the public release (undecided)
+# [[internal]]: switches for tests, diagnosis or a way back; never documented for users.
+#   kind    test | diagnostic | way-back (a way back to an older path, for comparison; to be
+#           removed or made test-only before the public release)
+
+# ---- MCP tools, by capability group ----
+
+[[feature]]
+name = "The guide for agents: what niisa is, design, rules, performance, building, swarms"
+group = "read"
+tier = "open"
+state = "built"
+reason = 1
+tools = ["guide"]
+
+[[feature]]
+name = "Reading"
+group = "read"
+tier = "open"
+state = "built"
+reason = 2
+tools = ["describe_model", "search_elements", "list_functions", "read_slice", "read_cells", "export", "save_subset"]
+
+[[feature]]
+name = "Explaining a number"
+group = "explain"
+tier = "open"
+state = "built"
+reason = 1
+tools = ["explain_cell", "drill_through"]
+
+[[feature]]
+name = "Writing"
+group = "write"
+tier = "open"
+state = "built"
+reason = 2
+tools = ["write_cells", "copy_slice", "batch"]
+
+[[feature]]
+name = "Sandboxes and commits"
+group = "sandbox"
+tier = "open"
+state = "built"
+reason = 1
+tools = ["create_sandbox", "diff_sandbox", "refresh_sandbox", "validate_sandbox", "commit_sandbox", "discard_sandbox"]
+
+[[feature]]
+name = "Building and changing models"
+group = "structure"
+tier = "open"
+state = "built"
+reason = 3
+tools = ["add_dimension", "add_elements", "add_attribute", "add_cube", "save_rule", "set_metadata", "rename",
+         "move_element", "delete_element", "delete_attribute", "delete_dimension", "delete_cube",
+         "apply_model_document", "undo_structure", "restructure_cube"]
+
+[[feature]]
+name = "Loading data"
+group = "load"
+tier = "open"
+state = "built"
+reason = 3
+tools = ["load_data", "load_dimension", "load_cube"]
+
+[[feature]]
+name = "Rule import from other planning tools"
+group = "load"
+tier = "open"
+state = "planned"
+reason = 3
+note = "Open (the user, Dec 11): moving existing rules into niisa helps agents adopt it. Built, then taken out before the public release (Dec 14); to come back later (the user: a good feature to have medium term)."
+
+[[feature]]
+name = "Models in a folder"
+group = "models"
+tier = "open"
+state = "built"
+reason = 2
+tools = ["create_model", "rename_model", "delete_model", "restore_model", "copy_to_model", "export_model", "import_model"]
+
+[[feature]]
+name = "Links between cubes and models"
+group = "links"
+tier = "open"
+state = "built"
+reason = 2
+tools = ["save_link", "delete_link"]
+
+[[feature]]
+name = "The server's log and activity"
+group = "server"
+tier = "open"
+state = "built"
+reason = 1
+tools = ["server_log", "activity"]
+
+[[feature]]
+name = "Access administration: principals, roles, grants and tokens"
+group = "server"
+tier = "open"
+state = "built"
+reason = 1
+tools = ["list_access", "create_principal", "create_token", "revoke_token", "grant", "revoke"]
+
+# ---- The command line ----
+
+[[feature]]
+name = "Getting started"
+group = "cli"
+tier = "open"
+state = "built"
+reason = 3
+commands = ["init", "mcp-config", "connect"]
+
+[[feature]]
+name = "Running the server"
+group = "cli"
+tier = "open"
+state = "built"
+reason = 2
+commands = ["serve", "start", "stop", "restart", "status", "ui", "control"]
+
+[[feature]]
+name = "Model files"
+group = "cli"
+tier = "open"
+state = "built"
+reason = 2
+commands = ["compile", "model", "upgrade", "load", "dump", "export", "functions"]
+
+[[feature]]
+name = "Checking and recovery"
+group = "cli"
+tier = "open"
+state = "built"
+reason = 1
+commands = ["check", "repair", "audit", "checkpoint", "info"]
+
+[[internal]]
+name = "Testing commands"
+kind = "test"
+commands = ["verify", "bench", "check-patterns", "apply-ops"]
+
+# ---- Settings ----
+
+[[feature]]
+name = "Model settings"
+group = "settings"
+tier = "open"
+state = "built"
+reason = 1
+settings = ["max_new_spread_cells", "max_rule_fan_cells", "decimal"]
+
+[[feature]]
+name = "Server settings"
+group = "settings"
+tier = "open"
+state = "built"
+reason = 1
+env = ["NIISA_MODELS", "NIISA_IMPORT_DIR", "NIISA_CALL_BUDGET_S", "NIISA_CALL_THREADS", "NIISA_MEMORY_LIMIT",
+       "NIISA_SANDBOX_MAX_CELLS", "NIISA_STOP_GRACE_SECS", "NIISA_MIN_FREE_MB", "NIISA_OPENING_WAIT_SECS", "NIISA_REOPEN_INLINE_MB", "NIISA_UI_TOKEN", "NIISA_TOKEN", "NIISA_CONTROL_CONFIG",
+       "NIISA_CHECKPOINT_BYTES", "NIISA_HISTORY_DAYS", "NIISA_SOURCE_URL", "NIISA_COMMIT", "NIISA_THEME_FILE", "NIISA_NO_PROC"]
+note = "NIISA_HISTORY_DAYS can only shorten the 90-day window. NIISA_COMMIT is read when building (build.rs); NIISA_SOURCE_URL when building or starting."
+
+[[feature]]
+name = "Server logging"
+group = "settings"
+tier = "open"
+state = "built"
+reason = 1
+env = ["NIISA_LOG_LEVEL", "NIISA_LOG_MAX_BYTES", "NIISA_LOG_SLOW_MS", "NIISA_LOG_MEMORY_SECONDS",
+       "NIISA_CALL_LOG", "NIISA_CALL_LOG_ARGS"]
+
+[[internal]]
+name = "Checks and diagnosis"
+kind = "diagnostic"
+env = ["NIISA_AUDIT", "NIISA_CHECK", "NIISA_CHECK_BASE_PARSE", "NIISA_CHECK_CLEARS", "NIISA_CHECK_EXPORT", "NIISA_CHECK_GRID_WEIGHTS", "NIISA_CHECK_PICK", "NIISA_CHECK_PLAN",
+       "NIISA_CHECK_HOLDS", "NIISA_CHECK_RULE_SCAN", "NIISA_CHECK_FOLD", "NIISA_SORTED_BATCH",
+       "NIISA_CHECK_RENAME_FILTER", "NIISA_CHECK_VIEWS", "NIISA_CHECKPOINT_VERIFY", "NIISA_LINK_VERIFY",
+       "NIISA_DERIVE_LOG", "NIISA_CHECK_LEAF_COPY", "NIISA_ADAPT_EVERY", "NIISA_PREFER_VIEWS", "NIISA_VIEW_BUDGET_PCT", "NIISA_GRID_MIN"]
+
+[[internal]]
+name = "Ways back to older paths"
+kind = "way-back"
+env = ["NIISA_BULK_STORE", "NIISA_NO_LINK_CARRY", "NIISA_FOLD_IN_MEMORY", "NIISA_START_INSERT", "NIISA_MERGE_COPY", "NIISA_CHECKPOINT_BEFORE_ANSWER", "NIISA_CHECKPOINT_INLINE", "NIISA_COMMIT_RECALC",
+       "NIISA_CREATE_ALONE", "NIISA_NO_NEW_ONLY", "NIISA_NO_PLAN", "NIISA_NO_TOTAL_MEMO", "NIISA_NO_VIEW_REUSE",
+       "NIISA_REFRESH_REPLAY", "NIISA_SANDBOX_WRITES_ALONE", "NIISA_TEXTS_AFTER", "NIISA_KEEP_FREED",
+       "NIISA_OLD_PINS", "NIISA_REBUILD", "NIISA_NO_LEAF_COPY"]
+
+[[internal]]
+name = "Test hooks"
+kind = "test"
+env = ["NIISA_BULK_STORE_MIN", "NIISA_CRASH_AT", "NIISA_ENUM_LIMIT", "NIISA_LINK_UPDATE_LIMIT", "NIISA_PLAN_STDIO",
+       "NIISA_TEST_ABSORB_UNPINNED", "NIISA_TEST_HANG", "NIISA_TEST_NO_TEXT_DRIVERS", "NIISA_TEST_PANIC",
+       "NIISA_TEST_PANIC_MIDWAY", "NIISA_TEST_SAME_NUMBER", "NIISA_TEST_SKIP_RULE", "NIISA_TEST_SLOW",
+       "NIISA_TEST_SLOW_APPLY", "NIISA_TEST_SLOW_CHECKPOINT", "NIISA_TEST_SLOW_FILL", "NIISA_TEST_SLOW_PREPARE", "NIISA_TEST_SLOW_OPEN", "NIISA_TEST_DISK_FULL",
+       "NIISA_TEST_STET_HIDDEN"]
+
+# ---- Features with no tool, command, setting or switch of their own, and planned ones ----
+
+[[feature]]
+name = "Durable commits, crash recovery"
+tier = "open"
+state = "built"
+reason = 1
+
+[[feature]]
+name = "Niisa Explorer (look at models and servers) and Niisa Control"
+tier = "open"
+state = "built"
+reason = 2
+
+[[feature]]
+name = "Version history on the customer's disk, back to a 90-day cutoff"
+tier = "open"
+state = "built"
+reason = 1
+
+[[feature]]
+name = "Durable sandboxes"
+tier = "open"
+state = "planned"
+reason = 1
+
+[[feature]]
+name = "Principals, tokens, roles, object security (model and cube level)"
+group = "cli"
+tier = "open"
+state = "part built"
+reason = 1
+commands = ["access", "principal", "grant", "revoke", "token"]
+
+[[feature]]
+name = "MCP over HTTPS"
+tier = "open"
+state = "designed"
+reason = 3
+
+[[feature]]
+name = "Cell-level security"
+tier = "open"
+state = "planned"
+reason = 1
+
+[[feature]]
+name = "Encryption at rest, raw audit export"
+tier = "open"
+state = "planned"
+reason = 1
+
+[[feature]]
+name = "Explorer: approve or return work"
+tier = "open"
+state = "planned"
+reason = 2
+
+[[feature]]
+name = "Swarm machinery: claims, proposals, rounds, merging, the swarm screen, any size"
+tier = "open"
+state = "planned"
+reason = 3
+
+[[feature]]
+name = "Models by swarm level; a round's budget"
+tier = "open"
+state = "designed"
+reason = 2
+
+[[feature]]
+name = "Resource figures by object"
+tier = "open"
+state = "part built"
+reason = 2
+
+[[feature]]
+name = "Sample models"
+tier = "open"
+state = "built"
+reason = 3
+
+[[feature]]
+name = "Forecasting help for agents (functions, checks, backtests)"
+tier = "open"
+state = "idea"
+reason = 3

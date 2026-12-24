@@ -1,0 +1,120 @@
+element,attribute,value
+Net Profit,Code,NP
+Net Profit,Short Name,Net Profit
+Net Profit,Account Type,Total
+Net Profit,Source,Total
+Net Profit,Sign,1
+Net Profit,Favourable When,Higher
+Net Profit,FX Rate Type,Average Rate
+EBIT,Code,EBIT
+EBIT,Short Name,EBIT
+EBIT,Account Type,Total
+EBIT,Source,Total
+EBIT,Sign,1
+EBIT,Favourable When,Higher
+EBIT,FX Rate Type,Average Rate
+Interest,Code,8100
+Interest,Short Name,Interest
+Interest,Account Type,Below the line
+Interest,Source,Input
+Interest,Sign,-1
+Interest,Favourable When,Lower
+Interest,FX Rate Type,Average Rate
+Tax,Code,8900
+Tax,Short Name,Tax
+Tax,Account Type,Below the line
+Tax,Source,Rule
+Tax,Sign,-1
+Tax,Favourable When,Lower
+Tax,FX Rate Type,Average Rate
+EBITDA,Code,EBITDA
+EBITDA,Short Name,EBITDA
+EBITDA,Account Type,Total
+EBITDA,Source,Total
+EBITDA,Sign,1
+EBITDA,Favourable When,Higher
+EBITDA,FX Rate Type,Average Rate
+Depreciation,Code,7100
+Depreciation,Short Name,Deprec
+Depreciation,Account Type,Expense
+Depreciation,Source,Input
+Depreciation,Sign,-1
+Depreciation,Favourable When,Lower
+Depreciation,FX Rate Type,Average Rate
+Gross Margin,Code,GM
+Gross Margin,Short Name,GM
+Gross Margin,Account Type,Total
+Gross Margin,Source,Total
+Gross Margin,Sign,1
+Gross Margin,Favourable When,Higher
+Gross Margin,FX Rate Type,Average Rate
+Operating Expenses,Code,OPEX
+Operating Expenses,Short Name,Opex
+Operating Expenses,Account Type,Total
+Operating Expenses,Source,Total
+Operating Expenses,Sign,-1
+Operating Expenses,Favourable When,Lower
+Operating Expenses,FX Rate Type,Average Rate
+Revenue,Code,4000
+Revenue,Short Name,Revenue
+Revenue,Account Type,Revenue
+Revenue,Source,Sales
+Revenue,Sign,1
+Revenue,Favourable When,Higher
+Revenue,FX Rate Type,Average Rate
+COGS,Code,5000
+COGS,Short Name,COGS
+COGS,Account Type,Cost of Sales
+COGS,Source,Sales
+COGS,Sign,-1
+COGS,Favourable When,Lower
+COGS,FX Rate Type,Average Rate
+Salaries,Code,6100
+Salaries,Short Name,Salaries
+Salaries,Account Type,Expense
+Salaries,Source,Input
+Salaries,Sign,-1
+Salaries,Favourable When,Lower
+Salaries,FX Rate Type,Average Rate
+Marketing,Code,6200
+Marketing,Short Name,Marketing
+Marketing,Account Type,Expense
+Marketing,Source,Input
+Marketing,Sign,-1
+Marketing,Favourable When,Lower
+Marketing,FX Rate Type,Average Rate
+Rent,Code,6300
+Rent,Short Name,Rent
+Rent,Account Type,Expense
+Rent,Source,Input
+Rent,Sign,-1
+Rent,Favourable When,Lower
+Rent,FX Rate Type,Average Rate
+Freight,Code,6400
+Freight,Short Name,Freight
+Freight,Account Type,Expense
+Freight,Source,Input
+Freight,Sign,-1
+Freight,Favourable When,Lower
+Freight,FX Rate Type,Average Rate
+IT,Code,6500
+IT,Short Name,IT
+IT,Account Type,Expense
+IT,Source,Input
+IT,Sign,-1
+IT,Favourable When,Lower
+IT,FX Rate Type,Average Rate
+Travel,Code,6600
+Travel,Short Name,Travel
+Travel,Account Type,Expense
+Travel,Source,Input
+Travel,Sign,-1
+Travel,Favourable When,Lower
+Travel,FX Rate Type,Average Rate
+Other Opex,Code,6900
+Other Opex,Short Name,Other
+Other Opex,Account Type,Expense
+Other Opex,Source,Input
+Other Opex,Sign,-1
+Other Opex,Favourable When,Lower
+Other Opex,FX Rate Type,Average Rate

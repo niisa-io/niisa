@@ -1,0 +1,9 @@
+element,attribute,value
+Average Rate,Code,AVG
+Average Rate,Short Name,Avg
+Average Rate,Unit,AUD per unit
+Average Rate,Input,1
+Closing Rate,Code,CLS
+Closing Rate,Short Name,Close
+Closing Rate,Unit,AUD per unit
+Closing Rate,Input,1

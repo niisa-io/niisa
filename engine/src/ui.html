@@ -1,0 +1,30 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2314532d'/%3E%3Cg fill='none' stroke='%2386efac' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round' transform='translate(4 4)'%3E%3Cpath d='M4 20c0-9 6-15 16-16-1 10-7 16-16 16z'/%3E%3Cpath d='M4 20 14 10'/%3E%3C/g%3E%3C/svg%3E">
+<title>Niisa Explorer</title>
+<link rel="stylesheet" href="/ui.css">
+</head>
+<body>
+<header>
+  <button class="hbtn" id="toggle-tree" aria-label="Hide the sidebar" title="Hide the sidebar">☰</button>
+  <div class="brand"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" style="stroke: var(--logo)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20c0-9 6-15 16-16-1 10-7 16-16 16z"></path><path d="M4 20 14 10"></path></svg>Niisa Explorer</div>
+  <button class="search" id="open-palette">Search every connected server… <span style="float: right; opacity: .7">⌘K</span></button>
+  <span style="flex: 1"></span>
+  <span class="live hidden" id="live" role="status" aria-live="polite"></span>
+  <button class="hbtn" id="theme" title="Colour theme (Niisa Control has it too)" aria-haspopup="menu">Theme</button>
+  <button class="hbtn" id="refresh" title="Read the models again (after data or structure changed)">Refresh</button>
+  <span class="who" tabindex="0" title="This page opened from its server's link, which carries a key: anyone with the link can use it. Accounts and sign-in come with the security work."><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>Opened by link</span>
+</header>
+<div class="banner hidden" id="banner"></div>
+<div class="body">
+  <nav class="tree" id="tree" aria-label="Servers and objects"></nav>
+  <main id="main"><p class="muted">Loading…</p></main>
+</div>
+<div id="layer"></div>
+<script src="/ui.js"></script>
+</body>
+</html>

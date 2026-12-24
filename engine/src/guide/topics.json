@@ -1,0 +1,8 @@
+[
+  {"name": "start", "about": "What niisa is, how a model is organised, and the first calls to make. Read this first."},
+  {"name": "design", "about": "Designing a model that is fast and well made: dimensions, attributes, cubes, cell types, versions, links."},
+  {"name": "rules", "about": "Rules: the three levels, which results are stored, reading other cubes, lookups, and finding why a number is wrong."},
+  {"name": "performance", "about": "What is fast and what is costly, with measured numbers, and how an agent keeps its calls cheap."},
+  {"name": "building", "about": "Building a model through tools alone, step by step, and loading its data in bulk."},
+  {"name": "swarm", "about": "Several agents on one model: roles, briefs, slices, sandboxes, tokens and rights, and reviewing work."}
+]

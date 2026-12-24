@@ -1,0 +1,2243 @@
+[
+ {
+  "run": "h3-molap-1",
+  "task": "h3_undo_upload",
+  "transcript": "agent-a000a692152689cab.jsonl",
+  "calls": [
+   {
+    "tool": "describe_model",
+    "args": {},
+    "request_bytes": 2
+   },
+   {
+    "tool": "create_sandbox",
+    "args": {
+     "name": "rv",
+     "revert_version": 1
+    },
+    "request_bytes": 32
+   },
+   {
+    "tool": "diff_sandbox",
+    "args": {
+     "sandbox": "rv",
+     "limit": 200
+    },
+    "request_bytes": 28
+   },
+   {
+    "tool": "diff_sandbox",
+    "args": {
+     "sandbox": "sb3",
+     "limit": 200
+    },
+    "request_bytes": 29
+   },
+   {
+    "tool": "commit_sandbox",
+    "args": {
+     "sandbox": "sb3"
+    },
+    "request_bytes": 17
+   }
+  ]
+ },
+ {
+  "run": "t3-molap-1",
+  "task": "t3_margin_pct",
+  "transcript": "agent-a1dc7efda369d05eb.jsonl",
+  "calls": [
+   {
+    "tool": "describe_model",
+    "args": {},
+    "request_bytes": 2
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "Entity 2"
+    },
+    "request_bytes": 20
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "2025"
+    },
+    "request_bytes": 16
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "Margin"
+    },
+    "request_bytes": 18
+   },
+   {
+    "tool": "read_cells",
+    "args": {
+     "cube": "Finance",
+     "cells": [
+      {
+       "Entity": "Entity 2",
+       "Account": "Margin %",
+       "Time": "FY2025",
+       "Scenario": "Budget",
+       "Measure": "Reporting Amt"
+      },
+      {
+       "Entity": "Entity 2",
+       "Account": "Gross Margin",
+       "Time": "FY2025",
+       "Scenario": "Budget",
+       "Measure": "Reporting Amt"
+      },
+      {
+       "Entity": "Entity 2",
+       "Account": "Revenue",
+       "Time": "FY2025",
+       "Scenario": "Budget",
+       "Measure": "Reporting Amt"
+      }
+     ]
+    },
+    "request_bytes": 346
+   }
+  ]
+ },
+ {
+  "run": "t5-molap-1",
+  "task": "t5_uplift_spread",
+  "transcript": "agent-a201b1b91c0e6c1fe.jsonl",
+  "calls": [
+   {
+    "tool": "describe_model",
+    "args": {},
+    "request_bytes": 2
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "Entity 2"
+    },
+    "request_bytes": 20
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "Opex 1.1"
+    },
+    "request_bytes": 20
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "Q3"
+    },
+    "request_bytes": 14
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "AUD"
+    },
+    "request_bytes": 15
+   },
+   {
+    "tool": "read_cells",
+    "args": {
+     "cube": "Finance",
+     "cells": [
+      {
+       "Entity": "Entity 2",
+       "Account": "Opex 1.1",
+       "Time": "FY2025 Q3",
+       "Scenario": "Budget",
+       "Currency": "AUD",
+       "Measure": "Local Amt"
+      }
+     ]
+    },
+    "request_bytes": 149
+   },
+   {
+    "tool": "drill_through",
+    "args": {
+     "cube": "Finance",
+     "cell": {
+      "Entity": "Entity 2",
+      "Account": "Opex 1.1",
+      "Time": "FY2025 Q3",
+      "Scenario": "Budget",
+      "Currency": "AUD",
+      "Measure": "Local Amt"
+     }
+    },
+    "request_bytes": 146
+   },
+   {
+    "tool": "create_sandbox",
+    "args": {
+     "name": "s1"
+    },
+    "request_bytes": 13
+   },
+   {
+    "tool": "write_cells",
+    "args": {
+     "sandbox": "sb1",
+     "cube": "Finance",
+     "spread": "proportional",
+     "mode": "set",
+     "op_id": "w1",
+     "cells": [
+      {
+       "cell": {
+        "Entity": "Entity 2",
+        "Account": "Opex 1.1",
+        "Time": "FY2025 Q3",
+        "Scenario": "Budget",
+        "Currency": "AUD",
+        "Measure": "Local Amt"
+       },
+       "value": "63017.72"
+      }
+     ]
+    },
+    "request_bytes": 243
+   },
+   {
+    "tool": "commit_sandbox",
+    "args": {
+     "sandbox": "sb1"
+    },
+    "request_bytes": 17
+   },
+   {
+    "tool": "read_cells",
+    "args": {
+     "cube": "Finance",
+     "cells": [
+      {
+       "Entity": "Entity 2",
+       "Account": "Opex 1.1",
+       "Time": "FY2025 Q3",
+       "Scenario": "Budget",
+       "Currency": "AUD",
+       "Measure": "Local Amt"
+      }
+     ]
+    },
+    "request_bytes": 149
+   }
+  ]
+ },
+ {
+  "run": "t1-molap-1",
+  "task": "t1_ebitda_variance",
+  "transcript": "agent-a22e97dfb952fa6cc.jsonl",
+  "calls": [
+   {
+    "tool": "describe_model",
+    "args": {},
+    "request_bytes": 2
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "2025"
+    },
+    "request_bytes": 16
+   },
+   {
+    "tool": "read_cells",
+    "args": {
+     "cube": "Finance",
+     "cells": [
+      {
+       "Time": "FY2025",
+       "Scenario": "Actual",
+       "Measure": "Reporting Amt"
+      },
+      {
+       "Time": "FY2025",
+       "Scenario": "Budget",
+       "Measure": "Reporting Amt"
+      }
+     ]
+    },
+    "request_bytes": 157
+   }
+  ]
+ },
+ {
+  "run": "p2-molap-1",
+  "task": "p2_top_down_then_adjust",
+  "transcript": "agent-a23974749fd6791b4.jsonl",
+  "calls": [
+   {
+    "tool": "describe_model",
+    "args": {},
+    "request_bytes": 2
+   },
+   {
+    "tool": "create_sandbox",
+    "args": {
+     "name": "s1"
+    },
+    "request_bytes": 13
+   },
+   {
+    "tool": "read_cells",
+    "args": {
+     "cube": "Finance",
+     "cells": [
+      {
+       "Account": "Revenue",
+       "Scenario": "Budget",
+       "Time": "FY2026",
+       "Currency": "AUD",
+       "Measure": "Local Amt"
+      },
+      {
+       "Account": "Revenue",
+       "Scenario": "Actual",
+       "Time": "FY2025",
+       "Currency": "AUD",
+       "Measure": "Local Amt"
+      },
+      {
+       "Account": "Revenue",
+       "Scenario": "Budget",
+       "Time": "FY2026",
+       "Currency": "AUD",
+       "Measure": "Local Amt",
+       "Entity": "Entity 1.1"
+      }
+     ]
+    },
+    "request_bytes": 341
+   },
+   {
+    "tool": "write_cells",
+    "args": {
+     "sandbox": "sb1",
+     "cube": "Finance",
+     "cells": [
+      {
+       "cell": {
+        "Account": "Revenue",
+        "Scenario": "Budget",
+        "Time": "FY2026",
+        "Currency": "AUD",
+        "Measure": "Local Amt"
+       },
+       "value": "30000000.00"
+      }
+     ],
+     "spread": "proportional",
+     "mode": "set",
+     "shape_from": {
+      "Scenario": "Actual",
+      "Time": "FY2025"
+     }
+    },
+    "request_bytes": 260
+   },
+   {
+    "tool": "read_cells",
+    "args": {
+     "cube": "Finance",
+     "sandbox": "sb1",
+     "cells": [
+      {
+       "Account": "Revenue",
+       "Scenario": "Budget",
+       "Time": "FY2026",
+       "Currency": "AUD",
+       "Measure": "Local Amt"
+      },
+      {
+       "Account": "Revenue",
+       "Scenario": "Budget",
+       "Time": "FY2026",
+       "Currency": "AUD",
+       "Measure": "Local Amt",
+       "Entity": "Entity 1.1"
+      },
+      {
+       "Account": "Revenue",
+       "Scenario": "Budget",
+       "Time": "FY2026",
+       "Currency": "AUD",
+       "Measure": "Local Amt",
+       "Entity": "Entity 1.2"
+      },
+      {
+       "Account": "Revenue",
+       "Scenario": "Budget",
+       "Time": "FY2026",
+       "Currency": "AUD",
+       "Measure": "Local Amt",
+       "Entity": "Entity 2"
+      }
+     ]
+    },
+    "request_bytes": 496
+   },
+   {
+    "tool": "write_cells",
+    "args": {
+     "sandbox": "sb1",
+     "cube": "Finance",
+     "spread": "proportional",
+     "mode": "set",
+     "cells": [
+      {
+       "cell": {
+        "Account": "Revenue",
+        "Scenario": "Budget",
+        "Time": "FY2026",
+        "Currency": "AUD",
+        "Measure": "Local Amt",
+        "Entity": "Entity 1.1"
+       },
+       "value": "9000000.00"
+      },
+      {
+       "cell": {
+        "Account": "Revenue",
+        "Scenario": "Budget",
+        "Time": "FY2026",
+        "Currency": "AUD",
+        "Measure": "Local Amt",
+        "Entity": "Entity 1.2"
+       },
+       "value": "6372969.70"
+      },
+      {
+       "cell": {
+        "Account": "Revenue",
+        "Scenario": "Budget",
+        "Time": "FY2026",
+        "Currency": "AUD",
+        "Measure": "Local Amt",
+        "Entity": "Entity 2"
+       },
+       "value": "14627030.30"
+      }
+     ]
+    },
+    "request_bytes": 527
+   },
+   {
+    "tool": "read_cells",
+    "args": {
+     "cube": "Finance",
+     "sandbox": "sb1",
+     "cells": [
+      {
+       "Account": "Revenue",
+       "Scenario": "Budget",
+       "Time": "FY2026",
+       "Currency": "AUD",
+       "Measure": "Local Amt"
+      },
+      {
+       "Account": "Revenue",
+       "Scenario": "Budget",
+       "Time": "FY2026 Q3",
+       "Currency": "AUD",
+       "Measure": "Local Amt",
+       "Entity": "Entity 2"
+      }
+     ]
+    },
+    "request_bytes": 277
+   },
+   {
+    "tool": "commit_sandbox",
+    "args": {
+     "sandbox": "sb1"
+    },
+    "request_bytes": 17
+   }
+  ]
+ },
+ {
+  "run": "t4-molap-1",
+  "task": "t4_leaf_write",
+  "transcript": "agent-a2deccae534a04346.jsonl",
+  "calls": [
+   {
+    "tool": "describe_model",
+    "args": {},
+    "request_bytes": 2
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "1.1"
+    },
+    "request_bytes": 15
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "Revenue"
+    },
+    "request_bytes": 19
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "M07"
+    },
+    "request_bytes": 15
+   },
+   {
+    "tool": "create_sandbox",
+    "args": {
+     "name": "s1"
+    },
+    "request_bytes": 13
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "AUD"
+    },
+    "request_bytes": 15
+   },
+   {
+    "tool": "write_cells",
+    "args": {
+     "sandbox": "sb1",
+     "cube": "Finance",
+     "op_id": "w1",
+     "cells": [
+      {
+       "cell": {
+        "Entity": "Entity 1.1",
+        "Account": "Revenue 1",
+        "Department": "Dept 1.1",
+        "Time": "FY2025 M07",
+        "Scenario": "Budget",
+        "Currency": "AUD",
+        "Measure": "Local Amt"
+       },
+       "value": "12345.67"
+      }
+     ]
+    },
+    "request_bytes": 235
+   },
+   {
+    "tool": "commit_sandbox",
+    "args": {
+     "sandbox": "sb1"
+    },
+    "request_bytes": 17
+   },
+   {
+    "tool": "read_cells",
+    "args": {
+     "cube": "Finance",
+     "cells": [
+      {
+       "Account": "EBITDA",
+       "Time": "FY2025",
+       "Scenario": "Budget",
+       "Measure": "Reporting Amt"
+      }
+     ]
+    },
+    "request_bytes": 112
+   }
+  ]
+ },
+ {
+  "run": "t7-molap-1",
+  "task": "t7_what_if",
+  "transcript": "agent-a66bb4c2d6012542d.jsonl",
+  "calls": [
+   {
+    "tool": "describe_model",
+    "args": {},
+    "request_bytes": 2
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "COGS"
+    },
+    "request_bytes": 16
+   },
+   {
+    "tool": "read_slice",
+    "args": {
+     "cube": "Finance",
+     "rows": {
+      "dimension": "Account",
+      "parent": "EBITDA"
+     },
+     "filter": {
+      "Scenario": "Budget",
+      "Time": "FY2025",
+      "Measure": "Reporting Amt"
+     }
+    },
+    "request_bytes": 140
+   },
+   {
+    "tool": "drill_through",
+    "args": {
+     "cube": "Finance",
+     "cell": {
+      "Account": "COGS",
+      "Scenario": "Budget",
+      "Time": "FY2025",
+      "Measure": "Local Amt"
+     },
+     "limit": 500
+    },
+    "request_bytes": 114
+   },
+   {
+    "tool": "read_slice",
+    "args": {
+     "cube": "Finance",
+     "rows": {
+      "dimension": "Currency",
+      "leaves": true
+     },
+     "filter": {
+      "Account": "COGS",
+      "Scenario": "Budget",
+      "Time": "FY2025",
+      "Measure": "Local Amt"
+     }
+    },
+    "request_bytes": 150
+   },
+   {
+    "tool": "read_cells",
+    "args": {
+     "cube": "Finance",
+     "cells": [
+      {
+       "Scenario": "Budget",
+       "Time": "FY2025",
+       "Measure": "Reporting Amt"
+      },
+      {
+       "Account": "COGS",
+       "Scenario": "Budget",
+       "Time": "FY2025",
+       "Measure": "Reporting Amt"
+      }
+     ]
+    },
+    "request_bytes": 173
+   },
+   {
+    "tool": "create_sandbox",
+    "args": {
+     "name": "cogs5"
+    },
+    "request_bytes": 16
+   },
+   {
+    "tool": "write_cells",
+    "args": {
+     "sandbox": "sb1",
+     "cube": "Finance",
+     "cells": [
+      {
+       "cell": {
+        "Account": "COGS",
+        "Scenario": "Budget",
+        "Time": "FY2025",
+        "Measure": "Local Amt",
+        "Currency": "AUD"
+       },
+       "value": "3978154.59"
+      }
+     ],
+     "spread": "proportional",
+     "op_id": "o1"
+    },
+    "request_bytes": 205
+   },
+   {
+    "tool": "read_cells",
+    "args": {
+     "cube": "Finance",
+     "sandbox": "sb1",
+     "cells": [
+      {
+       "Scenario": "Budget",
+       "Time": "FY2025",
+       "Measure": "Reporting Amt"
+      },
+      {
+       "Account": "COGS",
+       "Scenario": "Budget",
+       "Time": "FY2025",
+       "Measure": "Reporting Amt"
+      }
+     ]
+    },
+    "request_bytes": 189
+   },
+   {
+    "tool": "discard_sandbox",
+    "args": {
+     "sandbox": "sb1"
+    },
+    "request_bytes": 17
+   }
+  ]
+ },
+ {
+  "run": "p1-molap-1",
+  "task": "p1_pivot_and_drill",
+  "transcript": "agent-a66c68c0d0e1051db.jsonl",
+  "calls": [
+   {
+    "tool": "describe_model",
+    "args": {},
+    "request_bytes": 2
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "Gross Margin",
+     "dimension": "Account"
+    },
+    "request_bytes": 46
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "Entity 1.1",
+     "dimension": "Entity"
+    },
+    "request_bytes": 43
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "Operating",
+     "dimension": "Account"
+    },
+    "request_bytes": 43
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "Dept",
+     "dimension": "Department",
+     "limit": 5
+    },
+    "request_bytes": 51
+   },
+   {
+    "tool": "read_slice",
+    "args": {
+     "cube": "Finance",
+     "rows": {
+      "dimension": "Account",
+      "parent": "EBITDA"
+     },
+     "filter": {
+      "Scenario": "Actual",
+      "Time": "FY2025",
+      "Measure": "Reporting Amt"
+     }
+    },
+    "request_bytes": 140
+   },
+   {
+    "tool": "read_slice",
+    "args": {
+     "cube": "Finance",
+     "rows": {
+      "dimension": "Time",
+      "parent": "FY2025"
+     },
+     "filter": {
+      "Scenario": "Actual",
+      "Measure": "Reporting Amt",
+      "Account": "Gross Margin",
+      "Entity": "Entity 1.1"
+     }
+    },
+    "request_bytes": 168
+   },
+   {
+    "tool": "read_slice",
+    "args": {
+     "cube": "Finance",
+     "rows": {
+      "dimension": "Time",
+      "parent": "FY2025"
+     },
+     "filter": {
+      "Scenario": "Actual",
+      "Measure": "Reporting Amt",
+      "Account": "Gross Margin",
+      "Entity": "Entity 1.2"
+     }
+    },
+    "request_bytes": 168
+   },
+   {
+    "tool": "read_slice",
+    "args": {
+     "cube": "Finance",
+     "rows": {
+      "dimension": "Time",
+      "parent": "FY2025"
+     },
+     "filter": {
+      "Scenario": "Actual",
+      "Measure": "Reporting Amt",
+      "Account": "Gross Margin",
+      "Entity": "Entity 2.1"
+     }
+    },
+    "request_bytes": 168
+   },
+   {
+    "tool": "read_slice",
+    "args": {
+     "cube": "Finance",
+     "rows": {
+      "dimension": "Time",
+      "parent": "FY2025"
+     },
+     "filter": {
+      "Scenario": "Actual",
+      "Measure": "Reporting Amt",
+      "Account": "Gross Margin",
+      "Entity": "Entity 2.2"
+     }
+    },
+    "request_bytes": 168
+   },
+   {
+    "tool": "read_slice",
+    "args": {
+     "cube": "Finance",
+     "rows": {
+      "dimension": "Department",
+      "parent": "All Departments"
+     },
+     "filter": {
+      "Scenario": "Actual",
+      "Measure": "Reporting Amt",
+      "Account": "Opex",
+      "Entity": "Entity 2.2",
+      "Time": "FY2025 Q4"
+     }
+    },
+    "request_bytes": 194
+   }
+  ]
+ },
+ {
+  "run": "h1-molap-1",
+  "task": "h1_driver_what_if",
+  "transcript": "agent-a6a3d9ba6aba9e544.jsonl",
+  "calls": [
+   {
+    "tool": "describe_model",
+    "args": {},
+    "request_bytes": 2
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "1.2.1.2.1.1.1"
+    },
+    "request_bytes": 25
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "Corporate",
+     "dimension": "Department"
+    },
+    "request_bytes": 46
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "Shared Services",
+     "dimension": "Account"
+    },
+    "request_bytes": 49
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "Headcount",
+     "dimension": "Account"
+    },
+    "request_bytes": 43
+   },
+   {
+    "tool": "read_slice",
+    "args": {
+     "cube": "Finance",
+     "rows": {
+      "dimension": "Department",
+      "leaves": true
+     },
+     "columns": {
+      "dimension": "Account",
+      "parent": "Statistics"
+     },
+     "filter": {
+      "Entity": "Entity 1.2.1.2.1.1.1",
+      "Scenario": "Budget",
+      "Time": "FY2025",
+      "Measure": "Local Amt"
+     }
+    },
+    "request_bytes": 223
+   },
+   {
+    "tool": "read_slice",
+    "args": {
+     "cube": "Finance",
+     "rows": {
+      "dimension": "Department",
+      "leaves": true
+     },
+     "filter": {
+      "Entity": "Entity 1.2.1.2.1.1.1",
+      "Scenario": "Budget",
+      "Time": "FY2025",
+      "Measure": "Reporting Amt",
+      "Account": "Shared Services Pool"
+     }
+    },
+    "request_bytes": 204
+   },
+   {
+    "tool": "drill_through",
+    "args": {
+     "cube": "Finance",
+     "cell": {
+      "Entity": "Entity 1.2.1.2.1.1.1",
+      "Scenario": "Budget",
+      "Time": "FY2025",
+      "Measure": "Local Amt",
+      "Account": "Headcount"
+     },
+     "limit": 5
+    },
+    "request_bytes": 149
+   },
+   {
+    "tool": "drill_through",
+    "args": {
+     "cube": "Finance",
+     "cell": {
+      "Entity": "Entity 1.2.1.2.1.1.1",
+      "Scenario": "Budget",
+      "Time": "FY2025",
+      "Measure": "Reporting Amt",
+      "Account": "Shared Services Pool"
+     },
+     "limit": 30
+    },
+    "request_bytes": 165
+   },
+   {
+    "tool": "create_sandbox",
+    "args": {
+     "name": "whatif"
+    },
+    "request_bytes": 17
+   },
+   {
+    "tool": "write_cells",
+    "args": {
+     "sandbox": "whatif",
+     "cube": "Finance",
+     "cells": [
+      {
+       "cell": {
+        "Entity": "Entity 1.2.1.2.1.1.1",
+        "Account": "Headcount",
+        "Department": "Corporate",
+        "Time": "FY2025 M01",
+        "Scenario": "Budget",
+        "Currency": "USD",
+        "Measure": "Local Amt",
+        "Product": "No Product"
+       },
+       "value": "5"
+      },
+      {
+       "cell": {
+        "Entity": "Entity 1.2.1.2.1.1.1",
+        "Account": "Headcount",
+        "Department": "Corporate",
+        "Time": "FY2025 M02",
+        "Scenario": "Budget",
+        "Currency": "USD",
+        "Measure": "Local Amt",
+        "Product": "No Product"
+       },
+       "value": "5"
+      },
+      {
+       "cell": {
+        "Entity": "Entity 1.2.1.2.1.1.1",
+        "Account": "Headcount",
+        "Department": "Corporate",
+        "Time": "FY2025 M03",
+        "Scenario": "Budget",
+        "Currency": "USD",
+        "Measure": "Local Amt",
+        "Product": "No Product"
+       },
+       "value": "5"
+      },
+      {
+       "cell": {
+        "Entity": "Entity 1.2.1.2.1.1.1",
+        "Account": "Headcount",
+        "Department": "Corporate",
+        "Time": "FY2025 M04",
+        "Scenario": "Budget",
+        "Currency": "USD",
+        "Measure": "Local Amt",
+        "Product": "No Product"
+       },
+       "value": "5"
+      },
+      {
+       "cell": {
+        "Entity": "Entity 1.2.1.2.1.1.1",
+        "Account": "Headcount",
+        "Department": "Corporate",
+        "Time": "FY2025 M05",
+        "Scenario": "Budget",
+        "Currency": "USD",
+        "Measure": "Local Amt",
+        "Product": "No Product"
+       },
+       "value": "5"
+      },
+      {
+       "cell": {
+        "Entity": "Entity 1.2.1.2.1.1.1",
+        "Account": "Headcount",
+        "Department": "Corporate",
+        "Time": "FY2025 M06",
+        "Scenario": "Budget",
+        "Currency": "USD",
+        "Measure": "Local Amt",
+        "Product": "No Product"
+       },
+       "value": "5"
+      },
+      {
+       "cell": {
+        "Entity": "Entity 1.2.1.2.1.1.1",
+        "Account": "Headcount",
+        "Department": "Corporate",
+        "Time": "FY2025 M07",
+        "Scenario": "Budget",
+        "Currency": "USD",
+        "Measure": "Local Amt",
+        "Product": "No Product"
+       },
+       "value": "5"
+      },
+      {
+       "cell": {
+        "Entity": "Entity 1.2.1.2.1.1.1",
+        "Account": "Headcount",
+        "Department": "Corporate",
+        "Time": "FY2025 M08",
+        "Scenario": "Budget",
+        "Currency": "USD",
+        "Measure": "Local Amt",
+        "Product": "No Product"
+       },
+       "value": "5"
+      },
+      {
+       "cell": {
+        "Entity": "Entity 1.2.1.2.1.1.1",
+        "Account": "Headcount",
+        "Department": "Corporate",
+        "Time": "FY2025 M09",
+        "Scenario": "Budget",
+        "Currency": "USD",
+        "Measure": "Local Amt",
+        "Product": "No Product"
+       },
+       "value": "5"
+      },
+      {
+       "cell": {
+        "Entity": "Entity 1.2.1.2.1.1.1",
+        "Account": "Headcount",
+        "Department": "Corporate",
+        "Time": "FY2025 M10",
+        "Scenario": "Budget",
+        "Currency": "USD",
+        "Measure": "Local Amt",
+        "Product": "No Product"
+       },
+       "value": "5"
+      },
+      {
+       "cell": {
+        "Entity": "Entity 1.2.1.2.1.1.1",
+        "Account": "Headcount",
+        "Department": "Corporate",
+        "Time": "FY2025 M11",
+        "Scenario": "Budget",
+        "Currency": "USD",
+        "Measure": "Local Amt",
+        "Product": "No Product"
+       },
+       "value": "5"
+      },
+      {
+       "cell": {
+        "Entity": "Entity 1.2.1.2.1.1.1",
+        "Account": "Headcount",
+        "Department": "Corporate",
+        "Time": "FY2025 M12",
+        "Scenario": "Budget",
+        "Currency": "USD",
+        "Measure": "Local Amt",
+        "Product": "No Product"
+       },
+       "value": "5"
+      }
+     ]
+    },
+    "request_bytes": 2722,
+    "hand_filled": true
+   },
+   {
+    "tool": "read_slice",
+    "args": {
+     "cube": "Finance",
+     "sandbox": "whatif",
+     "rows": {
+      "dimension": "Department",
+      "leaves": true
+     },
+     "filter": {
+      "Entity": "Entity 1.2.1.2.1.1.1",
+      "Scenario": "Budget",
+      "Time": "FY2025",
+      "Measure": "Reporting Amt",
+      "Account": "Allocated Overhead"
+     }
+    },
+    "request_bytes": 221
+   },
+   {
+    "tool": "read_cells",
+    "args": {
+     "cube": "Finance",
+     "sandbox": "whatif",
+     "cells": [
+      {
+       "Entity": "Entity 1.2.1.2.1.1.1",
+       "Scenario": "Budget",
+       "Time": "FY2025",
+       "Measure": "Reporting Amt",
+       "Account": "Allocated Overhead",
+       "Department": "Corporate"
+      },
+      {
+       "Entity": "Entity 1.2.1.2.1.1.1",
+       "Scenario": "Budget",
+       "Time": "FY2025",
+       "Measure": "Reporting Amt",
+       "Account": "Allocated Overhead"
+      }
+     ]
+    },
+    "request_bytes": 326
+   },
+   {
+    "tool": "write_cells",
+    "args": {
+     "sandbox": "sb1",
+     "cube": "Finance",
+     "cells": [
+      {
+       "cell": {
+        "Entity": "Entity 1.2.1.2.1.1.1",
+        "Account": "Headcount",
+        "Department": "Corporate",
+        "Time": "FY2025 M01",
+        "Scenario": "Budget",
+        "Currency": "USD",
+        "Measure": "Local Amt",
+        "Product": "No Product"
+       },
+       "value": "5"
+      },
+      {
+       "cell": {
+        "Entity": "Entity 1.2.1.2.1.1.1",
+        "Account": "Headcount",
+        "Department": "Corporate",
+        "Time": "FY2025 M02",
+        "Scenario": "Budget",
+        "Currency": "USD",
+        "Measure": "Local Amt",
+        "Product": "No Product"
+       },
+       "value": "5"
+      },
+      {
+       "cell": {
+        "Entity": "Entity 1.2.1.2.1.1.1",
+        "Account": "Headcount",
+        "Department": "Corporate",
+        "Time": "FY2025 M03",
+        "Scenario": "Budget",
+        "Currency": "USD",
+        "Measure": "Local Amt",
+        "Product": "No Product"
+       },
+       "value": "5"
+      },
+      {
+       "cell": {
+        "Entity": "Entity 1.2.1.2.1.1.1",
+        "Account": "Headcount",
+        "Department": "Corporate",
+        "Time": "FY2025 M04",
+        "Scenario": "Budget",
+        "Currency": "USD",
+        "Measure": "Local Amt",
+        "Product": "No Product"
+       },
+       "value": "5"
+      },
+      {
+       "cell": {
+        "Entity": "Entity 1.2.1.2.1.1.1",
+        "Account": "Headcount",
+        "Department": "Corporate",
+        "Time": "FY2025 M05",
+        "Scenario": "Budget",
+        "Currency": "USD",
+        "Measure": "Local Amt",
+        "Product": "No Product"
+       },
+       "value": "5"
+      },
+      {
+       "cell": {
+        "Entity": "Entity 1.2.1.2.1.1.1",
+        "Account": "Headcount",
+        "Department": "Corporate",
+        "Time": "FY2025 M06",
+        "Scenario": "Budget",
+        "Currency": "USD",
+        "Measure": "Local Amt",
+        "Product": "No Product"
+       },
+       "value": "5"
+      },
+      {
+       "cell": {
+        "Entity": "Entity 1.2.1.2.1.1.1",
+        "Account": "Headcount",
+        "Department": "Corporate",
+        "Time": "FY2025 M07",
+        "Scenario": "Budget",
+        "Currency": "USD",
+        "Measure": "Local Amt",
+        "Product": "No Product"
+       },
+       "value": "5"
+      },
+      {
+       "cell": {
+        "Entity": "Entity 1.2.1.2.1.1.1",
+        "Account": "Headcount",
+        "Department": "Corporate",
+        "Time": "FY2025 M08",
+        "Scenario": "Budget",
+        "Currency": "USD",
+        "Measure": "Local Amt",
+        "Product": "No Product"
+       },
+       "value": "5"
+      },
+      {
+       "cell": {
+        "Entity": "Entity 1.2.1.2.1.1.1",
+        "Account": "Headcount",
+        "Department": "Corporate",
+        "Time": "FY2025 M09",
+        "Scenario": "Budget",
+        "Currency": "USD",
+        "Measure": "Local Amt",
+        "Product": "No Product"
+       },
+       "value": "5"
+      },
+      {
+       "cell": {
+        "Entity": "Entity 1.2.1.2.1.1.1",
+        "Account": "Headcount",
+        "Department": "Corporate",
+        "Time": "FY2025 M10",
+        "Scenario": "Budget",
+        "Currency": "USD",
+        "Measure": "Local Amt",
+        "Product": "No Product"
+       },
+       "value": "5"
+      },
+      {
+       "cell": {
+        "Entity": "Entity 1.2.1.2.1.1.1",
+        "Account": "Headcount",
+        "Department": "Corporate",
+        "Time": "FY2025 M11",
+        "Scenario": "Budget",
+        "Currency": "USD",
+        "Measure": "Local Amt",
+        "Product": "No Product"
+       },
+       "value": "5"
+      },
+      {
+       "cell": {
+        "Entity": "Entity 1.2.1.2.1.1.1",
+        "Account": "Headcount",
+        "Department": "Corporate",
+        "Time": "FY2025 M12",
+        "Scenario": "Budget",
+        "Currency": "USD",
+        "Measure": "Local Amt",
+        "Product": "No Product"
+       },
+       "value": "5"
+      }
+     ]
+    },
+    "request_bytes": 2719,
+    "hand_filled": true
+   },
+   {
+    "tool": "read_slice",
+    "args": {
+     "cube": "Finance",
+     "sandbox": "sb1",
+     "rows": {
+      "dimension": "Department",
+      "leaves": true
+     },
+     "filter": {
+      "Entity": "Entity 1.2.1.2.1.1.1",
+      "Scenario": "Budget",
+      "Time": "FY2025",
+      "Measure": "Reporting Amt",
+      "Account": "Allocated Overhead"
+     }
+    },
+    "request_bytes": 218
+   },
+   {
+    "tool": "read_cells",
+    "args": {
+     "cube": "Finance",
+     "sandbox": "sb1",
+     "cells": [
+      {
+       "Entity": "Entity 1.2.1.2.1.1.1",
+       "Scenario": "Budget",
+       "Time": "FY2025",
+       "Measure": "Reporting Amt",
+       "Account": "Allocated Overhead",
+       "Department": "Corporate"
+      },
+      {
+       "Entity": "Entity 1.2.1.2.1.1.1",
+       "Scenario": "Budget",
+       "Time": "FY2025",
+       "Measure": "Reporting Amt",
+       "Account": "Allocated Overhead"
+      }
+     ]
+    },
+    "request_bytes": 323
+   },
+   {
+    "tool": "discard_sandbox",
+    "args": {
+     "sandbox": "sb1"
+    },
+    "request_bytes": 17
+   }
+  ]
+ },
+ {
+  "run": "t2-molap-1",
+  "task": "t2_opex_overspend",
+  "transcript": "agent-aa28e7dc049354fc1.jsonl",
+  "calls": [
+   {
+    "tool": "describe_model",
+    "args": {},
+    "request_bytes": 2
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "Opex",
+     "limit": 10
+    },
+    "request_bytes": 27
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "Q2",
+     "limit": 10
+    },
+    "request_bytes": 25
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "",
+     "dimension": "Department",
+     "limit": 20
+    },
+    "request_bytes": 48
+   },
+   {
+    "tool": "read_slice",
+    "args": {
+     "cube": "Finance",
+     "rows": {
+      "dimension": "Department",
+      "leaves": true
+     },
+     "filter": {
+      "Account": "Opex",
+      "Time": "FY2025 Q2",
+      "Scenario": "Actual",
+      "Measure": "Reporting Amt"
+     },
+     "compare_with": {
+      "Scenario": "Budget"
+     }
+    },
+    "request_bytes": 196
+   },
+   {
+    "tool": "read_cells",
+    "args": {
+     "cube": "Finance",
+     "cells": [
+      {
+       "Account": "Opex",
+       "Time": "FY2025 Q2",
+       "Scenario": "Budget",
+       "Measure": "Reporting Amt",
+       "Department": "Dept 2.1"
+      },
+      {
+       "Account": "Opex",
+       "Time": "FY2025 Q2",
+       "Scenario": "Actual",
+       "Measure": "Reporting Amt",
+       "Department": "Dept 2.1"
+      },
+      {
+       "Account": "Opex",
+       "Time": "FY2025 Q2",
+       "Scenario": "Budget",
+       "Measure": "Reporting Amt",
+       "Department": "Corporate"
+      },
+      {
+       "Account": "Opex",
+       "Time": "FY2025 Q2",
+       "Scenario": "Budget",
+       "Measure": "Reporting Amt",
+       "Department": "All Departments"
+      }
+     ]
+    },
+    "request_bytes": 468
+   }
+  ]
+ },
+ {
+  "run": "h2-molap-1",
+  "task": "h2_forecast_cut",
+  "transcript": "agent-abfa75dd1c59993ed.jsonl",
+  "calls": [
+   {
+    "tool": "describe_model",
+    "args": {},
+    "request_bytes": 2
+   },
+   {
+    "tool": "read_slice",
+    "args": {
+     "cube": "Finance",
+     "rows": {
+      "dimension": "Account",
+      "parent": "EBITDA"
+     },
+     "columns": {
+      "dimension": "Currency",
+      "parent": "All Currencies"
+     },
+     "filter": {
+      "Time": "FY2026",
+      "Scenario": "Forecast",
+      "Measure": "Local Amt"
+     }
+    },
+    "request_bytes": 199
+   },
+   {
+    "tool": "create_sandbox",
+    "args": {
+     "name": "opex3"
+    },
+    "request_bytes": 16
+   },
+   {
+    "tool": "write_cells",
+    "args": {
+     "sandbox": "opex3",
+     "cube": "Finance",
+     "spread": "proportional",
+     "mode": "set",
+     "cells": [
+      {
+       "cell": {
+        "Account": "Opex",
+        "Time": "FY2026",
+        "Scenario": "Forecast",
+        "Measure": "Local Amt",
+        "Currency": "AUD"
+       },
+       "value": "5207095.21"
+      },
+      {
+       "cell": {
+        "Account": "Opex",
+        "Time": "FY2026",
+        "Scenario": "Forecast",
+        "Measure": "Local Amt",
+        "Currency": "NZD"
+       },
+       "value": "645064.88"
+      },
+      {
+       "cell": {
+        "Account": "Opex",
+        "Time": "FY2026",
+        "Scenario": "Forecast",
+        "Measure": "Local Amt",
+        "Currency": "USD"
+       },
+       "value": "621100.05"
+      },
+      {
+       "cell": {
+        "Account": "Opex",
+        "Time": "FY2026",
+        "Scenario": "Forecast",
+        "Measure": "Local Amt",
+        "Currency": "SGD"
+       },
+       "value": "1774699.45"
+      },
+      {
+       "cell": {
+        "Account": "Opex",
+        "Time": "FY2026",
+        "Scenario": "Forecast",
+        "Measure": "Local Amt",
+        "Currency": "GBP"
+       },
+       "value": "880380.96"
+      }
+     ]
+    },
+    "request_bytes": 716
+   },
+   {
+    "tool": "write_cells",
+    "args": {
+     "sandbox": "sb1",
+     "cube": "Finance",
+     "spread": "proportional",
+     "mode": "set",
+     "cells": [
+      {
+       "cell": {
+        "Account": "Opex",
+        "Time": "FY2026",
+        "Scenario": "Forecast",
+        "Measure": "Local Amt",
+        "Currency": "AUD"
+       },
+       "value": "5207095.21"
+      },
+      {
+       "cell": {
+        "Account": "Opex",
+        "Time": "FY2026",
+        "Scenario": "Forecast",
+        "Measure": "Local Amt",
+        "Currency": "NZD"
+       },
+       "value": "645064.88"
+      },
+      {
+       "cell": {
+        "Account": "Opex",
+        "Time": "FY2026",
+        "Scenario": "Forecast",
+        "Measure": "Local Amt",
+        "Currency": "USD"
+       },
+       "value": "621100.05"
+      },
+      {
+       "cell": {
+        "Account": "Opex",
+        "Time": "FY2026",
+        "Scenario": "Forecast",
+        "Measure": "Local Amt",
+        "Currency": "SGD"
+       },
+       "value": "1774699.45"
+      },
+      {
+       "cell": {
+        "Account": "Opex",
+        "Time": "FY2026",
+        "Scenario": "Forecast",
+        "Measure": "Local Amt",
+        "Currency": "GBP"
+       },
+       "value": "880380.96"
+      }
+     ]
+    },
+    "request_bytes": 714
+   },
+   {
+    "tool": "read_slice",
+    "args": {
+     "cube": "Finance",
+     "sandbox": "sb1",
+     "rows": {
+      "dimension": "Account",
+      "parent": "EBITDA"
+     },
+     "columns": {
+      "dimension": "Currency",
+      "parent": "All Currencies"
+     },
+     "filter": {
+      "Time": "FY2026",
+      "Scenario": "Forecast",
+      "Measure": "Local Amt"
+     }
+    },
+    "request_bytes": 215
+   },
+   {
+    "tool": "commit_sandbox",
+    "args": {
+     "sandbox": "sb1"
+    },
+    "request_bytes": 17
+   }
+  ]
+ },
+ {
+  "run": "t6-molap-1",
+  "task": "t6_headcount_move",
+  "transcript": "agent-ae4578a019c0a1f2e.jsonl",
+  "calls": [
+   {
+    "tool": "describe_model",
+    "args": {},
+    "request_bytes": 2
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "M01"
+    },
+    "request_bytes": 15
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "Dept"
+    },
+    "request_bytes": 16
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "Entity 1.1"
+    },
+    "request_bytes": 22
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "AUD"
+    },
+    "request_bytes": 15
+   },
+   {
+    "tool": "read_cells",
+    "args": {
+     "cube": "Finance",
+     "cells": [
+      {
+       "Entity": "Entity 1.1",
+       "Account": "Headcount",
+       "Department": "Dept 1.1",
+       "Time": "FY2025 M01",
+       "Scenario": "Budget",
+       "Currency": "AUD",
+       "Measure": "Local Amt"
+      },
+      {
+       "Entity": "Entity 1.1",
+       "Account": "Headcount",
+       "Department": "Dept 2.2",
+       "Time": "FY2025 M01",
+       "Scenario": "Budget",
+       "Currency": "AUD",
+       "Measure": "Local Amt"
+      },
+      {
+       "Entity": "Entity 1.1",
+       "Account": "Allocated Overhead",
+       "Department": "Dept 2.2",
+       "Time": "FY2025 M01",
+       "Scenario": "Budget",
+       "Measure": "Reporting Amt"
+      }
+     ]
+    },
+    "request_bytes": 471
+   },
+   {
+    "tool": "create_sandbox",
+    "args": {
+     "name": "mv"
+    },
+    "request_bytes": 13
+   },
+   {
+    "tool": "write_cells",
+    "args": {
+     "sandbox": "sb1",
+     "cube": "Finance",
+     "op_id": "mv1",
+     "cells": [
+      {
+       "cell": {
+        "Entity": "Entity 1.1",
+        "Account": "Headcount",
+        "Time": "FY2025 M01",
+        "Scenario": "Budget",
+        "Currency": "AUD",
+        "Measure": "Local Amt",
+        "Department": "Dept 1.1"
+       },
+       "value": "12.7"
+      },
+      {
+       "cell": {
+        "Entity": "Entity 1.1",
+        "Account": "Headcount",
+        "Time": "FY2025 M01",
+        "Scenario": "Budget",
+        "Currency": "AUD",
+        "Measure": "Local Amt",
+        "Department": "Dept 2.2"
+       },
+       "value": "40.8"
+      }
+     ]
+    },
+    "request_bytes": 404
+   },
+   {
+    "tool": "commit_sandbox",
+    "args": {
+     "sandbox": "sb1"
+    },
+    "request_bytes": 17
+   },
+   {
+    "tool": "read_cells",
+    "args": {
+     "cube": "Finance",
+     "cells": [
+      {
+       "Entity": "Entity 1.1",
+       "Account": "Allocated Overhead",
+       "Department": "Dept 2.2",
+       "Time": "FY2025 M01",
+       "Scenario": "Budget",
+       "Measure": "Reporting Amt"
+      }
+     ]
+    },
+    "request_bytes": 173
+   }
+  ]
+ },
+ {
+  "run": "p3-molap-1",
+  "task": "p3_compare_versions",
+  "transcript": "agent-af9143467cb9a6592.jsonl",
+  "calls": [
+   {
+    "tool": "describe_model",
+    "args": {},
+    "request_bytes": 2
+   },
+   {
+    "tool": "read_slice",
+    "args": {
+     "cube": "Finance",
+     "rows": {
+      "dimension": "Account",
+      "parent": "EBITDA"
+     },
+     "filter": {
+      "Scenario": "Budget",
+      "Time": "FY2026",
+      "Measure": "Reporting Amt",
+      "Currency": "All Currencies"
+     }
+    },
+    "request_bytes": 168
+   },
+   {
+    "tool": "read_cells",
+    "args": {
+     "cube": "Finance",
+     "cells": [
+      {
+       "Scenario": "Actual",
+       "Time": "FY2025",
+       "Measure": "Reporting Amt",
+       "Currency": "All Currencies"
+      },
+      {
+       "Scenario": "Budget",
+       "Time": "FY2026",
+       "Measure": "Reporting Amt",
+       "Currency": "All Currencies"
+      }
+     ]
+    },
+    "request_bytes": 212
+   },
+   {
+    "tool": "read_slice",
+    "args": {
+     "cube": "Finance",
+     "rows": {
+      "dimension": "Account",
+      "parent": "Gross Margin"
+     },
+     "filter": {
+      "Scenario": "Budget",
+      "Time": "FY2026",
+      "Measure": "Reporting Amt"
+     }
+    },
+    "request_bytes": 146
+   },
+   {
+    "tool": "read_slice",
+    "args": {
+     "cube": "Finance",
+     "rows": {
+      "dimension": "Account",
+      "parent": "Revenue"
+     },
+     "filter": {
+      "Scenario": "Budget",
+      "Time": "FY2026",
+      "Measure": "Reporting Amt"
+     }
+    },
+    "request_bytes": 141
+   },
+   {
+    "tool": "read_slice",
+    "args": {
+     "cube": "Finance",
+     "rows": {
+      "dimension": "Account",
+      "parent": "COGS"
+     },
+     "filter": {
+      "Scenario": "Budget",
+      "Time": "FY2026",
+      "Measure": "Reporting Amt"
+     }
+    },
+    "request_bytes": 138
+   },
+   {
+    "tool": "create_sandbox",
+    "args": {
+     "name": "r5"
+    },
+    "request_bytes": 13
+   },
+   {
+    "tool": "write_cells",
+    "args": {
+     "sandbox": "r5",
+     "cube": "Finance",
+     "spread": "proportional",
+     "mode": "scale",
+     "cells": [
+      {
+       "cell": {
+        "Account": "Revenue",
+        "Scenario": "Budget",
+        "Time": "FY2026",
+        "Measure": "Local Amt",
+        "Currency": "All Currencies"
+       },
+       "value": "1.05"
+      },
+      {
+       "cell": {
+        "Account": "COGS",
+        "Scenario": "Budget",
+        "Time": "FY2026",
+        "Measure": "Local Amt",
+        "Currency": "All Currencies"
+       },
+       "value": "1.025"
+      }
+     ]
+    },
+    "request_bytes": 344
+   },
+   {
+    "tool": "write_cells",
+    "args": {
+     "sandbox": "sb1",
+     "cube": "Finance",
+     "spread": "proportional",
+     "mode": "scale",
+     "cells": [
+      {
+       "cell": {
+        "Account": "Revenue",
+        "Scenario": "Budget",
+        "Time": "FY2026",
+        "Measure": "Local Amt",
+        "Currency": "AUD"
+       },
+       "value": "1.05"
+      },
+      {
+       "cell": {
+        "Account": "Revenue",
+        "Scenario": "Budget",
+        "Time": "FY2026",
+        "Measure": "Local Amt",
+        "Currency": "NZD"
+       },
+       "value": "1.05"
+      },
+      {
+       "cell": {
+        "Account": "Revenue",
+        "Scenario": "Budget",
+        "Time": "FY2026",
+        "Measure": "Local Amt",
+        "Currency": "USD"
+       },
+       "value": "1.05"
+      },
+      {
+       "cell": {
+        "Account": "Revenue",
+        "Scenario": "Budget",
+        "Time": "FY2026",
+        "Measure": "Local Amt",
+        "Currency": "SGD"
+       },
+       "value": "1.05"
+      },
+      {
+       "cell": {
+        "Account": "Revenue",
+        "Scenario": "Budget",
+        "Time": "FY2026",
+        "Measure": "Local Amt",
+        "Currency": "GBP"
+       },
+       "value": "1.05"
+      },
+      {
+       "cell": {
+        "Account": "COGS",
+        "Scenario": "Budget",
+        "Time": "FY2026",
+        "Measure": "Local Amt",
+        "Currency": "AUD"
+       },
+       "value": "1.025"
+      },
+      {
+       "cell": {
+        "Account": "COGS",
+        "Scenario": "Budget",
+        "Time": "FY2026",
+        "Measure": "Local Amt",
+        "Currency": "NZD"
+       },
+       "value": "1.025"
+      },
+      {
+       "cell": {
+        "Account": "COGS",
+        "Scenario": "Budget",
+        "Time": "FY2026",
+        "Measure": "Local Amt",
+        "Currency": "USD"
+       },
+       "value": "1.025"
+      },
+      {
+       "cell": {
+        "Account": "COGS",
+        "Scenario": "Budget",
+        "Time": "FY2026",
+        "Measure": "Local Amt",
+        "Currency": "SGD"
+       },
+       "value": "1.025"
+      },
+      {
+       "cell": {
+        "Account": "COGS",
+        "Scenario": "Budget",
+        "Time": "FY2026",
+        "Measure": "Local Amt",
+        "Currency": "GBP"
+       },
+       "value": "1.025"
+      }
+     ]
+    },
+    "request_bytes": 1294
+   },
+   {
+    "tool": "read_cells",
+    "args": {
+     "cube": "Finance",
+     "sandbox": "sb1",
+     "cells": [
+      {
+       "Account": "EBITDA",
+       "Scenario": "Budget",
+       "Time": "FY2026",
+       "Measure": "Reporting Amt",
+       "Currency": "All Currencies"
+      }
+     ]
+    },
+    "request_bytes": 155
+   },
+   {
+    "tool": "commit_sandbox",
+    "args": {
+     "sandbox": "sb1"
+    },
+    "request_bytes": 17
+   }
+  ]
+ },
+ {
+  "run": "t8-molap-1",
+  "task": "t8_shaped_budget",
+  "transcript": "agent-afce1a1d355cebd23.jsonl",
+  "calls": [
+   {
+    "tool": "describe_model",
+    "args": {},
+    "request_bytes": 2
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "Opex 2.1"
+    },
+    "request_bytes": 20
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "FY2025"
+    },
+    "request_bytes": 18
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "Entity 1.1"
+    },
+    "request_bytes": 22
+   },
+   {
+    "tool": "search_elements",
+    "args": {
+     "query": "AUD"
+    },
+    "request_bytes": 15
+   },
+   {
+    "tool": "read_slice",
+    "args": {
+     "cube": "Finance",
+     "rows": {
+      "dimension": "Time",
+      "parent": "FY2025",
+      "leaves": true
+     },
+     "columns": {
+      "dimension": "Department",
+      "parent": "All Departments",
+      "leaves": true
+     },
+     "filter": {
+      "Entity": "Entity 1.1",
+      "Account": "Opex 2.1",
+      "Scenario": "Actual",
+      "Currency": "AUD",
+      "Measure": "Local Amt"
+     }
+    },
+    "request_bytes": 269
+   },
+   {
+    "tool": "read_slice",
+    "args": {
+     "cube": "Finance",
+     "rows": {
+      "dimension": "Time",
+      "parent": "FY2025",
+      "leaves": true
+     },
+     "columns": {
+      "dimension": "Department",
+      "parent": "All Departments",
+      "leaves": true
+     },
+     "filter": {
+      "Entity": "Entity 1.1",
+      "Account": "Opex 2.1",
+      "Scenario": "Budget",
+      "Currency": "AUD",
+      "Measure": "Local Amt"
+     }
+    },
+    "request_bytes": 269
+   },
+   {
+    "tool": "create_sandbox",
+    "args": {
+     "name": "b"
+    },
+    "request_bytes": 12
+   },
+   {
+    "tool": "write_cells",
+    "args": {
+     "sandbox": "sb1",
+     "cube": "Finance",
+     "cells": [
+      {
+       "cell": {
+        "Entity": "Entity 1.1",
+        "Account": "Opex 2.1",
+        "Department": "All Departments",
+        "Time": "FY2025",
+        "Scenario": "Budget",
+        "Currency": "AUD",
+        "Measure": "Local Amt"
+       },
+       "value": "120000.00"
+      }
+     ],
+     "spread": "proportional",
+     "mode": "set",
+     "shape_from": {
+      "Scenario": "Actual"
+     },
+     "op_id": "w1"
+    },
+    "request_bytes": 310
+   },
+   {
+    "tool": "commit_sandbox",
+    "args": {
+     "sandbox": "sb1"
+    },
+    "request_bytes": 17
+   },
+   {
+    "tool": "read_cells",
+    "args": {
+     "cube": "Finance",
+     "cells": [
+      {
+       "Entity": "Entity 1.1",
+       "Account": "Opex 2.1",
+       "Time": "FY2025",
+       "Scenario": "Budget",
+       "Currency": "AUD",
+       "Measure": "Local Amt"
+      }
+     ]
+    },
+    "request_bytes": 148
+   }
+  ]
+ }
+]

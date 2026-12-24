@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# A sample systemd unit for a niisa server on Linux (docs/running.md). Copy it to
+# /etc/systemd/system/niisa.service, change the paths and user, then:
+#   systemctl daemon-reload && systemctl enable --now niisa
+# systemd runs the server itself (serve, not start): it restarts it if it stops unexpectedly,
+# stops it with SIGTERM (the call in flight finishes first) and keeps its output in the journal.
+[Unit]
+Description=niisa planning engine
+After=network.target
+
+[Service]
+User=niisa
+Group=niisa
+ExecStart=/usr/local/bin/niisa serve /srv/niisa/models --models --socket /srv/niisa/models/niisa.sock --ui 8765
+# The Explorer's token, fixed across restarts: a file holding NIISA_UI_TOKEN=<16+ characters>,
+# readable by the niisa user only.
+EnvironmentFile=/srv/niisa/ui.env
+# Startup replays each model's commit log: allow for large models.
+TimeoutStartSec=600
+# SIGTERM waits for the running call (NIISA_STOP_GRACE_SECS, 10 s by default).
+KillSignal=SIGTERM
+TimeoutStopSec=60
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

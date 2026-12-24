@@ -1,0 +1,214 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Release builds (docs/releasing.md): for macOS on Apple silicon and Intel, and Linux on
+# x86-64 and Arm, a PyPI wheel carrying the binary (packaging/pypi) and, from the same build, the binary as
+# niisa-TARGET.tar.gz; each smoke-tested over MCP. Then SHA256SUMS and the Homebrew formula. All
+# go on one draft release, which only people who can write to the repository see: nothing is
+# published here, and a release already published is never changed. (Not Actions artifacts: those
+# count against a monthly storage allowance.) Run it from the Actions tab (the draft is named
+# build-COMMIT; delete it when done with), or push a tag v* (the draft is that tag's).
+# Linux binaries are built for glibc 2.28 (manylinux_2_28), so they run on most distributions
+# from 2019 on. The macOS binary is not signed or notarised (after Release 1; install.sh, uvx and
+# Homebrew do not need it). The Docker image (Dockerfile) for amd64 and arm64, smoke-tested the
+# same way and saved as niisa-docker-ARCH.tar.gz; pushing it to a registry waits for the public
+# repository.
+name: release builds
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  DRAFT: ${{ github.ref_type == 'tag' && github.ref_name || format('build-{0}', github.sha) }}
+
+jobs:
+  draft:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: The draft release the files go on
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view "$DRAFT" > /dev/null 2>&1 ||
+            gh release create "$DRAFT" --draft --target "$GITHUB_SHA" --title "$DRAFT" --notes "Built from $GITHUB_SHA."
+          test "$(gh release view "$DRAFT" --json isDraft --jq .isDraft)" = true
+
+  build:
+    needs: draft
+    permissions:
+      contents: write  # for the upload to the draft release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            runner: macos-latest
+          - target: x86_64-apple-darwin
+            runner: macos-15-intel  # an Intel runner, so the smoke test runs the binary natively
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      NIISA_COMMIT: ${{ github.sha }}  # build.rs: the commit --version and the source links name
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false  # the build steps get no token that can write
+
+      - name: Licence files for the wheel
+        run: cp LICENSE NOTICE THIRD-PARTY-NOTICES.txt packaging/pypi/
+
+      - name: Build the wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          working-directory: packaging/pypi
+          target: ${{ matrix.target }}
+          manylinux: "2_28"
+          docker-options: -e NIISA_COMMIT  # Linux wheels build in a container: pass the commit in
+          args: --release --locked --out dist
+
+      - name: The binary from the wheel
+        run: |
+          set -e
+          whl=$(ls packaging/pypi/dist/*.whl)
+          mkdir -p out bin
+          python3 -c "import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); n = [m for m in z.namelist() if m.endswith('.data/scripts/niisa')]; open('bin/niisa', 'wb').write(z.read(n[0]))" "$whl"
+          chmod 755 bin/niisa
+          cp README.md LICENSE NOTICE THIRD-PARTY-NOTICES.txt bin/
+          tar -czf "out/niisa-${{ matrix.target }}.tar.gz" -C bin niisa README.md LICENSE NOTICE THIRD-PARTY-NOTICES.txt
+          cp "$whl" out/
+
+      - name: The wheel carries the licence files
+        run: |
+          python3 - packaging/pypi/dist/*.whl <<'PY'
+          import sys, zipfile
+          z = zipfile.ZipFile(sys.argv[1])
+          names = z.namelist()
+          for f in ("LICENSE", "NOTICE", "THIRD-PARTY-NOTICES.txt"):
+              assert any(n.endswith(".dist-info/licenses/" + f) for n in names), f"{f} missing from the wheel"
+          meta = z.read(next(n for n in names if n.endswith(".dist-info/METADATA"))).decode()
+          assert "License-Expression: AGPL-3.0-only" in meta, "no licence in the wheel's metadata"
+          print("wheel licence files: ok")
+          PY
+
+      - name: Smoke test over MCP
+        run: |
+          set -e
+          bin/niisa --version
+          bin/niisa --version | grep -q "AGPL-3.0-only"
+          bin/niisa --version | grep -q "${GITHUB_SHA::12}"
+          bin/niisa compile examples/pnl-fx --out "$RUNNER_TEMP/pnl"
+          printf '%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}' \
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"read_cells","arguments":{"cube":"FX","cells":[{"Currency":"GBP","Time":"Jul-26","Version":"Budget","FX Measure":"Rate"}]}}}' \
+            | bin/niisa serve "$RUNNER_TEMP/pnl" | tee answers.jsonl
+          grep -q '1.95' answers.jsonl
+          test "$(grep -c '"isError":true' answers.jsonl)" = 0
+
+      - name: Put the files on the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          test "$(gh release view "$DRAFT" --json isDraft --jq .isDraft)" = true
+          gh release upload "$DRAFT" out/* --clobber
+
+  image:
+    needs: draft
+    permissions:
+      contents: write  # for the upload to the draft release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false  # the build steps get no token that can write
+
+      - name: Build the image
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' engine/Cargo.toml | head -1)
+          docker build --build-arg NIISA_COMMIT="$GITHUB_SHA" -t "niisa:$version" -t niisa:latest .
+          docker inspect niisa:latest --format '{{ index .Config.Labels "org.opencontainers.image.licenses" }} {{ index .Config.Labels "org.opencontainers.image.revision" }}' | tee labels.txt
+          grep -q "AGPL-3.0-only $GITHUB_SHA" labels.txt
+
+      - name: Smoke test over MCP
+        run: |
+          set -e
+          docker run -d --init --name niisa -v niisa-data:/data niisa:latest
+          printf '%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}' \
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"read_cells","arguments":{"model":"Hockey Stick","cube":"FX","cells":[{"Currency":"GBP","Time":"Jul-25","Version":"Actual","FX Measure":"Average Rate"}]}}}' \
+            | docker exec -i niisa niisa connect /tmp/niisa.sock --wait 60 | tee answers.jsonl
+          grep -q '1.935323' answers.jsonl
+          test "$(grep -c '"isError":true' answers.jsonl)" = 0
+          docker logs niisa
+
+      - name: Save the image
+        run: |
+          mkdir -p out
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' engine/Cargo.toml | head -1)
+          docker save "niisa:$version" niisa:latest | gzip > out/niisa-docker-${{ matrix.arch }}.tar.gz
+
+      - name: Put the files on the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          test "$(gh release view "$DRAFT" --json isDraft --jq .isDraft)" = true
+          gh release upload "$DRAFT" out/* --clobber
+
+  assemble:
+    needs: [build, image]
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false  # the build steps get no token that can write
+
+      - name: The files built
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download "$DRAFT" --dir release --pattern "niisa-*"
+          ls -l release
+          test "$(ls release/*.tar.gz | wc -l)" = 6  # four programs, two images
+          test "$(ls release/*.whl | wc -l)" = 4
+
+      - name: Checksums and the Homebrew formula
+        run: |
+          set -e
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' engine/Cargo.toml | head -1)
+          cp packaging/install.sh release/
+          (cd release && sha256sum *.tar.gz *.whl install.sh > SHA256SUMS && cat SHA256SUMS)
+          sh packaging/homebrew/formula.sh "$version" release/SHA256SUMS > release/niisa.rb
+          # The install script, run against these files.
+          NIISA_BASE_URL="file://$PWD/release" NIISA_INSTALL_DIR="$RUNNER_TEMP/bin" sh packaging/install.sh
+          "$RUNNER_TEMP/bin/niisa" --version | grep -q "niisa $version"
+
+      - name: Put the files on the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          test "$(gh release view "$DRAFT" --json isDraft --jq .isDraft)" = true
+          gh release upload "$DRAFT" release/SHA256SUMS release/niisa.rb release/install.sh --clobber

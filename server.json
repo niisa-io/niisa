@@ -1,0 +1,35 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.niisa-io/niisa",
+  "title": "niisa",
+  "description": "Planning engine for AI agents: budgets, forecasts and allocations, every change explained.",
+  "repository": {
+    "url": "https://github.com/niisa-io/niisa",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "niisa",
+      "version": "0.1.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {"type": "positional", "value": "connect"},
+        {"type": "positional", "value": "--start"}
+      ],
+      "environmentVariables": [
+        {
+          "name": "NIISA_MODELS",
+          "description": "The models folder. Default ~/.local/niisa/models, set up with the sample model on first use.",
+          "format": "filepath",
+          "isRequired": false,
+          "isSecret": false
+        }
+      ]
+    }
+  ]
+}

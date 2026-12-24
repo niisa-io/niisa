@@ -1,0 +1,229 @@
+{
+ "model": "generated/standard10m",
+ "load_s": 25.1,
+ "rss_mb": 904,
+ "reps": 20,
+ "calls": {
+  "describe_model": {
+   "n": 1,
+   "client_ms": {
+    "p50": 0.89,
+    "p95": 0.89,
+    "max": 0.89
+   },
+   "server_ms": {
+    "p50": 0.42,
+    "p95": 0.42,
+    "max": 0.42
+   }
+  },
+  "search_elements": {
+   "n": 20,
+   "client_ms": {
+    "p50": 0.6,
+    "p95": 0.73,
+    "max": 0.74
+   },
+   "server_ms": {
+    "p50": 0.43,
+    "p95": 0.53,
+    "max": 0.56
+   }
+  },
+  "read_cells: 1 input leaf": {
+   "n": 20,
+   "client_ms": {
+    "p50": 0.19,
+    "p95": 0.21,
+    "max": 0.28
+   },
+   "server_ms": {
+    "p50": 0.02,
+    "p95": 0.02,
+    "max": 0.04
+   }
+  },
+  "read_cells: 20 mixed totals": {
+   "n": 20,
+   "client_ms": {
+    "p50": 2.13,
+    "p95": 8.71,
+    "max": 11.75
+   },
+   "server_ms": {
+    "p50": 1.84,
+    "p95": 8.37,
+    "max": 11.38
+   }
+  },
+  "read_cells: top total": {
+   "n": 20,
+   "client_ms": {
+    "p50": 0.28,
+    "p95": 0.32,
+    "max": 0.36
+   },
+   "server_ms": {
+    "p50": 0.1,
+    "p95": 0.11,
+    "max": 0.11
+   }
+  },
+  "read_slice: entities x time": {
+   "n": 20,
+   "client_ms": {
+    "p50": 4.53,
+    "p95": 5.53,
+    "max": 6.0
+   },
+   "server_ms": {
+    "p50": 4.31,
+    "p95": 5.3,
+    "max": 5.74
+   }
+  },
+  "read_slice: products under a total, top 20": {
+   "n": 20,
+   "client_ms": {
+    "p50": 17.6,
+    "p95": 20.99,
+    "max": 50.95
+   },
+   "server_ms": {
+    "p50": 17.24,
+    "p95": 20.7,
+    "max": 50.58
+   }
+  },
+  "create_sandbox": {
+   "n": 20,
+   "client_ms": {
+    "p50": 0.23,
+    "p95": 0.39,
+    "max": 0.45
+   },
+   "server_ms": {
+    "p50": 0.03,
+    "p95": 0.09,
+    "max": 0.27
+   }
+  },
+  "write_cells: 10 leaves": {
+   "n": 20,
+   "client_ms": {
+    "p50": 0.72,
+    "p95": 1.09,
+    "max": 1.13
+   },
+   "server_ms": {
+    "p50": 0.45,
+    "p95": 0.59,
+    "max": 0.86
+   }
+  },
+  "read_cells: top total in sandbox": {
+   "n": 20,
+   "client_ms": {
+    "p50": 0.28,
+    "p95": 0.32,
+    "max": 3.08
+   },
+   "server_ms": {
+    "p50": 0.11,
+    "p95": 0.12,
+    "max": 0.13
+   }
+  },
+  "read_cells: spread target": {
+   "n": 20,
+   "client_ms": {
+    "p50": 0.26,
+    "p95": 3.04,
+    "max": 3.79
+   },
+   "server_ms": {
+    "p50": 0.09,
+    "p95": 2.82,
+    "max": 3.59
+   }
+  },
+  "write_cells: proportional spread": {
+   "n": 20,
+   "client_ms": {
+    "p50": 0.53,
+    "p95": 6.51,
+    "max": 7.3
+   },
+   "server_ms": {
+    "p50": 0.34,
+    "p95": 5.82,
+    "max": 7.01
+   }
+  },
+  "explain_cell: top total": {
+   "n": 20,
+   "client_ms": {
+    "p50": 18.68,
+    "p95": 26.59,
+    "max": 148.71
+   },
+   "server_ms": {
+    "p50": 18.38,
+    "p95": 25.82,
+    "max": 148.42
+   }
+  },
+  "drill_through: total, 50 rows": {
+   "n": 20,
+   "client_ms": {
+    "p50": 0.41,
+    "p95": 3.05,
+    "max": 4.74
+   },
+   "server_ms": {
+    "p50": 0.2,
+    "p95": 2.78,
+    "max": 4.47
+   }
+  },
+  "diff_sandbox": {
+   "n": 20,
+   "client_ms": {
+    "p50": 0.27,
+    "p95": 0.64,
+    "max": 1.19
+   },
+   "server_ms": {
+    "p50": 0.07,
+    "p95": 0.29,
+    "max": 0.35
+   }
+  },
+  "commit_sandbox": {
+   "n": 10,
+   "client_ms": {
+    "p50": 0.54,
+    "p95": 3.98,
+    "max": 3.98
+   },
+   "server_ms": {
+    "p50": 0.38,
+    "p95": 3.81,
+    "max": 3.81
+   }
+  },
+  "discard_sandbox": {
+   "n": 10,
+   "client_ms": {
+    "p50": 0.19,
+    "p95": 0.25,
+    "max": 0.25
+   },
+   "server_ms": {
+    "p50": 0.01,
+    "p95": 0.02,
+    "max": 0.02
+   }
+  }
+ }
+}

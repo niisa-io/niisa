@@ -1,0 +1,11 @@
+*
+!engine/Cargo.toml
+!engine/Cargo.lock
+!engine/src
+!examples/hockey-stick/model.json
+!examples/hockey-stick/README.md
+!examples/hockey-stick/data
+!packaging/container/niisa-start
+!LICENSE
+!NOTICE
+!THIRD-PARTY-NOTICES.txt

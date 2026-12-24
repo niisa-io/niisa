@@ -1,0 +1,322 @@
+[
+ {
+  "case": "idle",
+  "n": 1,
+  "stopped": null,
+  "commit_ms": {
+   "n": 20,
+   "p50": 7.04,
+   "p95": 11.1,
+   "p99": 11.1,
+   "max": 11.1
+  },
+  "first5_ms": 8.86,
+  "last5_ms": 6.95,
+  "mb_opened": 54.0,
+  "mb_after": 55.0
+ },
+ {
+  "case": "idle",
+  "n": 50,
+  "stopped": null,
+  "commit_ms": {
+   "n": 20,
+   "p50": 9.74,
+   "p95": 14.91,
+   "p99": 14.91,
+   "max": 14.91
+  },
+  "first5_ms": 10.74,
+  "last5_ms": 9.1,
+  "mb_opened": 68.0,
+  "mb_after": 85.0
+ },
+ {
+  "case": "idle",
+  "n": 100,
+  "stopped": null,
+  "commit_ms": {
+   "n": 20,
+   "p50": 13.52,
+   "p95": 16.42,
+   "p99": 16.42,
+   "max": 16.42
+  },
+  "first5_ms": 13.68,
+  "last5_ms": 13.0,
+  "mb_opened": 84.0,
+  "mb_after": 88.0
+ },
+ {
+  "case": "idle",
+  "n": 200,
+  "stopped": null,
+  "commit_ms": {
+   "n": 20,
+   "p50": 26.16,
+   "p95": 152.42,
+   "p99": 152.42,
+   "max": 152.42
+  },
+  "first5_ms": 19.3,
+  "last5_ms": 26.19,
+  "mb_opened": 117.0,
+  "mb_after": 161.0
+ },
+ {
+  "case": "holding",
+  "n": 1,
+  "stopped": null,
+  "commit_ms": {
+   "n": 20,
+   "p50": 7.51,
+   "p95": 21.94,
+   "p99": 21.94,
+   "max": 21.94
+  },
+  "first5_ms": 8.14,
+  "last5_ms": 11.24,
+  "mb_opened": 54.0,
+  "mb_after": 55.0
+ },
+ {
+  "case": "holding",
+  "n": 50,
+  "stopped": null,
+  "commit_ms": {
+   "n": 20,
+   "p50": 10.34,
+   "p95": 12.42,
+   "p99": 12.42,
+   "max": 12.42
+  },
+  "first5_ms": 10.58,
+  "last5_ms": 10.51,
+  "mb_opened": 67.0,
+  "mb_after": 85.0
+ },
+ {
+  "case": "holding",
+  "n": 100,
+  "stopped": null,
+  "commit_ms": {
+   "n": 20,
+   "p50": 12.28,
+   "p95": 19.83,
+   "p99": 19.83,
+   "max": 19.83
+  },
+  "first5_ms": 12.37,
+  "last5_ms": 12.12,
+  "mb_opened": 84.0,
+  "mb_after": 89.0
+ },
+ {
+  "case": "holding",
+  "n": 200,
+  "stopped": null,
+  "commit_ms": {
+   "n": 20,
+   "p50": 25.71,
+   "p95": 30.33,
+   "p99": 30.33,
+   "max": 30.33
+  },
+  "first5_ms": 25.71,
+  "last5_ms": 24.57,
+  "mb_opened": 123.0,
+  "mb_after": 162.0
+ },
+ {
+  "case": "behind",
+  "n": 1,
+  "stopped": null,
+  "commit_ms": {
+   "n": 20,
+   "p50": 6.49,
+   "p95": 9.99,
+   "p99": 9.99,
+   "max": 9.99
+  },
+  "first5_ms": 6.5,
+  "last5_ms": 6.52,
+  "mb_opened": 56.0,
+  "mb_after": 58.0
+ },
+ {
+  "case": "behind",
+  "n": 50,
+  "stopped": null,
+  "commit_ms": {
+   "n": 20,
+   "p50": 8.72,
+   "p95": 11.88,
+   "p99": 11.88,
+   "max": 11.88
+  },
+  "first5_ms": 6.9,
+  "last5_ms": 9.7,
+  "mb_opened": 54.0,
+  "mb_after": 89.0
+ },
+ {
+  "case": "behind",
+  "n": 100,
+  "stopped": null,
+  "commit_ms": {
+   "n": 20,
+   "p50": 9.85,
+   "p95": 19.87,
+   "p99": 19.87,
+   "max": 19.87
+  },
+  "first5_ms": 8.83,
+  "last5_ms": 12.15,
+  "mb_opened": 54.0,
+  "mb_after": 69.0
+ },
+ {
+  "case": "behind",
+  "n": 200,
+  "stopped": null,
+  "commit_ms": {
+   "n": 20,
+   "p50": 10.88,
+   "p95": 17.99,
+   "p99": 17.99,
+   "max": 17.99
+  },
+  "first5_ms": 10.78,
+  "last5_ms": 10.64,
+  "mb_opened": 55.0,
+  "mb_after": 78.0
+ },
+ {
+  "case": "both",
+  "n": 1,
+  "stopped": null,
+  "commit_ms": {
+   "n": 20,
+   "p50": 5.06,
+   "p95": 8.47,
+   "p99": 8.47,
+   "max": 8.47
+  },
+  "first5_ms": 6.04,
+  "last5_ms": 4.27,
+  "mb_opened": 55.0,
+  "mb_after": 62.0
+ },
+ {
+  "case": "both",
+  "n": 50,
+  "stopped": null,
+  "commit_ms": {
+   "n": 20,
+   "p50": 6.17,
+   "p95": 10.85,
+   "p99": 10.85,
+   "max": 10.85
+  },
+  "first5_ms": 6.08,
+  "last5_ms": 6.17,
+  "mb_opened": 71.0,
+  "mb_after": 164.0
+ },
+ {
+  "case": "both",
+  "n": 100,
+  "stopped": null,
+  "commit_ms": {
+   "n": 20,
+   "p50": 9.8,
+   "p95": 16.63,
+   "p99": 16.63,
+   "max": 16.63
+  },
+  "first5_ms": 9.7,
+  "last5_ms": 9.79,
+  "mb_opened": 85.0,
+  "mb_after": 317.0
+ },
+ {
+  "case": "both",
+  "n": 200,
+  "stopped": null,
+  "commit_ms": {
+   "n": 20,
+   "p50": 17.73,
+   "p95": 21.85,
+   "p99": 21.85,
+   "max": 21.85
+  },
+  "first5_ms": 16.03,
+  "last5_ms": 17.73,
+  "mb_opened": 120.0,
+  "mb_after": 614.0
+ },
+ {
+  "case": "reads",
+  "n": 1,
+  "stopped": null,
+  "commit_ms": {
+   "n": 20,
+   "p50": 6.12,
+   "p95": 7.24,
+   "p99": 7.24,
+   "max": 7.24
+  },
+  "first5_ms": 6.23,
+  "last5_ms": 6.32,
+  "mb_opened": 54.0,
+  "mb_after": 55.0
+ },
+ {
+  "case": "reads",
+  "n": 50,
+  "stopped": null,
+  "commit_ms": {
+   "n": 20,
+   "p50": 7.42,
+   "p95": 8.76,
+   "p99": 8.76,
+   "max": 8.76
+  },
+  "first5_ms": 7.27,
+  "last5_ms": 8.5,
+  "mb_opened": 68.0,
+  "mb_after": 85.0
+ },
+ {
+  "case": "reads",
+  "n": 100,
+  "stopped": null,
+  "commit_ms": {
+   "n": 20,
+   "p50": 9.46,
+   "p95": 11.05,
+   "p99": 11.05,
+   "max": 11.05
+  },
+  "first5_ms": 8.42,
+  "last5_ms": 10.14,
+  "mb_opened": 85.0,
+  "mb_after": 88.0
+ },
+ {
+  "case": "reads",
+  "n": 200,
+  "stopped": null,
+  "commit_ms": {
+   "n": 20,
+   "p50": 18.1,
+   "p95": 21.82,
+   "p99": 21.82,
+   "max": 21.82
+  },
+  "first5_ms": 18.1,
+  "last5_ms": 17.77,
+  "mb_opened": 120.0,
+  "mb_after": 160.0
+ }
+]

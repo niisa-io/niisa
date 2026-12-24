@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# The reference site, built from the repository's Markdown by scripts/docs_site.py: every pull
+# request that touches a page builds it strictly, so a broken link or anchor fails. It is published
+# at www.niisa.io/docs/ by niisa-io/website, which builds it again from this repository every hour.
+name: Docs site
+
+on:
+  pull_request:
+    paths:
+      - "docs/**"
+      - "engine/src/guide/**"
+      - "*.md"
+      - "scripts/docs_site.py"
+      - "scripts/docs-requirements.txt"
+      - ".github/workflows/docs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r scripts/docs-requirements.txt
+      - run: python3 scripts/docs_site.py --out docs-site
