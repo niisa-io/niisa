@@ -91,6 +91,9 @@ def test_the_plain_client_lists_tools_and_calls_one(binary, folder):  # noqa: F8
     bad = subprocess.run([sys.executable, script, "describe_model", '{"model": "No Such Model"}'], env=env,
                          capture_output=True, text=True, timeout=120)
     assert bad.returncode != 0
+    missing = subprocess.run([sys.executable, script], env={**env, "NIISA": str(folder / "no-such-niisa")},
+                             capture_output=True, text=True, timeout=120)
+    assert missing.returncode != 0 and "was not found" in missing.stderr and "Traceback" not in missing.stderr
 
 
 @LIVE

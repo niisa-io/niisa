@@ -20,8 +20,12 @@ FOLDER = os.environ.get("NIISA_MODELS", str(Path.home() / ".local/niisa/models")
 
 
 def main():
-    server = subprocess.Popen([NIISA, "connect", "--start", FOLDER], stdin=subprocess.PIPE,
-                              stdout=subprocess.PIPE, text=True)
+    try:
+        server = subprocess.Popen([NIISA, "connect", "--start", FOLDER], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, text=True)
+    except FileNotFoundError:
+        sys.exit(f"error: the niisa program ({NIISA}) was not found: put it on PATH "
+                 "(~/.cargo/bin after cargo install) or set NIISA to its full path")
 
     def send(message):
         server.stdin.write(json.dumps(message) + "\n")

@@ -28,9 +28,11 @@ Agents are good at reasoning about plans and bad at keeping large, consistent, m
 
 ### 1. Install
 
-Build from source. You need git, a C compiler and linker (Debian or Ubuntu: `sudo apt install build-essential`; macOS: `xcode-select --install`) and a Rust toolchain (stable, from [rustup](https://rustup.rs)). The build takes about 10 minutes:
+Build from source. You need git, a C compiler and linker (Debian or Ubuntu: `sudo apt install build-essential`; macOS: `xcode-select --install`) and a Rust toolchain (stable, from [rustup](https://rustup.rs)). The build takes 5 to 10 minutes:
 
 ```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y   # Rust, if you don't have it
+source "$HOME/.cargo/env"                  # or open a new terminal
 git clone https://github.com/niisa-io/niisa.git && cd niisa
 cargo install --path engine --locked       # installs niisa in ~/.cargo/bin, which rustup puts on your PATH
 niisa --version
