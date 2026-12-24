@@ -2,7 +2,7 @@
 
 An in-memory planning engine for AI agents (budgets, forecasts, allocations), served over MCP.
 
-This package carries the `niisa` binary for your platform (macOS on Apple silicon; Linux on x86-64 and Arm), so it runs without a compiler:
+This package carries the `niisa` binary for your platform (macOS on Apple silicon and Intel; Linux on x86-64 and Arm), so it runs without a compiler:
 
 ```sh
 uvx niisa --help

@@ -28,7 +28,17 @@ Agents are good at reasoning about plans and bad at keeping large, consistent, m
 
 ### 1. Install
 
-Build from source. You need git, a C compiler and linker (Debian or Ubuntu: `sudo apt install build-essential`; macOS: `xcode-select --install`) and a Rust toolchain (stable, from [rustup](https://rustup.rs)). The build takes 5 to 10 minutes:
+On macOS (Apple silicon or Intel) or Linux (x86-64 or Arm), pick one:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/niisa-io/niisa/main/packaging/install.sh | sh   # into ~/.local/bin
+brew install niisa-io/niisa/niisa                    # Homebrew
+uvx niisa --version                                  # or: pip install niisa
+```
+
+The script downloads the release archive for your machine, checks it against the release's `SHA256SUMS` and installs `niisa` in `~/.local/bin`. On a Mac, install with one of these rather than a browser download: the binary is not signed, and macOS refuses an unsigned file fetched in a browser. Each release's files, the Docker image included, are on the [releases page](https://github.com/niisa-io/niisa/releases). There is no Windows build: use the Docker image or WSL.
+
+**Or build from source.** You need git, a C compiler and linker (Debian or Ubuntu: `sudo apt install build-essential`; macOS: `xcode-select --install`) and a Rust toolchain (stable, from [rustup](https://rustup.rs)). The build takes 5 to 10 minutes:
 
 ```bash
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y   # Rust, if you don't have it
