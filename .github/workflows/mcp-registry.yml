@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Publish server.json to the official MCP Registry as io.github.niisa-io/niisa. GitHub's OIDC token
+# proves the run belongs to the niisa-io organisation, so no personal account or token is used.
+# Runs when a release is published (after the PyPI upload, which the registry checks), or by hand.
+# Only on niisa-io/niisa: the registry accepts the namespace from that organisation's runs.
+name: mcp registry
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.repository == 'niisa-io/niisa'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install mcp-publisher 1.8.41
+        run: |
+          curl -fsSL -o mcp-publisher.tar.gz https://github.com/modelcontextprotocol/registry/releases/download/v1.8.41/mcp-publisher_linux_amd64.tar.gz
+          echo "19c312e8ca959461cdcd66dd64439a0cbfba0ba0ad546faf9ab2b69d66955821  mcp-publisher.tar.gz" | sha256sum -c -
+          tar -xzf mcp-publisher.tar.gz mcp-publisher
+      - name: Check server.json against the release
+        run: |
+          want=$(grep -m1 '^version' engine/Cargo.toml | cut -d'"' -f2)
+          test "$(jq -r .version server.json)" = "$want"
+          test "$(jq -r '.packages[0].version' server.json)" = "$want"
+          ./mcp-publisher validate
+      - run: ./mcp-publisher login github-oidc
+      - run: ./mcp-publisher publish
