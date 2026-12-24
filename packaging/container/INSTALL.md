@@ -1,6 +1,6 @@
-# niisa preview: install and connect
+# niisa in a container: install and connect
 
-niisa is an in-memory planning engine (cubes, dimensions with hierarchies, rules, sandboxes) that agents use through MCP. This preview runs as a container on macOS, Windows or Linux.
+niisa is an in-memory planning engine (cubes, dimensions with hierarchies, rules, sandboxes) that agents use through MCP. This bundle runs it as a container on macOS, Windows or Linux.
 
 If you are an agent installing this for someone: follow the steps in order, run the commands yourself, and stop to ask before anything this guide does not cover.
 
@@ -89,7 +89,7 @@ docker cp sales.csv niisa:/data/import/
 
 The image runs anywhere a Linux container does (amd64 or arm64). In Kubernetes, give it a persistent volume at `/data` and a memory limit (niisa reads it and stays under it), and connect a client with `kubectl exec -i <pod> -- niisa connect /tmp/niisa.sock --wait 120` as the MCP command.
 
-## What this preview does not do yet
+## What 0.1 does not do yet
 
 - Niisa Explorer has no typing into cells: values change through an agent, or a CSV imported in the Explorer.
 - No templates for time, versions or measures: dimensions are built element by element, or loaded from a file with `load_dimension`. Give months their dates as `date` attributes (`Start`, `End`).

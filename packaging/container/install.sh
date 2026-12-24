@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Install the niisa preview on macOS or Linux: load the image for this machine, start the
+# Install the niisa container on macOS or Linux: load the image for this machine, start the
 # container (models kept in the Docker volume niisa-data), and print how to connect an MCP
 # client. Run from the unpacked bundle: sh install.sh. Running it again updates the image and
 # keeps the models.

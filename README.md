@@ -8,7 +8,7 @@ It has what planning engines have long had: sparse in-memory cubes, hierarchical
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 
-> **Pre-release.** niisa 0.1 is a preview. It may change incompatibly, lose data or calculate wrongly. Check its outputs independently before relying on them for financial reporting, budgeting, tax or any other decision. niisa is provided under its licence without warranty (AGPL-3.0, sections 15 and 16). Nothing in this README or the documentation excludes or limits any right or liability that cannot lawfully be excluded or limited.
+> **Early release (0.x).** niisa 0.1 is early software: until 1.0 it may change incompatibly, lose data or calculate wrongly. Check its outputs independently before relying on them for financial reporting, budgeting, tax or any other decision. niisa is provided under its licence without warranty (AGPL-3.0, sections 15 and 16). Nothing in this README or the documentation excludes or limits any right or liability that cannot lawfully be excluded or limited.
 >
 > **Outside code contributions are not accepted yet:** please don't open pull requests. Bug reports and ideas are welcome in [issues](https://github.com/niisa-io/niisa/issues) and [Discussions](https://github.com/niisa-io/niisa/discussions) ([CONTRIBUTING.md](CONTRIBUTING.md)).
 
@@ -134,7 +134,7 @@ The full list, with measured times, is in [docs/limits.md](docs/limits.md).
 
 ## Status
 
-niisa is a pre-release (see the note at the top). APIs may change before 1.0. Feedback and issues from agent builders are especially welcome.
+niisa is an early release (see the note at the top). APIs may change before 1.0. Feedback and issues from agent builders are especially welcome.
 
 ## Contributing
 
