@@ -20,7 +20,7 @@ Each recipe is run as a test (`tests/test_integrations.py`): it asks the sample 
 | Gemini CLI | the entry `niisa mcp-config json` prints, in `~/.gemini/settings.json` | connected and used by hand; no automated test |
 | OpenAI Agents SDK | [examples/integrations/openai_agents.py](../examples/integrations/openai_agents.py) | live test, with `OPENAI_API_KEY` |
 | LangGraph | [examples/integrations/langgraph_agent.py](../examples/integrations/langgraph_agent.py) | live test, with `OPENAI_API_KEY` |
-| Plain Python, no agent | [examples/integrations/plain_client.py](../examples/integrations/plain_client.py): the standard library only, no API key | lists the tools and calls one |
+| Plain Python, no agent | [examples/integrations/plain_client.py](../examples/integrations/plain_client.py): Python 3 with the standard library only (Debian or Ubuntu: `sudo apt install python3`), no API key | lists the tools and calls one |
 | Any other MCP client | the entry `niisa mcp-config json` prints | |
 
 Over HTTP, for agents in containers, on other machines, or in tools that take a URL ([Over HTTP](#over-http)):

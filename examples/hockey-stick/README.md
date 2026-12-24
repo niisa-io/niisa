@@ -14,4 +14,4 @@ An outdoor gear company with three entities (Australia in AUD, the UK in GBP, th
 
 **The story.** Five months into FY27 the company is about 11% under Budget, and the Budget still expects a back half 44% up on last year. Forecasting December to June means deciding how much of that to believe. That is a good first task for an agent.
 
-`model.json` and `data/` are the model. `generate.py` makes the starting data (seeded, so the same every run); [docs/sample-company.md](../../docs/sample-company.md) is the spec it was built from.
+`model.json` and `data/` are the model. `generate.py` makes the starting data (seeded, so the same every run); [docs/sample-company.md](../../docs/sample-company.md) describes every dimension, attribute and rule.
