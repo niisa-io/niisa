@@ -54,7 +54,7 @@ Things to know:
 - **A sandbox stores the values it wrote, not the operations.** A write with `mode: "add"` or `"scale"`, or a spread onto a total, is kept as the resulting leaf values. A refresh replays those values: if the base changed the same cell, the sandbox's value stands; it does not re-apply "+10%" to the new base value. Write again after a refresh to re-apply an operation.
 - **Conflicts are per cell.** If the sandbox spread 1,000 onto a total and the base later changed a different leaf under that total, there is no conflict, and after a refresh the total no longer equals 1,000. `diff_sandbox` with `cells` shows such effects.
 - **Direct writes never conflict**: they apply to the latest base at once, so the last writer wins. Use a sandbox for work that must not overwrite others silently.
-- **Several agents at once:** each can hold its own sandboxes, and conflicts are caught at commit. Reads, and writes into a sandbox, run beside each other; a commit, and a change to a model's structure, hold the model alone ([concurrency.md](concurrency.md)).
+- **Several agents at once:** each can hold its own sandboxes, and conflicts are caught at commit. Reads, and writes into a sandbox, run beside each other; a commit, and a change to a model's structure, hold the model alone.
 
 ## Rules and labels
 
@@ -107,7 +107,7 @@ Refused, with nothing changed:
 
 `create_sandbox` with `restore_version: N` opens a sandbox holding the whole model as it was at version N (0 is the model as loaded): every structure change since is taken back, last first, and every cell changed since takes its value at N. What was added since is deleted through the delete tools (`structure_deleted`), so their checks apply; the parts of a dimension added since go with it. Cubes, elements and other objects deleted since come back, with their cells. Review it with `diff_sandbox`, then commit: the restore is a new version, and history keeps everything after N, so a restore can itself be restored past. Deleted objects stay hidden, as after any delete, under names of their own.
 
-Cost: a restore replays the model once for each change since N that deletes something or brings a name back, and once for each run of other changes. A restore commits every change it took back, so restoring back past an earlier restore takes that one's changes back as well: each restore past restores grows the work (about threefold a time in the tests). Measured at full size with the remodelling work (docs/cube-restructure.md); a restore that skips straight past an earlier one is the fix if it matters.
+Cost: a restore replays the model once for each change since N that deletes something or brings a name back, and once for each run of other changes. A restore commits every change it took back, so restoring back past an earlier restore takes that one's changes back as well: each restore past restores grows the work (about threefold a time in the tests). Measured at full size with the remodelling work; a restore that skips straight past an earlier one is the fix if it matters.
 
 ## Stops and restarts
 

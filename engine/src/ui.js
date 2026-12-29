@@ -539,7 +539,7 @@ async function drawAccess(srv) {
   let a;
   try { a = await rpc(srv, "access_info"); } catch (e) { if ($("#pane") === pane) pane.innerHTML = `<div class="card">${fail(e)}</div>`; return; }
   if ($("#pane") !== pane) return;
-  const how = `<p class="muted" style="font-size:13px;margin:8px 0 0">Rights are given on the command line (<code>niisa principal</code>, <code>niisa grant</code>, <code>niisa token create</code>) or by a server admin's agent with the access tools. See <code>docs/identity-and-access.md</code>.</p>`;
+  const how = `<p class="muted" style="font-size:13px;margin:8px 0 0">Rights are given on the command line (<code>niisa principal</code>, <code>niisa grant</code>, <code>niisa token create</code>) or by a server admin's agent with the access tools. See <code>docs/access.md</code>.</p>`;
   if (!a.folder) { pane.innerHTML = `<div class="card"><p style="margin:0">This server serves one model, so it has no access store: every session may do everything.</p></div>`; return; }
   if (!a.store) {
     pane.innerHTML = `<div class="card"><h3>No access control</h3><p style="margin:0">This server has no access store, so nothing is checked: any agent that reaches it may read, write and commit anything, and MCP over HTTP cannot be turned on. To start, make yourself server admin: <code>niisa principal NAME --role server-admin</code> (a new folder from <code>niisa init</code> has one).</p>${how}</div>`;

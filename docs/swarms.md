@@ -40,7 +40,7 @@ The sample model (`niisa init`) has Actual through November and an empty Forecas
 
 ## Running it well
 
-From our trials of up to ten agents, and the decisions in [swarm-design.md](swarm-design.md):
+From our trials of up to ten agents:
 
 - **Levels.** A controller plans and recommends, managers review, workers do the slices. Use strong models where judgement is needed (controller, managers) and fast, cheaper ones for workers.
 - **Split by slice, so writes don't overlap.** Entities, regions or product ranges. Overlapping slices are allowed, but every overlap becomes a conflict for a manager to settle.

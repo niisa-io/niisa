@@ -48,7 +48,7 @@ Everything niisa does, and where it is documented.
 | `describe_model` | Cubes, dimensions, hierarchies, types, rules with descriptions, subsets, open sandboxes; one cube or dimension with `cube` or `dimension` | [AGENTS.md, Tools](../AGENTS.md#tools) |
 | `copy_slice`: a slice's number inputs onto another, times a factor, `mode` set or add, in a sandbox or directly | [AGENTS.md, Tools](../AGENTS.md#tools) |
 | `server_log`: the server's log for agents, and the Explorer's Logs tab, searchable by words; `activity`: who changed what, by model, cube and dimension (the Explorer's Activity tabs); safe mode, models that could not be opened, `niisa start`/`stop`/`restart`/`status` | [running.md](running.md), [logging.md](logging.md) |
-| Who may do what: principals (`--principal`), the access store and its log, rights at model and cube level, tokens (`niisa token`, `niisa connect --token`), the admin tools `list_access`, `create_principal`, `create_token`, `revoke_token`, `grant` and `revoke` | [identity-and-access.md](access.md) |
+| Who may do what: principals (`--principal`), the access store and its log, rights at model and cube level, tokens (`niisa token`, `niisa connect --token`), the admin tools `list_access`, `create_principal`, `create_token`, `revoke_token`, `grant` and `revoke` | [access.md](access.md) |
 | `batch`: several calls in one, in order, stopping at the first refused; shared dimensions given once in `fixed` (and `spreads_same`) | [AGENTS.md, Recommended workflow](../AGENTS.md#recommended-workflow) |
 | `search_elements` | Find elements by name or alias, with parents | [AGENTS.md](../AGENTS.md#tools) |
 | `read_slice` | A bounded grid: rows (a parent, its leaves, or a subset, with `where`), optional columns, filter, `compare_with` (value, comparison, variance), `top`, `include_empty`, `limit` | [AGENTS.md](../AGENTS.md#tools) |
@@ -91,4 +91,3 @@ Every tool's parameters: [tools.md](tools.md), generated from the definitions th
 |---|---|
 | [AGENTS.md, Part 2](../AGENTS.md#part-2-contributing-to-niisa) | Setup, tests, rules for code changes |
 | [The reference site](../scripts/docs_site.py) | www.niisa.io/docs/: which pages it holds (`PAGES`), building it (`python3 scripts/docs_site.py --serve`) |
-| [reference-foundation.md](reference-foundation.md) | The Python reference: model format internals, rule language, evaluation semantics, which rule cells exist, the agent API |
