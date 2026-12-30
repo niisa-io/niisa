@@ -4,11 +4,11 @@ name = "niisa-ref"
 version = "0.2.0"
 description = "Reference foundation for the agent-native MOLAP engine: model format, rule language, naive evaluator and data generator."
 license = {text = "AGPL-3.0-only"}
-requires-python = ">=3.9"
-dependencies = ["duckdb>=1.1", "numpy>=1.26", "pyarrow>=17"]
+requires-python = ">=3.11"
+dependencies = ["duckdb>=1.1", "numpy>=1.26", "pyarrow>=26.0.1"]
 
 [project.optional-dependencies]
-test = ["pytest>=8", "hypothesis>=6", "pytest-xdist>=3.5", "tomli>=2; python_version < '3.11'"]
+test = ["pytest>=8", "hypothesis>=6", "pytest-xdist>=3.5"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

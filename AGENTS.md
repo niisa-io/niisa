@@ -170,7 +170,7 @@ Outside contributions are not accepted yet ([`CONTRIBUTING.md`](CONTRIBUTING.md)
 
 ### Setup
 
-Requires Python 3.9+ and a Rust toolchain (stable, via rustup).
+Requires Python 3.11+ and a Rust toolchain (stable, via rustup).
 
 ```bash
 git clone https://github.com/niisa-io/niisa.git && cd niisa
