@@ -6,7 +6,7 @@ It has what planning engines have long had: sparse in-memory cubes, hierarchical
 
 **Agents execute; people direct.** niisa is built for agents first. It has no grid for people to type numbers into: data entry is the agents' work, and the Explorer is for watching and checking it. People work at the executive level: they set the strategy, the targets and the assumptions to test, and they approve the plan. Agents do the work: they build the models, load the data, run the scenarios and write the numbers, each change in a sandbox that a person can review before it counts.
 
-[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE) <a href="https://serverdex.io/server/io-github-niisa-io-niisa?utm_source=report-badge"><img src="https://serverdex.io/server/io-github-niisa-io-niisa/report-badge.svg" alt="niisa — Serverdex Report Card A" height="22"></a>
 
 > **Early release (0.x).** niisa 0.2 is early software: until 1.0 it may change incompatibly, lose data or calculate wrongly. Check its outputs independently before relying on them for financial reporting, budgeting, tax or any other decision. niisa is provided under its licence without warranty (AGPL-3.0, sections 15 and 16). Nothing in this README or the documentation excludes or limits any right or liability that cannot lawfully be excluded or limited.
 >
