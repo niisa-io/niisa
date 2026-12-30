@@ -31,7 +31,7 @@ from .grants import ADMIN_KEY, PRINCIPAL, PRINCIPAL_KEY, VIEWER, VIEWER_KEY
 from .model import Model, attribute_cube_name, normalise
 
 PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"]
-SERVER_INFO = {"name": "niisa", "version": "0.2.0", "websiteUrl": "https://www.niisa.io/docs/"}  # websiteUrl: MCP 2025-11-25
+SERVER_INFO = {"name": "niisa", "version": "0.2.1", "websiteUrl": "https://www.niisa.io/docs/"}  # websiteUrl: MCP 2025-11-25
 
 INSTRUCTIONS = (
     "niisa is a planning engine for AI agents: multidimensional models (cubes of cells over dimensions with hierarchies "

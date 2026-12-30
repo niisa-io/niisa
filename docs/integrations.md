@@ -6,7 +6,7 @@ Every recipe here connects over MCP with the same command, the one `niisa mcp-co
 niisa connect --start FOLDER
 ```
 
-It starts one shared server for the models folder if none runs, and connects the session to it, so every agent and client sees the same models. Set up the folder first with `niisa init` (`~/.local/niisa/models`, with the sample model Hockey Stick). With no FOLDER, `niisa connect --start` uses that default folder and sets it up on first use; that is what the MCP Registry entry runs (`uvx niisa connect --start`).
+It starts one shared server for the models folder if none runs, and connects the session to it, so every agent and client sees the same models. Set up the folder first with `niisa init` (`~/.local/niisa/models`, with the sample model Hockey Stick). With no FOLDER, `niisa connect --start` uses that default folder and sets it up on first use; that is what the MCP Registry entry runs (`uvx niisa connect --start`). `niisa` with no command does the same when a client starts it with its input a pipe; in a terminal it prints the usage text.
 
 The stdio transport is MCP's own: one JSON-RPC message per line each way, on the command's standard input and output. [plain_client.py](../examples/integrations/plain_client.py) shows it in about 50 lines, for scripts, tests and clients with no recipe here.
 

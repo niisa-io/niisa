@@ -98,8 +98,26 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+/// Whether standard input is a pipe or a socket, as when an MCP client starts niisa; not a
+/// terminal, /dev/null or a file.
+fn stdin_is_pipe() -> bool {
+    use std::os::unix::fs::FileTypeExt;
+    use std::os::unix::io::FromRawFd;
+    // Borrowed, never closed: ManuallyDrop keeps fd 0 open.
+    let stdin = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_fd(0) });
+    stdin.metadata().map(|m| m.file_type().is_fifo() || m.file_type().is_socket()).unwrap_or(false)
+}
+
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
+    let mut args: Vec<String> = std::env::args().collect();
+    // No command, started by an MCP client (input a pipe or socket): serve the default models
+    // folder as `niisa connect --start` does. Directories that build `uvx niisa` from the PyPI
+    // name alone, without the registry entry's arguments, then work. In a terminal, or with input
+    // from /dev/null or a file, the usage text as before.
+    if args.len() == 1 && stdin_is_pipe() {
+        eprintln!("niisa: no command and input from a pipe: serving MCP as `niisa connect --start` (niisa --help lists the commands)");
+        args.extend(["connect".to_string(), "--start".to_string()]);
+    }
     if args.get(1).map(String::as_str) == Some("serve") {
         log::block_stop_signals(); // before any thread exists
     }
@@ -543,6 +561,8 @@ Usage:
       writes: every session of a client then shares one server. With no DIR,
       the default models folder (as init's), set up with the sample model on
       first use: what an MCP registry entry runs (uvx niisa connect --start).
+      niisa with no command, its input a pipe (an MCP client starting it), does
+      the same; in a terminal it prints this text.
   niisa load DIR CUBE FILE.csv|FILE.parquet [--replace] [--strict] [--round] [--decimal ,]
       Bulk load input cells (one column per dimension, plus value) into the
       cube's data file, merged with what is there (--replace: instead of it).

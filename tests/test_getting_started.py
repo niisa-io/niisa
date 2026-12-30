@@ -160,3 +160,37 @@ def test_connect_start_with_no_folder_sets_up_the_default_on_first_use(binary, t
         assert log.count('"ready"') == 1
     finally:
         subprocess.run([str(binary), "stop", str(models)], env=env, capture_output=True, timeout=60)
+
+
+def test_no_command_from_a_pipe_serves_the_default_folder(binary, tmp_path):  # noqa: F811
+    # What a directory that builds the command from the PyPI name alone runs: `uvx niisa`, no
+    # command, started by an MCP client (input a pipe). It serves as `niisa connect --start` does.
+    lines = "\n".join(json.dumps(m) for m in [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+         "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "read_cells", "arguments": FX_READ}},
+    ]) + "\n"
+    h = home(tmp_path)
+    env = {k: v for k, v in os.environ.items() if k != "NIISA_MODELS"}
+    env["HOME"] = str(h)
+    models = h / ".local" / "niisa" / "models"
+    try:
+        out = subprocess.run([str(binary)], cwd=tmp_path, input=lines, env=env, capture_output=True, text=True, timeout=180)
+        replies = [json.loads(line) for line in out.stdout.splitlines()]  # nothing but MCP on stdout
+        cells = json.loads(replies[-1]["result"]["content"][0]["text"])["cells"]
+        assert cells[0]["value"] == "1.865962", out.stderr
+        assert "connect --start" in out.stderr
+    finally:
+        subprocess.run([str(binary), "stop", str(models)], env=env, capture_output=True, timeout=60)
+
+
+def test_no_command_otherwise_prints_the_usage(binary, tmp_path):  # noqa: F811
+    # Input from /dev/null or a file (a script, a CI step): the usage text and status 2, as before.
+    out = subprocess.run([str(binary)], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+    assert out.returncode == 2 and "Usage:" in out.stderr and not out.stdout
+    f = tmp_path / "in.txt"
+    f.write_text("")
+    with open(f) as inp:
+        out = subprocess.run([str(binary)], stdin=inp, capture_output=True, text=True, timeout=30)
+    assert out.returncode == 2 and "Usage:" in out.stderr
