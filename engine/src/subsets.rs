@@ -451,6 +451,33 @@ fn shared_scope() -> String {
     "shared".into()
 }
 
+/// subsets.py PRIVATE_PREFIX (step 5d): a private subset saved by its owner is held under this
+/// prefix, its owner and its name.
+pub(crate) const PRIVATE_PREFIX: &str = "#_private:";
+
+pub(crate) fn private_key(owner: &str, name: &str) -> String {
+    format!("{PRIVATE_PREFIX}{owner}:{name}")
+}
+
+/// subsets.py private_key_ok: whether `name` is the key of a private subset with this definition.
+pub(crate) fn private_key_ok(name: &str, spec: &Value) -> bool {
+    let Some(owner) = spec.get("owner").and_then(Value::as_str) else { return false };
+    let prefix = private_key(owner, "");
+    spec.get("scope").and_then(Value::as_str) == Some("private") && crate::meta::normalise(name).starts_with(&crate::meta::normalise(&prefix))
+        && name.chars().count() > prefix.chars().count()
+}
+
+/// subsets.py subset_label: the name its owner knows a subset by.
+pub(crate) fn subset_label(s: &SubsetDef) -> String {
+    if let (true, Some(owner)) = (s.scope == "private", &s.owner) {
+        let prefix = private_key(owner, "");
+        if crate::meta::normalise(&s.name).starts_with(&crate::meta::normalise(&prefix)) {
+            return s.name.chars().skip(prefix.chars().count()).collect();
+        }
+    }
+    s.name.clone()
+}
+
 #[derive(Deserialize, Clone, Debug)]
 pub struct SubsetDef {
     pub name: String,

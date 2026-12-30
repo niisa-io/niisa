@@ -8,7 +8,7 @@
 # `niisa` in ~/.local/bin. Running it again updates it. (On a Mac, this is the way to install a
 # download: macOS refuses an unsigned binary fetched in a browser, not one fetched by curl.)
 # Settings (environment variables):
-#   NIISA_VERSION      a release such as 0.1.0 (default: the latest)
+#   NIISA_VERSION      a release such as 0.2.0 (default: the latest)
 #   NIISA_INSTALL_DIR  where to put the binary (default: ~/.local/bin)
 #   NIISA_REPO         the GitHub repository (default: niisa-io/niisa)
 #   NIISA_BASE_URL     where the release files are, in place of GitHub (testing; file:// works)

@@ -33,6 +33,7 @@ A model can start with no data at all and receive every number through MCP (`wri
 | `dimensions` | The dimensions, each an object (below). |
 | `cubes` | The cubes, each an object (below). |
 | `links` | Cubes holding a slice of another model's cube, each an object (Links, below). |
+| `rights` | Rights on a cube's cells worked out by a rule, per role (Rights rules, below). |
 
 Format 1 refuses a key it does not know, naming the closest valid key, so a misspelling is an error rather than silently ignored.
 
@@ -66,7 +67,7 @@ Names a model already has keep working; `niisa check` lists them ([running](runn
             "    -Cost of Sales",
             "  -Depreciation"]
   },
-  "elements": {"Headcount": {"type": "fixed(1)", "unit": "FTE", "aliases": ["FTE"]}},
+  "elements": {"Headcount": {"type": "fixed(1)", "unit": "FTE", "format": "#,##0.0", "aliases": ["FTE"]}},
   "attributes": {"Code": {"kind": "alias"}},
   "default": "EBIT",
   "subsets": {"Costs": {"hierarchy": {"below": "Cost of Sales", "leaves": true}}}
@@ -84,6 +85,7 @@ Names a model already has keep working; `niisa check` lists them ([running](runn
 | `default` | The element a cell stands at when a request leaves this dimension out. |
 | `display_alias` | An alias attribute of this dimension (see Attributes). `explain_cell`'s formula shows each element by this alias where the element has a value for it, else by its name. Other answers show names. |
 | `subsets` | Named subsets of the dimension (below). |
+| `grants` | Which roles may see and change which elements (below). |
 | `deleted_elements` | Elements deleted through MCP (`delete_element`). Each keeps its id, so committed history stays valid, and nothing can name it. Leave the list as it is when editing the file. |
 
 **Outlines** indent two spaces per level. A prefix before a name sets its weight in its parent:
@@ -92,12 +94,24 @@ Names a model already has keep working; `niisa check` lists them ([running](runn
 - `~`: weight 0 (listed, not summed);
 - `*w ` followed by a space: weight `w`, a number or fraction, such as `*1/12 Jan`.
 
-**Element metadata** takes `description`, `unit`, `aliases` (a list), `attributes` (values for declared attributes) and `type`:
+**Element metadata** takes `description`, `unit`, `format`, `aliases` (a list), `attributes` (values for declared attributes) and `type`:
 - **`fixed(n)`:** an exact decimal with `n` places. This is the default, `fixed(2)`.
 - **`float`:** a ratio. Float cells are not summed, so they need weight 0 under a total.
 - **`text`:** a leaf that holds text, up to 64 KB.
 
-A cell's type comes from the first of its cube's `type_dimensions` whose element sets one.
+A cell's type comes from the first of its cube's `type_dimensions` whose element sets one, and so do its `unit` and its `format`. A unit or format on an element of another dimension is not used; `describe_model` names those dimensions in the cube's `units_not_used` and `formats_not_used`.
+
+**Formats** say how a number shows to people; stored values, rules, links, exports and what agents read stay exact. A cell takes the format of the first of its cube's `type_dimensions` whose element has one, then the cube's `default_format`, then the default: grouped, with the places of the cell's type (`fixed(2)` shows 1,234.50; `float` up to 6 places, trailing zeros dropped). A total uses its own element's format. Text cells ignore formats.
+
+| Part | Example | Shows 1234.5 as |
+|---|---|---|
+| Places | `0`, `0.00` | 1235, 1234.50 |
+| Thousands separator | `#,##0`, `#,##0.00` | 1,235, 1,234.50 |
+| Percent (times 100) | `0.0%` | 123450.0% |
+| Literal text, in quotes or a single `$` | `$#,##0`, `#,##0 "FTE"` | $1,235, 1,235 FTE |
+| Negative form, after `;` | `#,##0;(#,##0)` | -1234.5 shows as (1,235) |
+
+Rounding for display is half away from zero; a number that rounds to zero shows unsigned. A format always uses `,` for thousands and `.` for decimals: the viewer's locale decides how they show (en-US, en-AU, en-GB, de-DE, fr-FR, de-CH). Anything else is refused when saved, and so is a format on a dimension no cube lists in its `type_dimensions`, since it would show on no cell. Agents get the display text with `formatted: true` (and `locale`) on `read_cells` and `read_slice`; the Explorer shows it in the grid.
 
 ## Attributes
 
@@ -134,6 +148,66 @@ A subset is a named list of a dimension's elements, worked out when used. Each s
 
 Every dimension also has the standard subsets `#_All`, `#_Leaves`, `#_Totals`, `#_<root> tree` for each top element, `#_Level n` and `#_Default`. A `read_slice` axis can name any subset, and a rule's target can name one whose members do not change with data (see Rules).
 
+## Grants
+
+A dimension's `grants` give a role of the server's access store a right on its elements:
+
+```json
+"grants": [{"role": "APAC planners", "element": "APAC", "right": "write"},
+           {"role": "Auditors", "subset": "Closed Months", "right": "read"}]
+```
+
+- `role`: the name of a role in the server's access store. The model does not check that the role exists.
+- `element` or `subset`, one of them. An element can be named by its name or an alias. A subset must be shared and have no data stage, so that a number changing never changes who can see what.
+- `right`: `none` (hidden), `read` or `write`.
+
+A grant with neither `element` nor `subset` is a role's right on the dimension itself: `{"role": "Planners", "right": "none"}`. Its right is `none`, `read` or `maintain`:
+- `none` hides the dimension from the role, and every cube that uses it: a caller none of whose roles may see the dimension does not find it, or those cubes, in `describe_model`, search or any call, and naming them gets the same answer as a misspelling. A role kept from a cube this way gives no cell in it; a caller with another role that sees the cube reads what that role gives. For a dimension such as Employee, which carries pay.
+- `read` is the default and limits nothing.
+- `maintain` lets a role with write on the model change the dimension's elements without model admin: `add_elements`, `move_element`, `rename` of an element, `delete_element`, `set_metadata` on one element, and `load_dimension`, in a sandbox, and commit that sandbox. Its element grants still apply: it changes, adds under and moves to only elements it may write, adds at the top only where no grant limits it, and uses `load_dimension` only where no grant limits it. Rules, links, subsets, cubes and the dimension itself stay with model admins. For a master-data agent that keeps Customer and Product current.
+
+A grant naming an `attribute` is a role's right on that attribute: `{"role": "Planners", "attribute": "Salary", "right": "none"}`. Its right is `none` or `read`:
+- `none` hides the attribute from the role. A caller none of whose roles may see it does not find it in `describe_model` (nor as the display alias), cannot use it in a read's `where` (refused as an unknown attribute), cannot name elements by its alias values (refused as an unknown element, so a guess cannot confirm a value), does not find elements by them in `search_elements`, and its cells in the attribute cube are not there. Rules that use it still calculate over all data.
+- `read` is the default and limits nothing. Writing attribute values follows the dimension.
+
+A grant on an attribute follows it through a rename, and an attribute a grant names cannot be deleted until the grant is.
+
+A role is given at most one grant on each element, subset or attribute of a dimension, and one on the dimension itself. `save_grant` changes grants in a sandbox. A grant follows its element through a rename. A deleted element's grants are removed with it, and come back if the delete is undone. A subset that carries a grant cannot be deleted or given a data stage. How a role's grants work out, per element:
+- a role with no grant in a dimension is not limited by it;
+- once it has one, the dimension is an allow-list for that role: an element no grant reaches is `none`;
+- an element named by a grant, or in a granted subset, takes that right; otherwise it takes the right of its nearest granted ancestor, through any of its parents; at the same distance the highest right wins.
+
+`check_rights` shows each role's right on a dimension's elements and the grant that decides each.
+
+What a caller sees: a principal whose roles have grants in a dimension cannot name the elements none of its roles may read. Such a name, in any call, is refused as an unknown element, the same answer as a misspelling, and close matches and `search_elements` list only elements it can read. A default element it cannot read is no default, so a cell must name that dimension. A role with no grant in the dimension, a server admin, the Explorer and tools that need model admin see every element. describe_model, `read_slice` axes and `export` leave out the elements it cannot read: a readable element under a hidden one shows under its nearest readable ancestor, with the weights between multiplied together, or as a top of its own; counts count only readable elements; a closed month it cannot read is not shown. A total keeps its full value, hidden children included.
+
+Cells: a cell's right is worked out for each of the caller's roles, as the lowest of that role's rights on the cell's elements (a dimension where the role has no grant does not limit it), then the highest across the roles. So a caller with a role that writes G0 in Jan and a role that reads G1 in Feb sees all four elements, but a G0 product in Feb is readable by neither role. A cell the caller may not read reads as `{"access": "none"}`, distinct from empty, and `export` leaves it out. A cell it may read but not write has `"access": "read"` in `read_cells`, and a `read_slice` row lists such cells in `read_only` (`true`, or the column names), so an agent knows before it writes. `write_cells` refuses a cell the caller may not write; a spread onto a total is refused when any cell it would change is not writable, with the count; `copy_slice` needs read on its source cells and write on every cell it changes. `load_data` refuses a row at a cell the caller may not write ("a cell you may not write", with the other refused rows) and a clear slice holding such cells. `commit_sandbox` checks every written cell again, against the grants as they are at commit. `explain_cell`, `drill_through`, `activity`, `diff_sandbox` and `validate_sandbox` count the cells the caller cannot read (keys ending `_you_cannot_read`) and never name or value them; a cell it may not read cannot be explained. A rule that reads such a cell, names or covers an element the caller cannot see, uses an attribute hidden from it, or reads a cube it may not read, is shown without its text or formula, and `describe_model` counts such rules in `rules_you_cannot_read`. A trace through cells the caller cannot read is not shown. `describe_model` with `document` is for callers no grant limits. See [access.md](access.md).
+
+Definitions: a shared subset is there for a caller only when it may read everything the subset's definition reads: the elements it starts at or picks, the attributes it matches, selects or sorts on, and, for a data stage or a sort by value, the cube and every cell read there. Otherwise `describe_model` and `search_elements` leave it out and a `read_slice` axis naming it is refused as an unknown subset, since its members would tell what the caller cannot read ("Salary over 100,000"). A link cube's definition shows in `describe_model` only to a caller who may read the cube it reads in the other model; others see `"link": {"note": "Filled by a link from a cube you cannot read; its definition is not shown."}` and can still read the link cube's cells as their rights allow.
+
+Private subsets: a subset with `"scope": "private"` is its owner's. Any principal with read on the model saves one with `save_subset` and no sandbox (`definition` with `"scope": "private"`), and deletes it the same way (`delete: true`, no sandbox); each save is committed at once. Only its owner sees it, in `describe_model`, `search_elements` and `read_slice` axes, under the name it gave; another principal's private subset of the same name is apart, and a shared subset's name is refused. Its definition is checked as its owner sees the model, so an element, attribute or cube the owner cannot see is refused as unknown, and one that reads cells the owner cannot read is refused. A private subset never carries a grant and is never a rule's target. Server admins and the Explorer see every private subset, held under `#_private:<owner>:<name>`.
+
+## Rights rules
+
+The model document's `rights` give a role a right on the cells of a cube worked out by a rule, such as a status cube that locks a month:
+
+```json
+"rights": [{"role": "Planners", "cube": "Finance", "slice": {"Version": "Budget"},
+            "rule": "if(Status![Closed] = 1, \"read\", \"write\")", "deciders": ["Close managers"]}]
+```
+
+| Key | What it is |
+|---|---|
+| `role` | A role of the server's access store. |
+| `cube` | One of the model's cubes. |
+| `slice` | Optional: `{dimension: element}`, the element and everything under it. Without it, the whole cube. |
+| `rule` | One line of the rule language, written as the right side of a rule of the cube: its result is `"none"`, `"read"` or `"write"`, and an empty result is write. Any other result is refused when the model compiles. |
+| `deciders` | Optional: roles that may write the cells the rule reads, besides model admins. |
+
+What a rights rule does: for a caller in its role, each cell of its slice gets at most the right the rule gives there, worked out from the committed model, never a sandbox's own values; it only lowers a right, never raises one. A caller's right on a cell is worked out per role (its grants, then its rights rules), then the highest across its roles. A cell a role may not read reads as no access; one it may only read cannot be written, and a sandbox's writes are checked again when it commits, against the model as it is then. The cells a rights rule reads are written only by model admins and its deciders: everyone else reads them at most. That covers the cells under a total it reads, and where a rule calculates a cell it reads, the cells that rule reads. A write a rights rule refuses names the rule. A rights rule is worked out at leaves; a total gets the lowest right of the leaves under it, so Year is read only while any month is, and a total can be written only where every leaf under it can. Rights are worked out again when cells they depend on change, and where a rule reads cubes directly, only for the cells that changed.
+
+A role has at most one rights rule per cube and slice. A rule varies over the dimensions it reads: those its references leave to follow the cell, its element tests and its attributes. It may vary over at most 1,000,000 combinations of them. describe_model lists each rights rule with the dimensions it varies over, to model admins. `save_rights` changes rights rules in a sandbox. Renames reach a rights rule's cube, slice and text.
+
 ## Cubes
 
 ```json
@@ -154,8 +228,9 @@ Every dimension also has the standard subsets `#_All`, `#_Leaves`, `#_Totals`, `
 |---|---|
 | `name`, `dimensions` | Required. A cell names one element from each dimension. |
 | `description` | Shown by `describe_model`. |
-| `type_dimensions` | The dimensions whose elements set a cell's type, in order. |
+| `type_dimensions` | The dimensions whose elements set a cell's type, unit and format, in order. |
 | `default_type` | The type of cells no element types; fixed only (default `fixed(2)`). |
+| `default_format` | The format of cells no element formats (see Element metadata). |
 | `rules` | The cube's rules, in order (below). |
 
 ## Links

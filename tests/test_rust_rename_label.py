@@ -217,3 +217,19 @@ def test_a_lookup_follows_a_rename_only_where_a_text_names_it(binary, tmp_path):
     # the first rename of the second sandbox worked nothing out; a later one did
     assert "derive: 0/6 rules dirty" in log and any(line.startswith("derive: ") and "rules dirty" in line and not line.startswith("derive: 0/")
                                                     for line in log.splitlines()), log
+
+
+def test_a_commit_of_renames_keeps_the_base_parse(binary, tmp_path, monkeypatch):
+    """Dec 25: a commit whose every operation is a rename taken as a label renames the base's
+    kept parse in place (2 s at 1M elements to parse again); the next structure change uses it.
+    NIISA_CHECK_BASE_PARSE parses again there and compares (on here)."""
+    monkeypatch.setenv("NIISA_CHECK_BASE_PARSE", "1")
+    add = lambda sb, name: ("add_elements", {"sandbox": sb, "dimension": "Department", "elements": [name]})  # noqa: E731
+    calls = [("create_sandbox", {}), add("sb1", "Legal"), ("commit_sandbox", {"sandbox": "sb1"}),  # the base parse is kept
+             ("create_sandbox", {}), rename("sb2", "Ops", "Operations"), rename("sb2", "Legal", "Law"), ("commit_sandbox", {"sandbox": "sb2"}),
+             ("create_sandbox", {}), add("sb3", "Tax"), *dept_reads("sb3", "Operations", "Law", "Tax"),
+             ("commit_sandbox", {"sandbox": "sb3"}), *dept_reads(None, "Operations", "Law", "Tax", "Ops"), RESTART, *dept_reads(None, "Law", "Tax")]
+    log = run_both(binary, tmp_path, plain_dir, calls)
+    assert "base parse: renamed in place" in log, log
+    after = log.split("base parse: renamed in place", 1)[1]
+    assert after.split("phase compile_ops", 1)[0].count("base parse: kept") >= 1, after[:2000]

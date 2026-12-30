@@ -54,7 +54,7 @@ From our trials of up to ten agents:
 
 ## Limits today
 
-- **Rights stop at sandboxes, not roles.** With access control on ([who may do what](access.md)), give each agent its own token: the manager admin on the model, each worker write on its cubes. A sandbox is its opener's; a model admin may also read, check, commit or discard it, so the manager reviews and commits workers' sandboxes, and the commit records both. A worker with write can still commit its own sandbox: "workers don't commit" stays a rule in the brief. Without access control, any session can use any sandbox.
-- **Open sandboxes are lost on a restart.** Committed work is not; a worker's open sandbox is. Commit, or have the manager commit, before stopping the server.
+- **Rights stop at sandboxes, not roles.** With access control on ([who may do what](access.md)), give each agent its own token: the manager admin on the model, each worker write on its cubes, or, inside a model, element grants that give it write on its own slice and read or none elsewhere (the agent guide's *rights* topic). A sandbox is its opener's; a model admin may also read, check, commit or discard it, so the manager reviews and commits workers' sandboxes, and the commit records both. A worker with write can still commit its own sandbox: "workers don't commit" stays a rule in the brief. Without access control, any session can use any sandbox.
+- **Open sandboxes come back after a restart.** A worker's open sandboxes come back on the version they stand on, however much was committed since, structure changes included; one whose model changed structure since it opened comes back refreshed onto the model as it is now, its overwrites flagged as a refresh flags them. Only one that brought back cells a remove set aside is lost.
 - **Commits run one at a time.** Calls on different sandboxes run side by side; commits queue.
 - **No tasks, claims or rounds in the server.** The controller hands out slices in its briefs.

@@ -244,6 +244,11 @@ fn status_of(cfg: &Config, state: &Mutex<State>, token: &str) -> Value {
     let info = engine_info(cfg.explorer_port, token);
     let working = info.as_ref().is_some_and(|i| i.get("running").is_some_and(|r| !r.is_null()));
     let (mut v, running) = crate::control::status_with(&folder, !working);
+    // Access control on or off (the user, Dec 29: say it, and offer to turn it on).
+    let store = crate::access::load_for_change(&folder).ok();
+    let admins: Vec<String> = store.iter().flat_map(|s| s.principals.iter().filter(|(_, (_, r))| r.iter().any(|x| x == crate::access::SERVER_ADMIN)).map(|(n, _)| n.clone())).collect();
+    v["access"] = json!({"on": crate::access::store_path(&folder).exists(), "lost": !crate::access::store_path(&folder).exists() && !crate::access::is_off(&folder),
+                         "server_admins": admins, "you": crate::sessions::os_user()});
     if running {
         // Dec 8: a start still loading its models, how far along (startup.rs)
         let doc: Option<Value> = std::fs::read(folder.join("logs").join(crate::startup::FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok());
@@ -422,7 +427,15 @@ fn api(req: &Value, state: &Arc<Mutex<State>>, token: &str) -> Value {
         Err(e) => return json!({"ok": false, "error": format!("The settings file cannot be read: {e}")}),
     };
     match req["action"].as_str().unwrap_or("") {
-        "status" => json!({"ok": true, "status": status_of(&cfg, state, token), "theme": crate::theme::current()}),
+        "status" => json!({"ok": true, "status": status_of(&cfg, state, token), "theme": crate::theme::current(), "locale": crate::locale::json()}),
+        // The default locale the Explorer shows numbers and dates in (locale.rs); "" follows the computer.
+        "locale" => match crate::locale::set(req["locale"].as_str().unwrap_or("")) {
+            Ok(l) => {
+                note(&format!("locale: {}", if crate::locale::chosen().is_some() { l } else { "the computer's" }));
+                json!({"ok": true, "locale": crate::locale::json()})
+            }
+            Err(e) => json!({"ok": false, "error": e}),
+        },
         "theme" => match crate::theme::set(req["theme"].as_str().unwrap_or("")) {
             Ok(t) => {
                 note(&format!("theme: {t}"));
@@ -431,6 +444,14 @@ fn api(req: &Value, state: &Arc<Mutex<State>>, token: &str) -> Value {
             Err(e) => json!({"ok": false, "error": e}),
         },
         "logs" => json!({"ok": true, "logs": logs(&cfg, req)}),
+        // Turn access control on (the user, Dec 29), as niisa access on: you as server admin.
+        "access_on" => match crate::access::turn_on(&cfg.folder(), &crate::sessions::os_user()) {
+            Ok(_) => {
+                note(&format!("access control turned on: {} is server admin", crate::sessions::os_user()));
+                json!({"ok": true})
+            }
+            Err(e) => json!({"ok": false, "error": e}),
+        },
         "config" => json!({"ok": true, "config": cfg, "file": config_path().display().to_string(), "serve": cfg.serve_args(),
                            "defaults": Config::default()}),
         "save_config" => {

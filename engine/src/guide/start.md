@@ -18,7 +18,7 @@ niisa is a planning engine for AI agents. It holds planning models (budgets, for
 3. `diff_sandbox` to see what changed, and `validate_sandbox` to check it.
 4. `commit_sandbox` makes it a new version of the model, or `discard_sandbox` drops it.
 
-A commit is atomic and is kept with who made it. `create_sandbox` with `revert_version` undoes a commit. Open sandboxes are lost if the server restarts; committed work is not.
+A commit is atomic and is kept with who made it. `create_sandbox` with `revert_version` undoes a commit. Committed work survives a restart; an open sandbox comes back on the version it stands on, its structure changes too; if the model's structure changed since it opened, it comes back refreshed (as `refresh_sandbox` does), so check `diff_sandbox` before committing.
 
 ## Your first calls
 
@@ -33,7 +33,12 @@ A commit is atomic and is kept with who made it. `create_sandbox` with `revert_v
 - Change numbers only in a sandbox, and commit only when the person or your brief says so.
 - Send many cells in one `write_cells` call; put calls that do not depend on each other in one `batch`.
 - Errors say what was wrong (`problem`), the valid choices (`valid_options`) and what to do (`suggestion`). Handle them by their `error` type.
+- If niisa does something wrong or confusing, call `report_issue` with a `summary`: it writes an issue ready to file, from your last refused call and the model's shape, and sends nothing. Show it to the person.
 
 ## More
 
 Call `guide` with a topic: `design` before you build or change a model, `rules` before you write one, `performance` before large loads or many agents, `building` to build a model through tools, `swarm` before you run or join several agents.
+
+When a person wants a script, a data pipeline or another tool to use niisa without MCP, point them to the REST API: each tool at `POST /v1/tools/{tool}` on a server started with `--http`, with the same tokens and rights, an OpenAPI description at `GET /v1/openapi.json`, and a one-file Python client. For a report, a BI tool or a spreadsheet template, `GET /v1/models/{model}/cubes/{cube}/table` gives a cube as a flat table, JSON or CSV, that Excel and Power BI refresh from (the REST API page of https://www.niisa.io/docs/).
+
+The full reference, including every tool and its parameters, loading, rules and the limits, is at https://www.niisa.io/docs/ for the latest release. `guide` matches the server you are connected to.

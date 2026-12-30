@@ -8,11 +8,12 @@ Everything niisa does, and where it is documented.
 |---|---|
 | [README](../README.md) | What niisa is; building and running it; `niisa init` and `niisa mcp-config` to get started |
 | [AGENTS.md](../AGENTS.md) | Agents using niisa: the tools, the recommended workflow, building a model; and contributors |
-| [The agent guide](../engine/src/guide/start.md) | What an agent reads first: the `guide` tool's topics (start, design, rules, performance, building, swarm), as files |
+| [The agent guide](../engine/src/guide/start.md) | What an agent reads first: the `guide` tool's topics (start, design, rules, performance, building, swarm, rights), as files |
 | [tools.md](tools.md) | Every MCP tool and parameter (generated from the tool definitions) |
 | [model-format.md](model-format.md) | Writing a model: every key of `model.json`, rules, data files |
 | [sandboxes.md](sandboxes.md) | Saving changes: sandboxes, commits, conflicts, undo |
 | [security-review-network.md](security-review-network.md) | The 0.1 review of the network path: defaults, threats and what stops them, known limits |
+| [rest-api.md](rest-api.md) | The REST API: each tool at `POST /v1/tools/{tool}`, the OpenAPI description, the Python client |
 | [running.md](running.md) | Running the server: start, stop, restart, status; MCP over HTTP (`--http`, tokens, TLS); safe mode; a broken model; systemd |
 | [logging.md](logging.md) | The server log and the call log |
 | [ui.md](ui.md) | Niisa Explorer: a read-only browser view for people, and how to start it |
@@ -38,6 +39,7 @@ Everything niisa does, and where it is documented.
 | `niisa init`: an empty model to build up | [AGENTS.md, Build a model](../AGENTS.md#build-a-model) |
 | Connecting agents: Claude Code, Claude Desktop, Cursor, the OpenAI Agents SDK, LangGraph | [integrations.md](integrations.md) |
 | Many agents at once: running a swarm on one model | [swarms.md](swarms.md) |
+| Reporting an issue: `report_issue` and `niisa report` write one ready to file, sending nothing | [reporting-issues.md](reporting-issues.md) |
 | The sample company (`niisa init`): Hockey Stick Outfitters, sales, P&L and FX | [examples/hockey-stick](../examples/hockey-stick/) |
 | Example model: three-entity P&L with FX | [examples/pnl-fx](../examples/pnl-fx/) |
 
@@ -68,6 +70,9 @@ Every tool's parameters: [tools.md](tools.md), generated from the definitions th
 | Undo a version (`revert_version`) | [sandboxes.md, Undo](sandboxes.md#undo) |
 | History per cell (version, sandbox, op_id, old and new value, commit time) | [sandboxes.md](sandboxes.md), [logging.md, Audit times](logging.md#audit-times) |
 | `save_subset`: create, replace, delete subsets in a sandbox, with `owner` and `scope` | [AGENTS.md, Tools](../AGENTS.md#tools), [sandboxes.md](sandboxes.md) |
+| `save_grant`: give or take away a role's right on an element or shared subset, in a sandbox | [model-format.md, Grants](model-format.md#grants) |
+| `save_rights`: give or take away a role's rights rule on a cube or slice, in a sandbox | [model-format.md, Rights rules](model-format.md#rights-rules) |
+| `check_rights`: each role's right per element, as its grants work out | [model-format.md, Grants](model-format.md#grants) |
 | `save_rule`: add, replace, move, delete rules in a sandbox; `set_metadata`: descriptions, units, aliases, settings | [AGENTS.md, Tools](../AGENTS.md#tools), [tools.md](tools.md) |
 | `add_elements`, `add_dimension`, `add_attribute`, `add_cube`: additions in a sandbox; `restructure_cube`: a cube's dimensions (`add`, `remove`, `order`); `rename`: an element, dimension, cube or attribute, everything that names it following; `move_element`: to another parent, reweighted, shared or taken out; `delete_element`, `delete_cube`, `delete_dimension`, `delete_attribute`; `save_link`, `delete_link`; `list_functions`; `load_dimension` (a dimension and its attribute values from a file); `set_metadata` `default` and `display_alias`; `apply_model_document`: a whole document as those changes; `undo_structure`; `describe_model` with `document: true` | [sandboxes.md](sandboxes.md), [tools.md](tools.md) |
 | `load_data`: files from the import folder (CSV with comma, semicolon or tab; Parquet), checked like write_cells and committed in one step; modes `set` and `add`, `clear` a slice, `round`, `skip_refused`, `dry_run`, `op_id`; `niisa load` from the command line | [loading.md](loading.md) |
@@ -84,6 +89,7 @@ Every tool's parameters: [tools.md](tools.md), generated from the definitions th
 | Clean stop on SIGTERM, SIGINT, SIGHUP | [logging.md, Stopping the server](logging.md#stopping-the-server) |
 | Server log: JSON lines, levels, debug mode, rotation, crash evidence; call log | [logging.md](logging.md) |
 | MCP over HTTP (`--http`, bearer tokens, TLS off loopback) | [running.md, MCP over HTTP](running.md#mcp-over-http), [access.md](access.md) |
+| REST API (`POST /v1/tools/{tool}`, `GET /v1/openapi.json`) and the Python client | [rest-api.md](rest-api.md) |
 
 ## For contributors
 

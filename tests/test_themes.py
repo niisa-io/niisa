@@ -136,7 +136,8 @@ def test_explorer_reads_and_sets_the_theme(start, tmp_path):  # noqa: F811
     theme_file.write_text("nonsense\n")  # a hand-edited file that names no theme: green
     assert json.loads(get("/theme"))["theme"] == "green"
     page = get("/")
-    assert 'id="theme"' in page and "about" not in re.findall(r"<!--(\w+)-->", page)
+    # the theme is chosen from the header's ⋮ menu (#338)
+    assert 'id="more"' in page and "about" not in re.findall(r"<!--(\w+)-->", page)
 
 
 def test_control_shares_the_theme_with_the_explorer(binary, tmp_path):  # noqa: F811

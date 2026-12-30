@@ -54,10 +54,10 @@ impl<K: Key> Api<K> {
 
     pub(crate) fn dimension_index(&self, name: &Value) -> Res<usize> {
         let shown = crate::compile::py_str_pub(name);
-        if let Some(i) = self.meta.dimensions.iter().position(|d| normalise(&d.name) == normalise(&shown) && !d.deleted) {
+        if let Some(i) = self.meta.dimensions.iter().position(|d| normalise(&d.name) == normalise(&shown) && !d.deleted && !crate::rights::hides_dimension(&d.name)) {
             return Ok(i);
         }
-        let names: Vec<String> = self.meta.dimensions.iter().filter(|d| !d.deleted).map(|d| d.name.clone()).collect();
+        let names: Vec<String> = self.meta.dimensions.iter().filter(|d| !d.deleted && !crate::rights::hides_dimension(&d.name)).map(|d| d.name.clone()).collect();
         let near = closest(&shown, &names, 5);
         Err(api_err(format!("There is no dimension '{shown}'."), if near.is_empty() { names } else { near },
                     "Use one of the model's dimensions; describe_model lists them."))
@@ -518,7 +518,25 @@ impl<K: Key> Api<K> {
             .map(|d| document_with(d, &ops.iter().map(without_was).collect::<Vec<_>>()));
         let final_rn = crate::renames::Renames::of(ops);
         let clean: Vec<Value> = ops.iter().map(without_was).collect();
-        *self.compiled.base.lock().unwrap() = None; // the document changes
+        // The document changes, so the base's kept parse goes, except (Dec 25) where every
+        // operation is an element rename taken as a label: the kept parse is renamed in place
+        // (2 s at 1M elements to parse again). NIISA_CHECK_BASE_PARSE parses again on its next
+        // use and compares; NIISA_NO_RENAME_KEEP=1 drops it as before.
+        let kept = self.compiled.base.lock().unwrap().take();
+        if !clean.is_empty() && clean.iter().all(is_name_label) && std::env::var("NIISA_NO_RENAME_KEEP").is_err() {
+            if let Some((id, arc)) = kept {
+                if let Ok(mut model) = std::sync::Arc::try_unwrap(arc) {
+                    if clean.iter().all(|op| model.rename_element(op["dimension"].as_str().unwrap_or_default(),
+                                                                   op["from"].as_str().unwrap_or_default(), op["to"].as_str().unwrap_or_default())) {
+                        if std::env::var("NIISA_DERIVE_LOG").is_ok() {
+                            eprintln!("base parse: renamed in place");
+                        }
+                        *self.compiled.base.lock().unwrap() = Some((id, std::sync::Arc::new(model)));
+                    }
+                }
+            }
+        }
+        *self.compiled.ledger.lock().unwrap() = None;
         let replaced = match self.source.as_mut() {
             Some(d) => apply_all(d, &clean),
             None => vec![Value::Null; clean.len()],
@@ -560,7 +578,7 @@ impl<K: Key> Api<K> {
             let (h, resolved) = (&item[0], &item[1]);
             if !is_subset_op(h) {
                 // Rules, labels (8a.3) and renames (8b.1) are in the document the server compiled at start.
-                if !matches!(h["op"].as_str(), Some("save_rule" | "delete_rule" | "set_metadata" | "rename" | "relink" | "move_element" | "delete_element" | "restore_element" | "delete_cube" | "restore_cube" | "delete_dimension" | "restore_dimension" | "save_link" | "delete_link" | "delete_attribute" | "restore_attribute"
+                if !matches!(h["op"].as_str(), Some("save_rule" | "delete_rule" | "save_grant" | "delete_grant" | "save_rights" | "delete_rights" | "set_metadata" | "rename" | "relink" | "move_element" | "delete_element" | "restore_element" | "delete_cube" | "restore_cube" | "delete_dimension" | "restore_dimension" | "save_link" | "delete_link" | "delete_attribute" | "restore_attribute"
                                                   | "add_cube_dimension" | "remove_cube_dimension")) && !is_add_op(h) {
                     return Err(format!("bad structure record: {item}"));
                 }
@@ -598,8 +616,230 @@ impl<K: Key> Api<K> {
         self.structure_history.iter().filter(|h| h["version"].as_u64().unwrap_or(0) > version).collect()
     }
 
+    /// api.py _grants_in: a dimension's grants as the sandbox's document has them (security step 1a).
+    fn grants_in(&self, si: usize, dimension: &str) -> Res<Vec<Value>> {
+        let doc = self.sandbox_document(si)?;
+        let d = doc["dimensions"].as_array().into_iter().flatten()
+            .find(|x| normalise(&crate::compile::py_str_pub(x.get("name").unwrap_or(&Value::Null))) == normalise(dimension));
+        Ok(d.and_then(|d| d.get("grants")).and_then(|g| g.as_array()).cloned().unwrap_or_default())
+    }
+
+    // ----- save_grant (security step 1a) ----------------------------------------------------
+    pub fn save_grant(&mut self, args: &Map<String, Value>) -> Res<Value> {
+        let (si, op_id, replayed) = self.structure_sandbox(args)?;
+        if let Some(r) = replayed {
+            return Ok(r);
+        }
+        let sid = self.sandboxes[si].id.clone();
+        let arg = |k: &str| args.get(k).filter(|v| !v.is_null());
+        let di = self.dimension_index(args.get("dimension").unwrap_or(&Value::Null))?;
+        let dname = self.meta.dimensions[di].name.clone();
+        let role = match arg("role").and_then(Value::as_str) {
+            Some(r) if !r.trim().is_empty() => r.split_whitespace().collect::<Vec<_>>().join(" "),
+            _ => return Err(api_err("Name the role the grant is for.", vec!["role".into()],
+                                    "Give the name of a role of the server's access store, such as \"APAC planners\".")),
+        };
+        let (element, subset, attribute) = (arg("element"), arg("subset"), arg("attribute"));
+        if element.is_some() as u8 + subset.is_some() as u8 + attribute.is_some() as u8 > 1 {
+            return Err(api_err("Give one of an element, a subset or an attribute; none gives a right on the dimension itself.", vec!["element".into(), "subset".into(), "attribute".into()],
+                               r#"Write {"element": "APAC"} for one element and what is under it, {"subset": "Open Months"}, {"attribute": "Salary"}, or none with right none to hide the dimension."#));
+        }
+        let whole = element.is_none() && subset.is_none() && attribute.is_none(); // step 5a: a right on the dimension itself
+        let delete = truthy(args.get("delete"));
+        let right = arg("right");
+        if delete && right.is_some() {
+            return Err(api_err("Give a right, or delete: true, not both.", vec!["right".into(), "delete".into()],
+                               "Pass right to give or change the grant, or delete: true alone to take it away."));
+        }
+        if !delete && whole && !right.and_then(Value::as_str).is_some_and(|r| crate::compile::DIMENSION_RIGHTS.contains(&r)) {
+            return Err(api_err(format!("A right on the dimension itself is none, read or maintain, not {}.", crate::write::py_repr(right.unwrap_or(&Value::Null))),
+                               crate::compile::DIMENSION_RIGHTS.iter().map(|r| r.to_string()).collect(),
+                               "Give none (the dimension and every cube that uses it hidden), read, or maintain (change its elements), or name an element or a subset."));
+        }
+        if !delete && attribute.is_some() && !right.and_then(Value::as_str).is_some_and(|r| crate::compile::ATTRIBUTE_RIGHTS.contains(&r)) {
+            return Err(api_err(format!("A right on an attribute is none or read, not {}.", crate::write::py_repr(right.unwrap_or(&Value::Null))),
+                               crate::compile::ATTRIBUTE_RIGHTS.iter().map(|r| r.to_string()).collect(),
+                               "Give none (the attribute hidden) or read; writing attribute values follows the dimension."));
+        }
+        if !delete && !whole && attribute.is_none() && !right.and_then(Value::as_str).is_some_and(|r| crate::compile::GRANT_RIGHTS.contains(&r)) {
+            return Err(api_err(format!("right must be one of none, read, write, not {}.", crate::write::py_repr(right.unwrap_or(&Value::Null))),
+                               crate::compile::GRANT_RIGHTS.iter().map(|r| r.to_string()).collect(), "Give none (hidden), read or write."));
+        }
+        let (kind, name) = if whole {
+            ("dimension", String::new())
+        } else if let Some(a) = attribute {
+            let given = crate::compile::py_str_pub(a);
+            let d = &self.meta.dimensions[di];
+            let live: Vec<String> = d.attributes.iter().filter(|x| !d.attr_gone(&x.0)).map(|x| x.0.clone()).collect();
+            match live.iter().find(|x| normalise(x) == normalise(&given)) {
+                Some(x) => ("attribute", x.clone()),
+                None => return Err(api_err(format!("Dimension '{dname}' has no attribute '{given}'."), if live.is_empty() { vec!["(no attributes)".into()] } else { live },
+                                           "Name one of its attributes.")),
+            }
+        } else if let Some(e) = element {
+            let dims = self.side_dims(si);
+            let dim = &dims[di];
+            let id = Self::resolve(dim, &crate::compile::py_str_pub(e))?;
+            ("element", dim.elements[id as usize].name.clone())
+        } else {
+            let given = crate::compile::py_str_pub(subset.unwrap()).split_whitespace().collect::<Vec<_>>().join(" ");
+            let overlay = self.sandboxes[si].overlay;
+            let pool = self.subset_pool(Some(overlay), di);
+            let names: Vec<String> = pool.iter().filter(|x| x.scope == "shared").map(|x| x.name.clone()).collect();
+            let Some(found) = pool.iter().find(|x| normalise(&x.name) == normalise(&given)) else {
+                let mut opts = crate::meta::closest(&given, &names, 5);
+                if opts.is_empty() {
+                    opts = names.into_iter().take(10).collect();
+                }
+                return Err(api_err(format!("Dimension '{dname}' has no subset '{given}'."), opts, "Name one of its subsets, or save the subset first."));
+            };
+            if found.scope != "shared" {
+                return Err(api_err(format!("Subset '{}' of '{dname}' is private: a private subset cannot carry rights.", found.name), vec![],
+                                   "Grant to an element, or to a shared subset."));
+            }
+            if found.data.is_some() {
+                return Err(api_err(format!("Subset '{}' of '{dname}' has a data stage: a number changing must not change who can see what.", found.name), vec![],
+                                   "Grant to an element, or to a subset without a data stage."));
+            }
+            ("subset", found.name.clone())
+        };
+        let grants = self.grants_in(si, &dname)?;
+        let role_of = |g: &Value| crate::compile::py_str_pub(g.get("role").unwrap_or(&Value::Null));
+        let have = grants.iter().find(|g| grant_target(g) == (kind, normalise(&name)) && normalise(&role_of(g)) == normalise(&role)).cloned();
+        if delete && have.is_none() {
+            let on = |g: &Value| ["element", "subset", "attribute"].iter().find_map(|k| g.get(*k).map(|t| format!("{k} '{}'", crate::compile::py_str_pub(t))))
+                .unwrap_or_else(|| "the dimension itself".to_string());
+            let mut mine: Vec<String> = grants.iter().filter(|g| normalise(&role_of(g)) == normalise(&role)).map(on).collect();
+            if mine.is_empty() {
+                mine.push("(no grants for this role)".into());
+            }
+            let target = if whole { "the dimension itself".to_string() } else { format!("{kind} '{name}'") };
+            return Err(api_err(format!("Role '{role}' has no grant on {target} of '{dname}'."), mine, "Name one of its grants listed, or give one with right."));
+        }
+        let mut op = Map::new();
+        op.insert("op".into(), json!(if delete { "delete_grant" } else { "save_grant" }));
+        op.insert("dimension".into(), json!(dname));
+        op.insert("role".into(), if delete { json!(role_of(have.as_ref().unwrap())) } else { json!(role) });
+        if !whole {
+            op.insert(kind.into(), json!(name));
+        }
+        if !delete {
+            op.insert("right".into(), right.unwrap().clone());
+        }
+        let mut op = Value::Object(op);
+        self.restructure(si, &mut op)?;
+        self.sandboxes[si].work_mut().validated = None;
+        let verb = if delete { "Removed" } else { "Saved" };
+        let result = json!({"context": self.context(None, Some(&sid))?, "changes": [op],
+                            "note": format!("{verb} in sandbox {sid}: describe_model with document: true in this sandbox shows the dimension's grants; commit_sandbox makes it part of the model. Grants hide the elements a caller cannot read from names, search, describe_model, reads and exports, and limit which cells it may read and write.")});
+        if let Some(k) = op_id {
+            self.sandboxes[si].work_mut().ops.insert(k, result.clone());
+        }
+        Ok(result)
+    }
+
+    // ----- save_rights (security step 4a) -------------------------------------------------------
+    pub fn save_rights(&mut self, args: &Map<String, Value>) -> Res<Value> {
+        let (si, op_id, replayed) = self.structure_sandbox(args)?;
+        if let Some(r) = replayed {
+            return Ok(r);
+        }
+        let sid = self.sandboxes[si].id.clone();
+        let arg = |k: &str| args.get(k).filter(|v| !v.is_null());
+        let role = match arg("role").and_then(Value::as_str) {
+            Some(r) if !r.trim().is_empty() => r.split_whitespace().collect::<Vec<_>>().join(" "),
+            _ => return Err(api_err("Name the role the rights rule is for.", vec!["role".into()],
+                                    "Give the name of a role of the server's access store, such as \"Planners\".")),
+        };
+        let ci = self.cube(args.get("cube").unwrap_or(&Value::Null))?;
+        let cname = self.meta.cubes[ci].name.clone();
+        if self.meta.cubes[ci].kind != "model" {
+            return Err(api_err(format!("Cube '{cname}' is not a model cube: rights rules cover the cells of model cubes."), vec![], "Name one of the model's own cubes."));
+        }
+        let delete = truthy(args.get("delete"));
+        let rule = arg("rule");
+        if delete && rule.is_some() {
+            return Err(api_err("Give a rule, or delete: true, not both.", vec!["rule".into(), "delete".into()],
+                               "Pass rule to give or change the rights rule, or delete: true alone to take it away."));
+        }
+        if !delete && !rule.and_then(Value::as_str).is_some_and(|r| !r.trim().is_empty()) {
+            return Err(api_err("Give the rights rule.", vec!["rule".into()], r#"Write the right as a rule, such as "if(Status![Closed] = 1, \"read\", \"write\")"."#));
+        }
+        let mut named = Map::new();
+        if let Some(sl) = arg("slice") {
+            let Some(sl) = sl.as_object() else {
+                return Err(api_err("slice is an object of dimension: element.", vec!["slice".into()], r#"Write {"Version": "Actual"}."#));
+            };
+            let dims = self.side_dims(si);
+            let cdims = self.meta.cubes[ci].dims.clone();
+            let dnames: Vec<String> = cdims.iter().map(|&d| dims[d].name.clone()).collect();
+            for (dname, ename) in sl {
+                let Some(pos) = dnames.iter().position(|n| normalise(n) == normalise(dname)) else {
+                    let mut opts = crate::meta::closest(dname, &dnames, 5);
+                    if opts.is_empty() {
+                        opts = dnames.clone();
+                    }
+                    return Err(api_err(format!("Cube '{cname}' has no dimension '{dname}'."), opts, "Name one of the cube's dimensions."));
+                };
+                let dim = &dims[cdims[pos]];
+                let id = Self::resolve(dim, &crate::compile::py_str_pub(ename))?;
+                named.insert(dim.name.clone(), json!(dim.elements[id as usize].name));
+            }
+        }
+        let deciders = arg("deciders");
+        if deciders.is_some_and(|d| !d.as_array().is_some_and(|a| a.iter().all(|x| x.as_str().is_some_and(|s| !s.trim().is_empty())))) {
+            return Err(api_err("deciders is a list of role names.", vec!["deciders".into()], r#"Write ["Close managers"]."#));
+        }
+        let mut where_ = Map::new();
+        where_.insert("role".into(), json!(role));
+        where_.insert("cube".into(), json!(cname));
+        if !named.is_empty() {
+            where_.insert("slice".into(), Value::Object(named.clone()));
+        }
+        let doc = self.sandbox_document(si)?;
+        let rights: Vec<Value> = doc["rights"].as_array().cloned().unwrap_or_default();
+        let key = rights_key(&Value::Object(where_.clone()));
+        let have = rights.iter().find(|r| rights_key(r) == key).cloned();
+        if delete && have.is_none() {
+            let mut mine: Vec<String> = rights.iter().filter(|r| r["role"].as_str().is_some_and(|x| normalise(x) == normalise(&role)))
+                .map(|r| format!("cube '{}'", crate::compile::py_str_pub(&r["cube"])) + &r["slice"].as_object().filter(|m| !m.is_empty()).map_or(String::new(), |m| format!(" ({})", slice_text(m))))
+                .collect();
+            if mine.is_empty() {
+                mine.push("(no rights rules for this role)".into());
+            }
+            let shown = if named.is_empty() { String::new() } else { format!(" ({})", slice_text(&named)) };
+            return Err(api_err(format!("Role '{role}' has no rights rule on cube '{cname}'{shown}."), mine, "Name one of its rights rules listed, or give one with rule."));
+        }
+        let mut op = Map::new();
+        op.insert("op".into(), json!(if delete { "delete_rights" } else { "save_rights" }));
+        op.insert("role".into(), if delete { have.as_ref().unwrap()["role"].clone() } else { json!(role) });
+        op.insert("cube".into(), json!(cname));
+        if !named.is_empty() {
+            op.insert("slice".into(), Value::Object(named));
+        }
+        if !delete {
+            op.insert("rule".into(), json!(rule.and_then(Value::as_str).unwrap().split_whitespace().collect::<Vec<_>>().join(" ")));
+            if let Some(d) = deciders.and_then(Value::as_array).filter(|a| !a.is_empty()) {
+                op.insert("deciders".into(), json!(d.iter().map(|x| x.as_str().unwrap().split_whitespace().collect::<Vec<_>>().join(" ")).collect::<Vec<_>>()));
+            }
+        }
+        let mut op = Value::Object(op);
+        self.restructure(si, &mut op)?;
+        self.sandboxes[si].work_mut().validated = None;
+        let verb = if delete { "Removed" } else { "Saved" };
+        let result = json!({"context": self.context(None, Some(&sid))?, "changes": [op],
+                            "note": format!("{verb} in sandbox {sid}: describe_model in this sandbox lists the rights rules and the dimensions each varies over; commit_sandbox makes it part of the model.")});
+        if let Some(k) = op_id {
+            self.sandboxes[si].work_mut().ops.insert(k, result.clone());
+        }
+        Ok(result)
+    }
+
     // ----- save_subset ----------------------------------------------------------------------
     pub fn save_subset(&mut self, args: &Map<String, Value>) -> Res<Value> {
+        if crate::rights::private_save("save_subset", args) {
+            return self.save_private(args); // step 5d
+        }
         let sandbox = args.get("sandbox").filter(|s| truthy(Some(s))).map(as_str);
         let Some(sid) = sandbox else {
             return Err(structure_err("Structure changes go in a sandbox.", vec!["sandbox".into()],
@@ -618,7 +858,9 @@ impl<K: Key> Api<K> {
         if name.is_empty() {
             return Err(model_err(format!("Dimension '{dname}' has a subset with an empty name."), vec![], "Give every subset a name."));
         }
-        if crate::meta::is_system_name(&name) {
+        let private = crate::rights::PRIVATE_SAVE.with(|p| p.get()); // step 5d: save_private's own key
+        let definition_given = args.get("definition").filter(|d| !d.is_null());
+        if crate::meta::is_system_name(&name) && !(private && (truthy(args.get("delete")) || definition_given.is_some_and(|d| crate::subsets::private_key_ok(&name, d)))) {
             let standard: Vec<String> = self.meta.dimensions[di].subsets.iter().filter(|s| s.standard).map(|s| s.name.clone()).collect();
             return Err(model_err(format!("Subset '{name}' of '{dname}' starts with '#_', which is reserved for the standard subsets."), standard,
                                  "Choose a name that does not start with '#_'; the standard subsets are generated for you."));
@@ -640,6 +882,16 @@ impl<K: Key> Api<K> {
             self.find_subset_in(di, &json!(name), pool)?;
         }
         let si = self.sandboxes.iter().position(|s| s.id == sid).unwrap();
+        // security step 1a: a subset that carries grants is not deleted, nor given a data stage
+        let held = existing.as_ref().map_or(name.clone(), |e| e.name.clone());
+        let roles: Vec<String> = self.grants_in(si, &dname)?.iter()
+            .filter(|g| g.get("subset").is_some_and(|x| normalise(&crate::compile::py_str_pub(x)) == normalise(&held)))
+            .map(|g| crate::compile::py_str_pub(g.get("role").unwrap_or(&Value::Null))).collect();
+        if !roles.is_empty() && (delete || definition.is_some_and(|d| d.get("data").is_some())) {
+            let why = if delete { "delete it" } else { "give it a data stage (a number changing must not change who can see what)" };
+            return Err(structure_err(format!("Subset '{held}' of '{dname}' carries grants (roles {}), so you cannot {why}.", roles.join(", ")), roles,
+                                     "Remove its grants first: save_grant with the role, the subset and delete: true."));
+        }
         let side_doc = self.sandboxes[si].side.and_then(|s| self.sides[&s].doc.clone());
         let side_rn = self.sandboxes[si].side.map(|s| self.side_renames(&self.sides[&s].engine.model)).unwrap_or_default();
         let mut op = if delete {
@@ -668,6 +920,179 @@ impl<K: Key> Api<K> {
     }
 }
 
+impl<K: Key> Api<K> {
+    /// api.py _save_private (security step 5d): save_subset of a private subset, straight to the
+    /// model, for any principal with read on it. Its owner is the caller; its name is the
+    /// caller's own, apart from other owners' private subsets, and not that of a shared subset it sees.
+    fn save_private(&mut self, args: &Map<String, Value>) -> Res<Value> {
+        let op_id = args.get("op_id").cloned().unwrap_or(Value::Null);
+        if truthy(Some(&op_id)) {
+            if let Some(done) = self.direct_ops.get(&crate::write::op_key(&op_id)) {
+                let mut r = done.clone();
+                r["replayed"] = json!(true);
+                return Ok(r);
+            }
+        }
+        let di = self.dimension_index(args.get("dimension").unwrap_or(&Value::Null))?;
+        let dname = self.meta.dimensions[di].name.clone();
+        let name = crate::compile::py_str_pub(args.get("name").unwrap_or(&Value::Null)).split_whitespace().collect::<Vec<_>>().join(" ");
+        if name.is_empty() {
+            return Err(model_err(format!("Dimension '{dname}' has a subset with an empty name."), vec![], "Give every subset a name."));
+        }
+        let delete = truthy(args.get("delete"));
+        let definition = args.get("definition").filter(|d| !d.is_null()).cloned();
+        if delete && definition.is_some() {
+            return Err(api_err("Give a definition, or delete: true, not both.", vec!["definition".into(), "delete".into()],
+                               "Pass definition to create or replace the subset, or delete: true alone to delete it."));
+        }
+        let view = self.seen_subsets(None, di).into_owned();
+        let found = view.iter().find(|s| normalise(&s.name) == normalise(&name)).cloned();
+        let me = crate::rights::principal();
+        let (key, spec) = if delete {
+            let Some(f) = found else {
+                self.find_subset_in(di, &json!(name), &view)?;
+                unreachable!()
+            };
+            let mine = f.scope == "private" && f.owner.as_ref().is_some_and(|o| me.as_ref().is_none_or(|m| normalise(o) == normalise(m)));
+            if !mine {
+                return Err(structure_err(format!("Subset '{name}' of '{dname}' is shared: deleting it is a structure change, in a sandbox."), vec!["sandbox".into()],
+                                         "Call create_sandbox, pass its id as sandbox, then commit_sandbox (model admin)."));
+            }
+            // its key as held: the base pool's entry of this owner and label
+            let held = self.subset_pool(None, di).iter().find(|s| s.scope == "private" && s.owner == f.owner && normalise(&crate::subsets::subset_label(s)) == normalise(&f.name))
+                .map_or(f.name.clone(), |s| s.name.clone());
+            (held, Value::Null)
+        } else {
+            let def = definition.clone().unwrap_or(Value::Null);
+            let owner = me.clone().or_else(|| def.get("owner").and_then(Value::as_str).map(String::from)).filter(|o| !o.is_empty());
+            let Some(owner) = owner else {
+                return Err(api_err("A private subset belongs to a principal, and this call has none.", vec!["owner".into()],
+                                   "Give owner in the definition, or save a shared subset in a sandbox."));
+            };
+            if let Some(f) = found.as_ref().filter(|f| f.scope != "private") {
+                return Err(model_err(format!("Dimension '{dname}' has a shared subset '{}'.", f.name), vec![], "Give your private subset another name."));
+            }
+            let mut spec = def.as_object().cloned().unwrap_or_default();
+            spec.insert("scope".into(), json!("private"));
+            spec.insert("owner".into(), json!(owner));
+            let spec = Value::Object(spec);
+            self.private_names(di, &spec)?;
+            (crate::subsets::private_key(&owner, &name), spec)
+        };
+        crate::rights::PRIVATE_SAVE.with(|p| p.set(true));
+        let mut named = Map::new();
+        named.insert("name".into(), json!("private subset"));
+        let sid = match self.create_sandbox(&named) {
+            Ok(v) => v["sandbox"].as_str().unwrap().to_string(),
+            Err(e) => {
+                crate::rights::PRIVATE_SAVE.with(|p| p.set(false));
+                return Err(e);
+            }
+        };
+        let attempt = (|| -> Res<Value> {
+            let mut call = Map::new();
+            call.insert("sandbox".into(), json!(sid));
+            call.insert("dimension".into(), json!(dname));
+            call.insert("name".into(), json!(key));
+            if delete {
+                call.insert("delete".into(), json!(true));
+            } else {
+                call.insert("definition".into(), spec.clone());
+            }
+            self.save_subset(&call)?;
+            if !delete {
+                let overlay = self.sandbox(&sid)?.overlay;
+                let s = self.subset_pool(Some(overlay), di).iter().find(|s| normalise(&s.name) == normalise(&key)).cloned();
+                if s.is_some_and(|s| self.subset_hidden(di, &s)) {
+                    return Err(api_err(format!("The definition of subset '{name}' reads cells you cannot read."), vec![], "Read a cube and cells your roles give read on."));
+                }
+            }
+            self.commit_sandbox(&json!(sid))
+        })();
+        crate::rights::PRIVATE_SAVE.with(|p| p.set(false));
+        let done = match attempt {
+            Ok(d) => d,
+            Err(e) => {
+                if let Ok(i) = self.sandbox_index(&sid) {
+                    let sb = self.sandboxes.remove(i);
+                    self.drop_overlay(sb.overlay);
+                }
+                return Err(e);
+            }
+        };
+        let mut op = json!({"op": if delete { "delete_subset" } else { "save_subset" }, "dimension": dname, "subset": name});
+        if !delete {
+            op["definition"] = definition.unwrap_or(Value::Null);
+        }
+        op["scope"] = json!("private");
+        let verb = if delete { "Deleted" } else { "Saved" };
+        let result = json!({"context": self.context(None, None)?, "changes": [op], "committed_version": done["version"],
+                            "note": format!("{verb} your private subset: only you see it.")});
+        if truthy(Some(&op_id)) {
+            self.direct_ops.insert(crate::write::op_key(&op_id), result.clone());
+        }
+        Ok(result)
+    }
+
+    /// api.py _private_names: the names a private subset's definition gives, checked as the
+    /// caller sees the model: an element, attribute or cube it may not see is unknown.
+    fn private_names(&self, di: usize, spec: &Value) -> Res<()> {
+        let dim = &self.meta.dimensions[di];
+        if let Some(h) = spec.get("hierarchy").and_then(Value::as_object) {
+            for k in ["below", "above"] {
+                if let Some(v) = h.get(k) {
+                    Self::resolve(dim, &crate::compile::py_str_pub(v))?;
+                }
+            }
+        }
+        if let Some(list) = spec.get("picklist").and_then(|p| p.get("elements")).and_then(Value::as_array) {
+            for e in list {
+                Self::resolve(dim, &crate::compile::py_str_pub(e))?;
+            }
+        }
+        let attrs: Vec<String> = dim.attributes.iter().map(|a| a.0.clone()).filter(|a| !dim.attr_gone(a) && !crate::rights::hides_attribute(&dim.name, a)).collect();
+        let mut named: Vec<String> = Vec::new();
+        if let Some(on) = spec.get("text").and_then(|t| t.get("on")) {
+            let on = crate::compile::py_str_pub(on);
+            if normalise(&on) != "name" {
+                named.push(on);
+            }
+        }
+        if let Some(w) = spec.get("where").and_then(Value::as_object) {
+            named.extend(w.keys().cloned());
+        }
+        if let Some(a) = spec.get("sort").and_then(|o| o.get("attribute")).filter(|a| !a.is_null()) {
+            named.push(crate::compile::py_str_pub(a));
+        }
+        for a in named {
+            if !attrs.iter().any(|x| normalise(x) == normalise(&a)) {
+                return Err(model_err(format!("Dimension '{}' has no attribute '{a}'.", dim.name),
+                                     if attrs.is_empty() { vec!["(no attributes)".into()] } else { attrs.clone() }, "Use one of its attributes (listed)."));
+            }
+        }
+        let seen: Vec<usize> = (0..self.meta.cubes.len()).filter(|&c| {
+            let x = &self.meta.cubes[c];
+            (x.kind == "model" || x.kind == "link") && !x.deleted && !crate::rights::hides_cube(&self.dim_names(c)) && crate::rights::reads_cube(&x.name, &self.dim_names(c))
+        }).collect();
+        for stage in [spec.get("data"), spec.get("sort")].into_iter().flatten() {
+            let Some(cube) = stage.get("cube") else { continue };
+            let cube = crate::compile::py_str_pub(cube);
+            let Some(&c) = seen.iter().find(|&&c| normalise(&self.meta.cubes[c].name) == normalise(&cube)) else {
+                return Err(model_err(format!("There is no cube '{cube}'."), seen.iter().map(|&c| self.meta.cubes[c].name.clone()).collect(), "Use one of the model's cubes."));
+            };
+            for (dn, en) in stage.get("cell").and_then(Value::as_object).into_iter().flatten() {
+                if let Some(p) = (0..self.meta.cubes[c].dims.len()).find(|&p| normalise(&self.dim(c, p).name) == normalise(dn)) {
+                    let d = self.dim(c, p);
+                    if !crate::rights::hides_dimension(&d.name) {
+                        Self::resolve(d, &crate::compile::py_str_pub(en))?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 // ----- 8a.3: rules and labels, on the model document ---------------------------------------------
 //
 // As niisa_ref/structure.py. A sandbox whose operations change the compiled model (rules, labels,
@@ -676,6 +1101,73 @@ impl<K: Key> Api<K> {
 // model's meta. Reads in the sandbox use them; commit makes them the base.
 
 pub(crate) const SUBSET_OPS: [&str; 2] = ["save_subset", "delete_subset"];
+pub(crate) const GRANT_OPS: [&str; 2] = ["save_grant", "delete_grant"];
+pub(crate) const RIGHTS_OPS: [&str; 2] = ["save_rights", "delete_rights"];
+/// rules.py compile_rights: a rights rule compiles as this rule of its cube.
+const RIGHTS_PREFIX: &str = "rule rights for all: [] = ";
+
+pub(crate) fn is_rights_op(op: &Value) -> bool {
+    op["op"].as_str().is_some_and(|o| RIGHTS_OPS.contains(&o))
+}
+
+/// structure.py slice_key: a rights rule's slice as names compare.
+fn slice_key(sl: &Value) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = sl.as_object().into_iter().flatten()
+        .map(|(k, v)| (normalise(k), normalise(&crate::compile::py_str_pub(v)))).collect();
+    out.sort();
+    out
+}
+
+/// structure.py rights_key: which cells of which cube a rights rule covers, for which role.
+pub(crate) fn rights_key(r: &Value) -> (String, String, Vec<(String, String)>) {
+    (normalise(&crate::compile::py_str_pub(&r["role"])), normalise(&crate::compile::py_str_pub(&r["cube"])), slice_key(&r["slice"]))
+}
+
+/// api.py _slice_text: a slice in a message, "Version: Actual, Entity: AU01".
+fn slice_text(sl: &Map<String, Value>) -> String {
+    sl.iter().map(|(k, v)| format!("{k}: {}", crate::compile::py_str_pub(v))).collect::<Vec<_>>().join(", ")
+}
+
+/// structure.py rights_entry: a rights rule as the document holds it, from a save_rights.
+fn rights_entry(op: &Value) -> Value {
+    let mut m = Map::new();
+    m.insert("role".into(), op["role"].clone());
+    m.insert("cube".into(), op["cube"].clone());
+    if op["slice"].as_object().is_some_and(|x| !x.is_empty()) {
+        m.insert("slice".into(), op["slice"].clone());
+    }
+    m.insert("rule".into(), op["rule"].clone());
+    if op["deciders"].as_array().is_some_and(|x| !x.is_empty()) {
+        m.insert("deciders".into(), op["deciders"].clone());
+    }
+    Value::Object(m)
+}
+
+pub(crate) fn is_grant_op(op: &Value) -> bool {
+    GRANT_OPS.contains(&op["op"].as_str().unwrap_or_default())
+}
+
+/// grants.py grant_target: what a grant (or grant operation) is on, normalised: ("element",
+/// name), ("subset", name) or ("dimension", "") for a right on the dimension itself (step 5a).
+pub(crate) fn grant_target(g: &Value) -> (&'static str, String) {
+    for k in ["element", "subset", "attribute"] {
+        if let Some(t) = g.get(k) {
+            return (k, normalise(&crate::compile::py_str_pub(t)));
+        }
+    }
+    ("dimension", String::new())
+}
+
+/// grants.py grant_on: puts what `from` is on (its element or subset; nothing for a right on the
+/// dimension itself) into `m`.
+pub(crate) fn put_grant_on(m: &mut Map<String, Value>, from: &Value) {
+    for k in ["element", "subset", "attribute"] {
+        if let Some(t) = from.get(k) {
+            m.insert(k.into(), t.clone());
+            return;
+        }
+    }
+}
 const RULE_OPS: [&str; 2] = ["save_rule", "delete_rule"];
 pub(crate) const ADD_OPS: [&str; 4] = ["add_dimension", "add_elements", "add_attribute", "add_cube"];
 
@@ -780,6 +1272,14 @@ pub(crate) fn op_key(op: &Value) -> Vec<String> {
     }
     if is_rule_op(op) {
         return vec!["rule".into(), s(&op["cube"]), normalise(&s(&op["rule"]))];
+    }
+    if is_grant_op(op) {
+        let (kind, name) = grant_target(op);
+        return vec!["grant".into(), normalise(&s(&op["dimension"])), normalise(&s(&op["role"])), kind.into(), name];
+    }
+    if is_rights_op(op) {
+        let (role, cube, sl) = rights_key(op);
+        return vec!["rights".into(), role, cube, sl.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(";")];
     }
     if op["op"] == "add_cube_dimension" || op["op"] == "remove_cube_dimension" {
         return vec!["cube_dimension".into(), normalise(&s(&op["cube"])), normalise(&s(&op["dimension"]))];
@@ -920,6 +1420,32 @@ pub(crate) fn op_label(op: &Value) -> Value {
     }
     if is_rule_op(op) {
         return json!({"cube": op["cube"], "rule": op["rule"]});
+    }
+    if is_rights_op(op) {
+        let mut m = Map::new();
+        m.insert("cube".into(), op["cube"].clone());
+        m.insert("rights".into(), op["role"].clone());
+        if op["slice"].as_object().is_some_and(|x| !x.is_empty()) {
+            m.insert("slice".into(), op["slice"].clone());
+        }
+        if op["op"] == "save_rights" {
+            m.insert("rule".into(), op["rule"].clone());
+        } else {
+            m.insert("deleted".into(), json!(true));
+        }
+        return Value::Object(m);
+    }
+    if is_grant_op(op) {
+        let mut m = Map::new();
+        m.insert("dimension".into(), op["dimension"].clone());
+        m.insert("grant".into(), op["role"].clone());
+        put_grant_on(&mut m, op);
+        if op["op"] == "save_grant" {
+            m.insert("right".into(), op["right"].clone());
+        } else {
+            m.insert("deleted".into(), json!(true));
+        }
+        return Value::Object(m);
     }
     if op["op"] == "add_cube_dimension" {
         return json!({"cube": op["cube"], "add": op["dimension"], "at": op["at"]});
@@ -1296,6 +1822,60 @@ pub(crate) fn apply_to_document(doc: &mut Value, op: &Value) -> Value {
     if kind == "restore_element" {
         restore_element(doc, op);
         return Value::Null;
+    }
+    if is_rights_op(op) {
+        let obj = doc.as_object_mut().unwrap();
+        if !obj.get("rights").is_some_and(|g| g.is_array()) {
+            obj.insert("rights".into(), json!([]));
+        }
+        let key = rights_key(op);
+        let rights = obj["rights"].as_array_mut().unwrap();
+        let at = rights.iter().position(|r| rights_key(r) == key);
+        let was = at.map_or(Value::Null, |i| rights[i].clone());
+        if kind == "delete_rights" {
+            if let Some(i) = at {
+                rights.remove(i);
+            }
+        } else {
+            match at {
+                Some(i) => rights[i] = rights_entry(op), // replaced where it was
+                None => rights.push(rights_entry(op)),
+            }
+        }
+        if rights.is_empty() {
+            obj.shift_remove("rights");
+        }
+        return was;
+    }
+    if is_grant_op(op) {
+        let dim = named(&mut doc["dimensions"], &op["dimension"]);
+        let obj = dim.as_object_mut().unwrap();
+        if !obj.get("grants").is_some_and(|g| g.is_array()) {
+            obj.insert("grants".into(), json!([]));
+        }
+        let (role, target) = (normalise(&crate::compile::py_str_pub(&op["role"])), grant_target(op));
+        let grants = obj["grants"].as_array_mut().unwrap();
+        let at = grants.iter().position(|g| grant_target(g) == target
+                                            && normalise(&crate::compile::py_str_pub(g.get("role").unwrap_or(&Value::Null))) == role);
+        let was = at.map_or(Value::Null, |i| grants[i].clone());
+        if kind == "delete_grant" {
+            if let Some(i) = at {
+                grants.remove(i);
+            }
+        } else {
+            let mut new = Map::new();
+            new.insert("role".into(), op["role"].clone());
+            put_grant_on(&mut new, op);
+            new.insert("right".into(), op["right"].clone());
+            match at {
+                Some(i) => grants[i] = Value::Object(new), // replaced where it was
+                None => grants.push(Value::Object(new)),
+            }
+        }
+        if grants.is_empty() {
+            obj.shift_remove("grants");
+        }
+        return was;
     }
     if is_subset_op(op) {
         let dim = named(&mut doc["dimensions"], &op["dimension"]);
@@ -1791,9 +2371,22 @@ fn delete_element(doc: &mut Value, op: &Value) -> Value {
         obj.insert("deleted_elements".into(), json!([]));
     }
     obj["deleted_elements"].as_array_mut().unwrap().push(json!(el));
+    // security step 1a: its grants go with it (a later element of its name must not take them)
+    let names_it = |g: &Value| g.get("element").is_some_and(|e| normalise(&crate::compile::py_str_pub(e)) == normalise(&el));
+    let mut gone = Vec::new();
+    if let Some(list) = obj.get_mut("grants").and_then(|g| g.as_array_mut()) {
+        gone = list.iter().filter(|g| names_it(g)).cloned().collect();
+        list.retain(|g| !names_it(g));
+        if list.is_empty() {
+            obj.shift_remove("grants");
+        }
+    }
     let mut was = json!({"parents": parents, "children": children, "metadata": metadata});
     if !tops.is_empty() {
         was["hierarchies"] = json!(tops);
+    }
+    if !gone.is_empty() {
+        was["grants"] = json!(gone);
     }
     was
 }
@@ -1836,6 +2429,19 @@ fn restore_element(doc: &mut Value, op: &Value) {
     }
     for p in op["parents"].as_array().cloned().unwrap_or_default() {
         let _ = attach(dim, p[0].as_str().unwrap_or_default(), &el, &p[1], p[2].as_str(), None);
+    }
+    for g in op["grants"].as_array().cloned().unwrap_or_default() {
+        // its grants back, unless one was given since for the same role
+        let obj = dim.as_object_mut().unwrap();
+        if !obj.get("grants").is_some_and(|g| g.is_array()) {
+            obj.insert("grants".into(), json!([]));
+        }
+        let have = obj["grants"].as_array_mut().unwrap();
+        let role = normalise(&crate::compile::py_str_pub(&g["role"]));
+        if !have.iter().any(|x| x.get("element").is_some_and(|e| normalise(&crate::compile::py_str_pub(e)) == normalise(&el))
+                             && normalise(&crate::compile::py_str_pub(x.get("role").unwrap_or(&Value::Null))) == role) {
+            have.push(g);
+        }
     }
 }
 
@@ -1891,7 +2497,7 @@ struct Followed<'m> {
 }
 
 enum Source<'m> {
-    Base(&'m crate::model::Dim, HashMap<String, u32>),
+    Base(&'m crate::model::Dim, Ids<'m>),
     Doc(HashMap<String, Vec<String>>),
     None,
 }
@@ -1901,8 +2507,52 @@ enum Source<'m> {
 /// any other operation that changes an outline the dimension is built from the document as the
 /// operations so far leave it, once, and followed from there. So a load's thousands of adds and
 /// moves cost a constant each, never a rebuild each.
+/// Dec 25: a base dimension's element ids by normalised name, as name_index gives them (the first
+/// id of each name, deleted elements too): an index made of every name, or, where no two
+/// elements share a name (model::Dim::distinct), the base's meta's own index of them (0.3 s
+/// saved each time at 1M elements). An id the meta gives is taken only when the element holds
+/// that name in the model too (a sandbox's labels can rename it in the meta); a name the meta
+/// does not find is looked for in an index made then. NIISA_FULL_NAMES=1 makes the index
+/// always; NIISA_CHECK_NAMES=1 makes it too and compares each answer.
+enum Ids<'m> {
+    Index(HashMap<String, u32>),
+    Meta(&'m crate::meta::DimMeta, std::cell::OnceCell<HashMap<String, u32>>, bool),
+}
+
+impl<'m> Ids<'m> {
+    fn of(dim: &'m crate::model::Dim, meta: Option<&'m crate::meta::Meta>) -> Ids<'m> {
+        let dm = meta.and_then(|m| m.dimensions.iter().find(|d| d.name == dim.name))
+            .filter(|dm| dim.distinct && dm.elements.len() == dim.names.len() && !std::env::var("NIISA_FULL_NAMES").is_ok_and(|v| v == "1"));
+        match dm {
+            Some(dm) => Ids::Meta(dm, std::cell::OnceCell::new(), std::env::var("NIISA_CHECK_NAMES").is_ok_and(|v| v == "1")),
+            None => Ids::Index(name_index(&dim.names)),
+        }
+    }
+
+    fn get(&self, key: &str, names: &[String]) -> Option<u32> {
+        match self {
+            Ids::Index(m) => m.get(key).copied(),
+            Ids::Meta(dm, index, check) => {
+                let found = dm.find_name(key).filter(|&e| normalise(&dm.elements[e as usize].name) == key).or_else(|| dm.deleted_elements.get(key).copied())
+                    .filter(|&e| names.get(e as usize).is_some_and(|n| *n == dm.elements[e as usize].name));
+                let index = || index.get_or_init(|| name_index(names)).get(key).copied();
+                match found {
+                    Some(e) => {
+                        if *check {
+                            assert_eq!(Some(e), index(), "NIISA_CHECK_NAMES: the meta finds '{key}' at another id than the index");
+                        }
+                        Some(e)
+                    }
+                    None => index(),
+                }
+            }
+        }
+    }
+}
+
 struct Outlines<'m> {
     base: &'m crate::model::Model,
+    meta: Option<&'m crate::meta::Meta>,
     base_ok: bool,
     document: Option<&'m Value>,
     ops: &'m [Value],
@@ -1913,8 +2563,8 @@ struct Outlines<'m> {
 }
 
 impl<'m> Outlines<'m> {
-    fn new(base: &'m crate::model::Model, document: Option<&'m Value>, ops: &'m [Value]) -> Self {
-        Outlines { base, base_ok: true, document, ops, doc: None, upto: 0, dims: HashMap::new(), stale: HashSet::new() }
+    fn new(base: &'m crate::model::Model, meta: Option<&'m crate::meta::Meta>, document: Option<&'m Value>, ops: &'m [Value]) -> Self {
+        Outlines { base, meta, base_ok: true, document, ops, doc: None, upto: 0, dims: HashMap::new(), stale: HashSet::new() }
     }
 
     fn followed(&mut self, dn: &str) -> Option<&mut Followed<'m>> {
@@ -1923,7 +2573,7 @@ impl<'m> Outlines<'m> {
                 return None;
             }
             let dim = self.base.dims.iter().find(|d| normalise(&d.name) == dn)?;
-            let ix = name_index(&dim.names);
+            let ix = Ids::of(dim, self.meta);
             self.dims.insert(dn.to_string(), Followed { source: Source::Base(dim, ix), added: HashMap::new(), removed: HashMap::new(), made: HashSet::new() });
         }
         self.dims.get_mut(dn)
@@ -1949,7 +2599,7 @@ impl<'m> Outlines<'m> {
         let gone = f.removed.get(&name).unwrap_or(&empty);
         // without copying: every child it had at the source taken away since
         let left = match &f.source {
-            Source::Base(dim, ix) => ix.get(&name).map(|&e| dim.children[e as usize].iter().any(|&(c, _)| !gone.contains(&normalise(&dim.names[c as usize])))),
+            Source::Base(dim, ix) => ix.get(&name, &dim.names).map(|e| dim.children[e as usize].iter().any(|&(c, _)| !gone.contains(&normalise(&dim.names[c as usize])))),
             Source::Doc(map) => map.get(&name).map(|k| k.iter().any(|c| !gone.contains(c))),
             Source::None => None,
         };
@@ -2197,7 +2847,8 @@ fn rename(doc: &mut Value, op: &Value) {
     // (renames::may_name); the others keep their texts.
     let check = crate::renames::check_rename_filter();
     let any = doc["cubes"].as_array().into_iter().flatten()
-        .any(|c| c["rules"].as_array().into_iter().flatten().any(|r| crate::renames::may_name(&rule_text(r), op)));
+        .any(|c| c["rules"].as_array().into_iter().flatten().any(|r| crate::renames::may_name(&rule_text(r), op)))
+        || doc["rights"].as_array().into_iter().flatten().any(|r| r["rule"].as_str().is_some_and(|t| crate::renames::may_name(t, op)));
     let texts: Vec<Vec<String>> = match (any || check).then(|| crate::compile::parse_model(doc)) {
         None => Vec::new(),
         Some(Ok(model)) => doc["cubes"].as_array().map(|cs| cs.iter().map(|c| {
@@ -2216,7 +2867,22 @@ fn rename(doc: &mut Value, op: &Value) {
         }).collect()).unwrap_or_default(),
         Some(Err(_)) => Vec::new(), // a document that does not compile keeps its rule texts
     };
+    // Security step 4a (structure.py rename_rights): a rights rule's text is an expression, renamed as a rule of its cube.
+    let rights: Vec<Option<String>> = match doc["rights"].as_array().filter(|rs| rs.iter().any(|r| r["rule"].as_str().is_some_and(|t| crate::renames::may_name(t, op))))
+        .map(|_| crate::compile::parse_model(doc)) {
+        Some(Ok(model)) => doc["rights"].as_array().unwrap().iter().map(|r| {
+            let (Some(t), Some(c)) = (r["rule"].as_str(), r["cube"].as_str()) else { return None };
+            let full = crate::compile::rename_rule(&model, &format!("{RIGHTS_PREFIX}{t}"), c, op);
+            Some(full.strip_prefix(RIGHTS_PREFIX).map_or_else(|| t.to_string(), String::from))
+        }).collect(),
+        _ => Vec::new(),
+    };
     crate::renames::rename_document(doc, op);
+    for (r, new) in doc.get_mut("rights").and_then(|v| v.as_array_mut()).into_iter().flatten().zip(rights) {
+        if let (Some(t), true) = (new, r.is_object()) {
+            r["rule"] = json!(t);
+        }
+    }
     if let Some(cubes) = doc["cubes"].as_array_mut() {
         for (c, new) in cubes.iter_mut().zip(texts) {
             if let Some(rules) = c.get_mut("rules").and_then(|r| r.as_array_mut()) {
@@ -2257,6 +2923,9 @@ pub(crate) fn undo_of(h: &Value) -> Option<Value> {
         }
         if let Some(t) = h["was"].get("hierarchies") {
             back["hierarchies"] = t.clone();
+        }
+        if let Some(g) = h["was"].get("grants") {
+            back["grants"] = g.clone(); // security step 1a: its grants come back with it
         }
         return Some(back);
     }
@@ -2302,6 +2971,45 @@ pub(crate) fn undo_of(h: &Value) -> Option<Value> {
     }
     if is_add_op(h) {
         return None; // kept until 8b can delete; revert empties their cells
+    }
+    if is_rights_op(h) {
+        if was.is_null() {
+            return (h["op"] == "save_rights").then(|| {
+                let mut m = Map::new();
+                m.insert("op".into(), json!("delete_rights"));
+                m.insert("role".into(), h["role"].clone());
+                m.insert("cube".into(), h["cube"].clone());
+                if h["slice"].as_object().is_some_and(|x| !x.is_empty()) {
+                    m.insert("slice".into(), h["slice"].clone());
+                }
+                Value::Object(m)
+            });
+        }
+        let mut m = Map::new();
+        m.insert("op".into(), json!("save_rights"));
+        for (k, v) in was.as_object().into_iter().flatten() {
+            m.insert(k.clone(), v.clone());
+        }
+        return Some(Value::Object(m));
+    }
+    if is_grant_op(h) {
+        if was.is_null() {
+            return (h["op"] == "save_grant").then(|| {
+                let mut m = Map::new();
+                for (k, v) in [("op", json!("delete_grant")), ("dimension", h["dimension"].clone()), ("role", h["role"].clone())] {
+                    m.insert(k.into(), v);
+                }
+                put_grant_on(&mut m, h);
+                Value::Object(m)
+            });
+        }
+        let mut m = Map::new();
+        for (k, v) in [("op", json!("save_grant")), ("dimension", h["dimension"].clone()), ("role", was["role"].clone())] {
+            m.insert(k.into(), v);
+        }
+        put_grant_on(&mut m, &was);
+        m.insert("right".into(), was["right"].clone());
+        return Some(Value::Object(m));
     }
     if is_subset_op(h) {
         return Some(if was.is_null() {
@@ -2518,14 +3226,26 @@ impl Move {
         let cubes = one_each(cubes, |i| normalise(&t.cube(&old.cubes[i].name)) != normalise(&old.cubes[i].name));
         let dim_to: Vec<Option<usize>> = old.dims.iter().map(|od| new.dims.iter().position(|n| normalise(&n.name) == normalise(&t.dimension(&od.name)))).collect();
         let dim_to = one_each(dim_to, |i| normalise(&t.dimension(&old.dims[i].name)) != normalise(&old.dims[i].name));
+        let (full, check) = (std::env::var("NIISA_FULL_MOVE").is_ok_and(|v| v == "1"), std::env::var("NIISA_CHECK_MOVE").is_ok_and(|v| v == "1"));
         let dims: Vec<Option<Vec<Option<u32>>>> = old.dims.iter().zip(&dim_to).map(|(od, to)| {
             let Some(nd) = to.map(|x| &new.dims[x]) else {
                 return Some(vec![None; od.names.len()]);
             };
+            // Dec 25 (1M-element changes): every old element under the same name at the same id,
+            // no name renamed and none shared by two elements of either dimension: each goes to
+            // its own id, found without an index of every name (0.2 s a time at 1M elements).
+            // NIISA_FULL_MOVE=1 maps by name always; NIISA_CHECK_MOVE=1 does both and compares.
+            let quick = !full && t.keeps_element_names() && od.distinct && nd.distinct && nd.names.len() >= od.names.len()
+                && od.names.iter().zip(&nd.names).all(|(a, b)| a == b);
+            if quick && !check {
+                return None;
+            }
             let by: std::collections::HashMap<String, u32> = nd.names.iter().enumerate().map(|(i, n)| (normalise(n), i as u32)).collect();
             let ids: Vec<Option<usize>> = od.names.iter().map(|n| by.get(&normalise(&t.element(&od.name, n))).map(|&x| x as usize)).collect();
             let ids: Vec<Option<u32>> = one_each(ids, |i| normalise(&t.element(&od.name, &od.names[i])) != normalise(&od.names[i])).into_iter().map(|x| x.map(|v| v as u32)).collect();
-            if ids.iter().enumerate().all(|(i, x)| *x == Some(i as u32)) { None } else { Some(ids) }
+            let same = ids.iter().enumerate().all(|(i, x)| *x == Some(i as u32));
+            assert!(!quick || same, "NIISA_CHECK_MOVE: dimension '{}' maps by name to other ids than its own", od.name);
+            if same { None } else { Some(ids) }
         }).collect();
         let shapes: Vec<Option<Shape>> = cubes.iter().enumerate().map(|(c, to)| to.and_then(|to| shape_of(old, new, &t, c, to))).collect();
         let same = dims.iter().all(|d| d.is_none()) && cubes.iter().enumerate().all(|(i, c)| *c == Some(i)) && old.cubes.len() <= new.cubes.len()
@@ -2767,10 +3487,22 @@ impl<K: Key> Api<K> {
     }
 
     /// The base's ledger: every dimension's elements and the cubes, in id order.
-    pub(crate) fn base_ledger(&self) -> Value {
+    pub(crate) fn base_ledger(&self) -> std::sync::Arc<Value> {
+        // NIISA_CHECK_BASE_PARSE=1 makes it again and compares the kept one.
+        let key = (self.engine.id, self.version);
+        let kept = self.compiled.ledger.lock().unwrap().as_ref().filter(|(k, _)| *k == key).map(|(_, l)| l.clone());
+        let check = std::env::var("NIISA_CHECK_BASE_PARSE").is_ok_and(|v| v == "1");
+        if let Some(l) = kept.as_ref().filter(|_| !check) {
+            return l.clone();
+        }
         let m = &self.engine.model;
-        json!({"dimensions": m.dims.iter().map(|d| json!({"name": d.name, "elements": d.names})).collect::<Vec<_>>(),
-               "cubes": m.cubes.iter().map(|c| c.name.clone()).collect::<Vec<_>>()})
+        let l = std::sync::Arc::new(json!({"dimensions": m.dims.iter().map(|d| json!({"name": d.name, "elements": d.names})).collect::<Vec<_>>(),
+                                           "cubes": m.cubes.iter().map(|c| c.name.clone()).collect::<Vec<_>>()}));
+        if let Some(k) = &kept {
+            assert_eq!(**k, *l, "NIISA_CHECK_BASE_PARSE: the kept ledger differs from the base's names");
+        }
+        *self.compiled.ledger.lock().unwrap() = Some((key, l.clone()));
+        l
     }
 
     /// Whether operations change the compiled model: rules, labels, additions, or a subset a rule targets.
@@ -2855,6 +3587,12 @@ impl<K: Key> Api<K> {
 
     /// compile_ops, with the engine's cubes (export_cubes) it built the runtime model from.
     pub(crate) fn compile_ops_export(&self, ops: &[Value]) -> Res<(crate::model::Model, crate::meta::Meta, Value, Value)> {
+        {
+            let mut ahead = self.compiled.ahead.lock().unwrap();
+            if ahead.as_ref().is_some_and(|(o, id, v, _)| o.as_slice() == ops && *id == self.engine.id && *v == self.version) {
+                return Ok(ahead.take().unwrap().3);
+            }
+        }
         let Some(source) = &self.source else { return Err(Self::no_document()) };
         let ledger = self.base_ledger();
         let renames = crate::renames::Renames::of(ops); // 8b.1: a rename keeps its id, so the ledger takes the new name
@@ -2862,14 +3600,39 @@ impl<K: Key> Api<K> {
         let doc = document_with(source, ops);
         phase("compile document_with", t);
         let t = std::time::Instant::now();
-        let model = std::sync::Arc::new(crate::compile::parse_model_with(&doc, Some(&renames.ledger(&ledger))).map_err(from_compile)?);
-        *self.compiled.last.lock().unwrap() = Some((ops.to_vec(), self.engine.id, model.clone()));
-        let model = &*model;
-        phase("compile parse", t);
-        let t = std::time::Instant::now();
+        let renamed;
+        let names = if renames.steps.is_empty() { &ledger } else { renamed = renames.ledger(&ledger); &renamed }; // Dec 25: no copy of 1M names when nothing is renamed
         let base = self.base_parsed(source, &ledger)?;
         let base = &*base;
         phase("compile parse base", t);
+        let t = std::time::Instant::now();
+        // Dec 25: an add under a total takes the dimensions from the base's compiled model
+        // (parse_model_from). NIISA_FULL_DIM_PATCH=1 parses them; NIISA_CHECK_DIM_PATCH=1 does
+        // both and compares.
+        let check = std::env::var("NIISA_CHECK_DIM_PATCH").is_ok_and(|v| v == "1");
+        let patched = (renames.steps.is_empty() && !std::env::var("NIISA_FULL_DIM_PATCH").is_ok_and(|v| v == "1"))
+            .then(|| crate::compile::parse_model_from(&doc, &ledger, source, base)).flatten();
+        if std::env::var("NIISA_DERIVE_LOG").is_ok() {
+            eprintln!("dimensions: {}", if patched.is_some() { "from the base" } else { "parsed" });
+        }
+        let model = match patched {
+            Some(Ok(m)) if check => {
+                let full = crate::compile::parse_model_with(&doc, Some(names)).map_err(from_compile)?;
+                assert_eq!(crate::compile::export_cubes(&m), crate::compile::export_cubes(&full), "NIISA_CHECK_DIM_PATCH: the cubes differ");
+                assert_eq!(crate::compile::export_model(&m), crate::compile::export_model(&full), "NIISA_CHECK_DIM_PATCH: the model differs");
+                assert_eq!(crate::compile::export_api(&m), crate::compile::export_api(&full), "NIISA_CHECK_DIM_PATCH: the api differs");
+                if let Some(d) = crate::compile::dims_differ(&m, &full) {
+                    panic!("NIISA_CHECK_DIM_PATCH: the dimensions differ: {d}");
+                }
+                m
+            }
+            Some(r) => r.map_err(from_compile)?,
+            None => crate::compile::parse_model_with(&doc, Some(names)).map_err(from_compile)?,
+        };
+        let model = std::sync::Arc::new(model);
+        *self.compiled.last.lock().unwrap() = Some((ops.to_vec(), self.engine.id, model.clone()));
+        let model = &*model;
+        phase("compile parse", t);
         let t = std::time::Instant::now();
         let mut types = crate::compile::ledger::retyped(ops);
         types.grown = self.grown(ops).iter().map(|op| (normalise(op["dimension"].as_str().unwrap_or_default()), normalise(op["under"].as_str().unwrap_or_default()))).collect();
@@ -2882,15 +3645,26 @@ impl<K: Key> Api<K> {
                                      changes, "Add new elements, totals, hierarchies, attributes, dimensions and cubes beside the existing ones. Moves, deletes, renames and type changes come with 8b."));
         }
         phase("compile changes", t);
+        // Dec 25: the runtime model (from the engine's cubes) and the meta are made side by side,
+        // from the same compiled model (0.6 s each at 1M elements).
+        let ((export, runtime), meta) = rayon::join(|| {
+            let t = std::time::Instant::now();
+            let export = crate::compile::export_cubes(model);
+            phase("compile export_cubes", t);
+            let t = std::time::Instant::now();
+            let runtime = crate::compile::runtime_model(model, &export);
+            phase("compile runtime_model", t);
+            (export, runtime)
+        }, || {
+            let t = std::time::Instant::now();
+            let meta = crate::compile::meta_of(model);
+            phase("compile meta_of", t);
+            meta
+        });
         let t = std::time::Instant::now();
-        let export = crate::compile::export_cubes(model);
-        phase("compile export_cubes", t);
-        let t = std::time::Instant::now();
-        let mut runtime = crate::compile::runtime_model(model, &export).map_err(internal_err)?;
-        phase("compile runtime_model", t);
-        let t = std::time::Instant::now();
+        let mut runtime = runtime.map_err(internal_err)?;
         runtime.renames = self.engine.model.renames.then(&renames);
-        let mut meta = crate::compile::meta_of(model).map_err(internal_err)?;
+        let mut meta = meta.map_err(internal_err)?;
         for (d, base) in meta.dimensions.iter_mut().zip(&self.meta.dimensions) {
             d.attr_aliases = base.attr_aliases.clone(); // aliases resolve from the committed attribute values, as in the base
         }
@@ -3083,8 +3857,32 @@ impl<K: Key> Api<K> {
         let mut brought_texts = 0;
         let old_model = &self.eng(old).model;
         // 8b: a delete's clears are worked out again each time, from the base and the other writes.
+        // Dec 26: the delete whose cells delete_element cleared through the write path first
+        // (Api::clear_then_delete) is checked as an empty delete: those clears (writes of no
+        // value at the element) are not the writes a delete must move or clear.
+        let flagged = self.compiled.cleared_for_delete.lock().unwrap().clone()
+            .filter(|(sid, _, _)| old.is_some_and(|o| self.sandboxes.iter().any(|s| s.overlay == o && &s.id == sid)));
+        let is_flagged = |op: &Value| flagged.as_ref().is_some_and(|(_, d, e)| op["op"] == "delete_element"
+            && normalise(op["dimension"].as_str().unwrap_or_default()) == *d && normalise(op["element"].as_str().unwrap_or_default()) == *e);
+        let checked_ops: Vec<Value> = ops.iter().filter(|op| !is_flagged(op)).cloned().collect();
+        let checked_writes = match &flagged {
+            Some((_, d, e)) => {
+                let model = &self.eng(old).model;
+                let at = model.dims.iter().position(|x| normalise(&x.name) == *d)
+                    .and_then(|di| self.eng(old).element_by_name(di, e).map(|el| (di, el as u32)));
+                let mut w = writes.clone();
+                if let Some((di, el)) = at {
+                    w.retain(|k, v| !(v.value.is_none() && model.cubes.get(k.0).is_some_and(|c| c.dims.iter().enumerate().any(|(p, &x)| x == di && k.1.get(p) == Some(&el)))));
+                }
+                Some(w)
+            }
+            None => None,
+        };
+        let check_writes = checked_writes.as_ref().unwrap_or(writes);
         let deleting = if rebuild_only() {
             writes.iter().any(|(_, w)| w.op_id == json!(crate::api::DELETED)) || ops.iter().any(|op| op["op"] == "delete_element" || op["op"] == "delete_attribute")
+        } else if flagged.is_some() {
+            self.deletes_cells(&checked_ops, old, check_writes)
         } else {
             let d = self.deletes_cells(ops, old, writes);
             if d && std::env::var("NIISA_DERIVE_LOG").is_ok_and(|v| v == "1") {
@@ -3258,7 +4056,8 @@ impl<K: Key> Api<K> {
             let (moved, dropped) = mv.writes(writes);
             (None, moved, dropped, mv)
         };
-        let define_doc = side.as_ref().and_then(|s| s.doc.clone());
+        // borrowed, not copied (Dec 29: a copy of the whole document on every change in a sandbox)
+        let define_doc = side.as_ref().and_then(|s| s.doc.as_ref());
         let define_rn = crate::renames::Renames::of(ops);
         let mut pools = self.copy_subsets();
         if let Some(s) = &side {
@@ -3266,15 +4065,16 @@ impl<K: Key> Api<K> {
                 pools.push(d.subsets.clone()); // a new dimension's subsets, as it compiled them
             }
         }
-        let mut doc = self.source.clone();
         let mut structure = Vec::new();
         let clean: Vec<Value> = ops.iter().map(without_was).collect();
-        let replaced = match doc.as_mut() {
-            Some(d) => apply_all(d, &clean),
+        // what each op replaced, from a copy of the source; no copy with no ops (Dec 29: a direct
+        // write's sandbox copied the whole document, 0.1 s of a one-cell write at 1M elements)
+        let replaced = match self.source.as_ref().filter(|_| !clean.is_empty()) {
+            Some(d) => apply_all(&mut d.clone(), &clean),
             None => vec![Value::Null; clean.len()],
         };
         for (mut op, was) in clean.into_iter().zip(replaced) {
-            op["was"] = if is_subset_op(&op) { self.apply_structure_in(&mut pools, &op, define_doc.as_ref(), &define_rn)? } else { was };
+            op["was"] = if is_subset_op(&op) { self.apply_structure_in(&mut pools, &op, define_doc, &define_rn)? } else { was };
             structure.push(op);
         }
         Ok(Built { side, subsets: pools, structure, writes: moved, dropped, mv, brought, brought_texts, summed })
@@ -3289,7 +4089,7 @@ impl<K: Key> Api<K> {
     /// Dec 6 (G4): a leaf where the operation stands in the sandbox's sequence (Outlines follows
     /// each dimension's children through the operations before it, at a constant cost for each).
     pub(crate) fn grown(&self, ops: &[Value]) -> Vec<Value> {
-        let mut outlines = Outlines::new(&self.engine.model, self.source.as_ref(), ops);
+        let mut outlines = Outlines::new(&self.engine.model, Some(self.base_meta()), self.source.as_ref(), ops);
         let mut out = Vec::new();
         for (i, op) in ops.iter().enumerate() {
             let cand = if op["op"] == "move_element" && op["to"].is_string() {
@@ -3882,7 +4682,8 @@ impl<K: Key> Api<K> {
     /// document with the base's ledger (8a.5: which rules changed).
     /// None when that engine has no document (an old base kept for a sandbox branched before a
     /// commit): such a sandbox takes the rebuild path.
-    fn engine_export(&self, overlay: Option<u32>) -> Option<Value> {
+    /// Dec 25: shared, not copied (the kept export was copied whole each change, 0.24 s at 1M elements).
+    fn engine_export(&self, overlay: Option<u32>) -> Option<std::sync::Arc<Value>> {
         let sb = overlay.and_then(|o| self.sandboxes.iter().find(|s| s.overlay == o));
         if sb.is_some_and(|s| s.base_version != self.version) {
             return None; // branched before a commit: its document predates the base's ledger
@@ -3895,7 +4696,7 @@ impl<K: Key> Api<K> {
             None => self.compiled.exports.lock().unwrap().get(&(None, self.version)).cloned(),
         };
         if let Some(v) = kept.as_ref().filter(|_| std::env::var_os("NIISA_CHECK_EXPORT").is_none()) {
-            return Some((**v).clone());
+            return Some(v.clone());
         }
         let doc = match side {
             Some(id) => self.sides[&id].doc.as_ref(),
@@ -3912,11 +4713,13 @@ impl<K: Key> Api<K> {
             assert_eq!(**v, export, "NIISA_CHECK_EXPORT: the kept export differs from the document's");
         }
         if side.is_none() {
+            let export = std::sync::Arc::new(export);
             let mut all = self.compiled.exports.lock().unwrap();
             all.retain(|k, _| k.1 == self.version);
-            all.insert((None, self.version), std::sync::Arc::new(export.clone()));
+            all.insert((None, self.version), export.clone());
+            return Some(export);
         }
-        Some(export)
+        Some(std::sync::Arc::new(export))
     }
 
     /// The incremental path (stage plan 8a.5): a sandbox's Side for a changed model from the
@@ -4705,13 +5508,13 @@ impl<K: Key> Api<K> {
         let kind = target_kind(&target);
         let valid: Vec<String> = match kind {
             "model" => vec!["description", "settings"],
-            "element" => vec!["description", "unit", "aliases", "type"],
+            "element" => vec!["description", "unit", "aliases", "type", "format"],
             "dimension" => vec!["description", "default", "display_alias", "closed_through"],
             "attribute" => vec!["description"],
-            _ => vec!["description", "default_type", "type_dimensions"],
+            _ => vec!["description", "default_type", "default_format", "type_dimensions"],
         }.into_iter().map(String::from).collect();
-        let given: Vec<(&str, &Value)> = ["description", "unit", "aliases", "settings", "default", "display_alias", "closed_through", "type", "default_type",
-                                          "type_dimensions"]
+        let given: Vec<(&str, &Value)> = ["description", "unit", "aliases", "settings", "default", "display_alias", "closed_through", "type", "format",
+                                          "default_type", "default_format", "type_dimensions"]
             .into_iter().filter_map(|k| arg(k).map(|v| (k, v))).collect();
         let round = arg("round");
         if let Some(r) = round.filter(|r| !r.is_boolean()) {
@@ -4742,7 +5545,9 @@ impl<K: Key> Api<K> {
             }
         }
         for (k, v) in &given {
-            if matches!(*k, "description" | "unit" | "default" | "display_alias" | "closed_through" | "type" | "default_type") && !v.is_string() {
+            if matches!(*k, "description" | "unit" | "default" | "display_alias" | "closed_through" | "type" | "format" | "default_type" | "default_format")
+                && !v.is_string()
+            {
                 return Err(api_err(format!("{k} must be text, not {}.", crate::write::py_repr(v)), vec![k.to_string()],
                                    format!(r#"Write {k} as a string; "" clears it."#)));
             }
@@ -4789,6 +5594,9 @@ impl<K: Key> Api<K> {
                 }
                 "type" | "default_type" => {
                     change.insert(k.into(), self.new_type(si, &target, k, v.as_str().unwrap_or_default())?);
+                }
+                "format" | "default_format" => {
+                    change.insert(k.into(), self.new_format(si, &target, v.as_str().unwrap_or_default())?);
                 }
                 "type_dimensions" => {
                     change.insert(k.into(), self.new_type_dimensions(si, &target, v)?);
@@ -5237,6 +6045,35 @@ impl<K: Key> Api<K> {
 
     /// An element's type that sets no cell's type: no cube lists its dimension in type_dimensions
     /// (Dec 5: set_metadata answered "set" and nothing changed). Names the cubes and the fix.
+    /// api.py _new_format: an element's format or a cube's default format (docs/display-formats.md),
+    /// checked; "" clears it. A format on a dimension no cube takes types and formats from would
+    /// show on no cell, so it is refused, naming the cubes that use the dimension.
+    fn new_format(&self, si: usize, target: &Value, text: &str) -> Res<Value> {
+        if text.is_empty() {
+            return Ok(Value::Null);
+        }
+        if let Some(problem) = crate::formats::format_problem(text) {
+            return Err(api_err(problem, crate::formats::options(), crate::formats::FORMAT_SUGGESTION));
+        }
+        let (Some(dname), Some(el)) = (target["dimension"].as_str(), target["element"].as_str()) else { return Ok(json!(text)) };
+        let meta: &crate::meta::Meta = self.sandbox_meta(si);
+        let di = meta.dimensions.iter().position(|d| normalise(&d.name) == normalise(dname) && !d.deleted).unwrap();
+        let cubes: Vec<&crate::meta::CubeMeta> = meta.cubes.iter().filter(|c| c.kind == "model" && !c.deleted && c.dims.contains(&di)).collect();
+        if cubes.iter().any(|c| c.type_dims.iter().any(|&p| c.dims[p] == di)) {
+            return Ok(json!(text));
+        }
+        let dname = &meta.dimensions[di].name;
+        if cubes.is_empty() {
+            return Err(api_err(format!("No cube uses '{dname}' yet, so a format on '{el}' would show on no cell."), vec!["type_dimensions".into()],
+                               format!("Set the format once a cube lists '{dname}' in its type_dimensions.")));
+        }
+        let names: Vec<String> = cubes.iter().map(|c| c.name.clone()).collect();
+        let quoted: Vec<String> = names.iter().map(|n| format!("'{n}'")).collect();
+        Err(api_err(format!("No cube takes formats from '{dname}': {} use{} it without listing it in type_dimensions, so a format on '{el}' would show on no cell.",
+                            quoted.join(", "), if cubes.len() == 1 { "s" } else { "" }),
+                    names, format!(r#"List it first: set_metadata with cube and type_dimensions, e.g. ["{dname}"]; or give the cube a default_format."#)))
+    }
+
     fn untyped_warning(&self, si: usize, op: &Value) -> Option<String> {
         let t = &op["target"];
         let (Some(dname), Some(el)) = (t["dimension"].as_str(), t["element"].as_str()) else { return None };
@@ -5937,6 +6774,254 @@ impl<K: Key> Api<K> {
     /// api.py delete_element (8b): refused while a rule, subset, link or the default names it,
     /// or when it is a hierarchy's top, the dimension's only element or a total's only child.
     /// Its cells are cleared in the sandbox and counted; it keeps its id, so a revert brings it back.
+    /// Dec 26 (option 1, the user Dec 25): a leaf that holds data is deleted in two steps, so the
+    /// delete need not rebuild the sandbox's engine from every cell (14 s at 1M elements): its
+    /// stored inputs and text cells are cleared through the write path (empty, not zero: only
+    /// what reads them is worked out again), then the element, now empty, is deleted as an
+    /// empty delete is. Only for a sandbox on the base's engine and current with it, a leaf, no
+    /// cube over the dimension with a rule that stets, and up to 10,000 cells. The cells cleared
+    /// with their values, or None (then the delete rebuilds, as before). NIISA_NO_FAST_DELETE=1
+    /// turns it off; NIISA_REBUILD=1 too.
+    fn clear_then_delete(&mut self, si: usize, dim: &str, elem: &str, op: &Value) -> Option<Vec<(crate::api::CellKey, Option<Value>)>> {
+        if rebuild_only() || std::env::var("NIISA_NO_FAST_DELETE").is_ok_and(|v| v == "1") {
+            return None;
+        }
+        let sb = &self.sandboxes[si];
+        if sb.side.is_some() || sb.base_version != self.version || !sb.structure.is_empty() || sb.work().brought.is_some() {
+            if std::env::var("NIISA_DERIVE_LOG").is_ok_and(|v| v == "1") {
+                eprintln!("derive: delete {dim}:{elem}: rebuilds, the sandbox has its own engine, structure changes or is behind the base");
+            }
+            return None;
+        }
+        let overlay = sb.overlay;
+        let model = &self.engine.model;
+        let say = |why: &str| if std::env::var("NIISA_DERIVE_LOG").is_ok_and(|v| v == "1") { eprintln!("derive: delete {dim}:{elem}: rebuilds, {why}") };
+        let Some(d) = model.dims.iter().position(|x| normalise(&x.name) == normalise(dim)) else { say("no such dimension"); return None };
+        let Some(e) = self.engine.element_by_name(d, elem).map(|e| e as u32) else { say("not found by name"); return None };
+        if !model.dims[d].is_leaf[e as usize] {
+            say("a total");
+            return None;
+        }
+        let over: Vec<usize> = (0..model.cubes.len()).filter(|&ci| model.cubes[ci].dims.contains(&d)).collect();
+        // An input companion's cells (inputs under rule cells that stet) are cleared by writing
+        // to its cube at the same cell, which the write path holds there; same dimensions only.
+        if over.iter().any(|&ci| model.cubes[ci].held_of.is_some_and(|p| model.cubes[p].dims != model.cubes[ci].dims)) {
+            return None;
+        }
+        let mut cells: Vec<(crate::api::CellKey, Option<Value>)> = Vec::new();
+        for &ci in &over {
+            let at: Vec<usize> = model.cubes[ci].dims.iter().enumerate().filter(|(_, &x)| x == d).map(|(p, _)| p).collect();
+            for &p in &at {
+                let keep: Vec<Vec<bool>> = model.cubes[ci].dims.iter().enumerate()
+                    .map(|(q, &x)| if q == p { (0..model.dims[x].n()).map(|i| i == e as usize).collect() } else { vec![true; model.dims[x].n()] }).collect();
+                for (c, _) in self.engine.cells_where(Some(overlay), ci, &keep).ok()? {
+                    // the leaf store holds the cells rules calculate too: inputs are the rest
+                    if model.cubes[ci].rules.is_empty() || model.winning(ci, &c, true).is_none() {
+                        cells.push(((ci, c), None));
+                    }
+                }
+            }
+            for (k, _) in self.text.cells(Some(overlay), ci) {
+                if at.iter().any(|&p| k.get(p) == Some(&e)) {
+                    cells.push(((ci, k), None));
+                }
+            }
+            if cells.len() > 10_000 {
+                if std::env::var("NIISA_DERIVE_LOG").is_ok_and(|v| v == "1") {
+                    eprintln!("derive: delete {dim}:{elem}: over 10,000 cells to clear");
+                }
+                return None;
+            }
+        }
+        cells.sort_by(|a, b| a.0.cmp(&b.0));
+        cells.dedup_by(|a, b| a.0 == b.0);
+        if cells.is_empty() {
+            if std::env::var("NIISA_DERIVE_LOG").is_ok_and(|v| v == "1") {
+                eprintln!("derive: delete {dim}:{elem}: no input to clear");
+            }
+            return None; // an empty delete takes the derive already
+        }
+        if self.planning {
+            // The plan pass changes nothing: the call runs whole, its clears and the delete then.
+            return Some(Vec::new());
+        }
+        // The delete compiled first, before any cell is cleared: a model that refuses it (a
+        // subset of another dimension reading the element, say) refuses it as before, with
+        // nothing changed. The delete then takes this compile (Compiled::ahead).
+        if !self.retirements(si, op).is_empty() {
+            if std::env::var("NIISA_DERIVE_LOG").is_ok_and(|v| v == "1") {
+                eprintln!("derive: delete {dim}:{elem}: rebuilds, a deleted element gives up its name");
+            }
+            return None;
+        }
+        let ops = vec![without_was(op)];
+        let log = std::env::var("NIISA_DERIVE_LOG").is_ok_and(|v| v == "1");
+        let compiled = match self.compile_ops_export(&ops) {
+            Ok(c) => c,
+            Err(e) => {
+                if log {
+                    eprintln!("derive: delete {dim}:{elem}: does not compile: {}", e.problem);
+                }
+                return None;
+            }
+        };
+        // Only when no rule is to be calculated again: a rule reading a total the element is
+        // under (an allocation, say) is worked out again by the derive one cell at a time, which
+        // on the user's sales model took 101 s where the rebuild takes 30 s (Dec 26). Judged
+        // from the compile just made, before any cell is cleared.
+        let Some(before) = self.engine_export(Some(overlay)) else {
+            if log {
+                eprintln!("derive: delete {dim}:{elem}: rebuilds, no export of the engine");
+            }
+            return None;
+        };
+        let n_dims = compiled.0.dims.len();
+        let dirty = dirty_rules(&before, &compiled.3, &compiled.0, &self.engine.model, true, &vec![false; compiled.0.cubes.len()], &vec![false; n_dims]);
+        if let Some((ci, ri)) = dirty.iter().enumerate().find_map(|(ci, d)| d.iter().position(|&x| x).map(|ri| (ci, ri))) {
+            if log {
+                eprintln!("derive: delete {dim}:{elem}: rebuilds, rule {}/{} would be calculated again", compiled.0.cubes[ci].name, compiled.0.cubes[ci].rules[ri].name);
+            }
+            return None;
+        }
+        *self.compiled.ahead.lock().unwrap() = Some((ops, self.engine.id, self.version, compiled));
+        // The values they had (to put back if the delete then fails), then the clears, a cube at a time.
+        let sid = self.sandboxes[si].id.clone();
+        for (k, v) in cells.iter_mut() {
+            *v = self.value(Some(overlay), k.0, &k.1).map(|x| crate::api::out(Some(x))).filter(|x| !x.is_null());
+        }
+        let mut by_cube: std::collections::BTreeMap<usize, Vec<Value>> = std::collections::BTreeMap::new();
+        for (k, _) in &cells {
+            let to = self.engine.model.cubes[k.0].held_of.unwrap_or(k.0);
+            by_cube.entry(to).or_default().push(json!({"cell": self.names(to, &k.1), "value": Value::Null}));
+        }
+        for (ci, list) in by_cube.into_iter().flat_map(|(ci, l)| l.chunks(1000).map(|c| (ci, c.to_vec())).collect::<Vec<_>>()) {
+            let args = json!({"sandbox": sid, "cube": self.meta.cubes[ci].name, "cells": list});
+            if let Err(e) = self.write_cells(args.as_object().unwrap()) {
+                if std::env::var("NIISA_DERIVE_LOG").is_ok_and(|v| v == "1") {
+                    eprintln!("derive: delete {dim}:{elem}: the clears were refused in {}: {}", self.meta.cubes[ci].name, e.problem);
+                }
+                self.unclear(si, &cells);
+                return None;
+            }
+        }
+        // Marked as a delete's clears (diff_sandbox, history and later replays read them so).
+        {
+            let held: Vec<Option<usize>> = self.engine.model.cubes.iter().map(|c| c.held_of).collect();
+            let w = &mut self.sandboxes[si].work_mut().writes;
+            for (k, _) in &cells {
+                for c in [Some(k.0), held[k.0]].into_iter().flatten() {
+                    if let Some(x) = w.get_mut(&(c, k.1.clone())) {
+                        x.op_id = json!(crate::api::DELETED);
+                    }
+                }
+            }
+        }
+        if std::env::var("NIISA_DERIVE_LOG").is_ok_and(|v| v == "1") {
+            eprintln!("derive: delete {dim}:{elem}: {} cells cleared through the write path first", cells.len());
+        }
+        *self.compiled.cleared_for_delete.lock().unwrap() = Some((sid, normalise(dim), normalise(elem)));
+        Some(cells)
+    }
+
+    /// clear_then_delete's clears taken back: each cell given the value it had.
+    fn unclear(&mut self, si: usize, cells: &[(crate::api::CellKey, Option<Value>)]) {
+        let sid = self.sandboxes[si].id.clone();
+        let mut by_cube: std::collections::BTreeMap<usize, Vec<Value>> = std::collections::BTreeMap::new();
+        for (k, v) in cells {
+            let to = self.engine.model.cubes[k.0].held_of.unwrap_or(k.0);
+            by_cube.entry(to).or_default().push(json!({"cell": self.names(to, &k.1), "value": v.clone().unwrap_or(Value::Null)}));
+        }
+        for (ci, list) in by_cube.into_iter().flat_map(|(ci, l)| l.chunks(1000).map(|c| (ci, c.to_vec())).collect::<Vec<_>>()) {
+            let args = json!({"sandbox": sid, "cube": self.meta.cubes[ci].name, "cells": list});
+            let _ = self.write_cells(args.as_object().unwrap());
+        }
+    }
+
+    /// Dec 26: whether a revert's put back (`ops`, with the old values `writes`) may bring its
+    /// structure back on the derive path with no values, the values then written through the
+    /// write path (Api::write_back), as delete_element's clears are (clear_then_delete): only
+    /// when the structure alone neither deletes nor grows cells and no rule is to be calculated
+    /// again. The put back's compile is kept for its replay (Compiled::ahead).
+    pub(crate) fn put_back_fast(&mut self, ops: &[Value], writes: &crate::api::Ordered<crate::api::Write>) -> bool {
+        let log = std::env::var("NIISA_DERIVE_LOG").is_ok_and(|v| v == "1");
+        let say = |why: &str| if log { eprintln!("derive: put back rebuilds, {why}") };
+        if rebuild_only() || std::env::var("NIISA_NO_FAST_DELETE").is_ok_and(|v| v == "1") || ops.is_empty() || writes.is_empty() {
+            return false;
+        }
+        if writes.len() > 10_000 {
+            say("over 10,000 values to put back");
+            return false;
+        }
+        let none = crate::api::Ordered::default();
+        if !self.needs_model(ops) || self.deletes_cells(ops, None, &none) || self.grows_cells(ops, None, &none)
+            || ops.iter().any(|op| crate::compile::ledger::retypes(op) || op["op"] == "remove_cube_dimension") {
+            say("the structure deletes, grows or retypes cells");
+            return false;
+        }
+        if self.engine.model.cubes.iter().any(|c| c.held_of.is_some_and(|p| self.engine.model.cubes[p].dims != c.dims)) {
+            say("a companion has other dimensions");
+            return false;
+        }
+        let compiled = match self.compile_ops_export(ops) {
+            Ok(c) => c,
+            Err(e) => {
+                say(&format!("it does not compile: {}", e.problem));
+                return false;
+            }
+        };
+        let Some(before) = self.engine_export(None) else {
+            say("no export of the engine");
+            return false;
+        };
+        let n_dims = compiled.0.dims.len();
+        let dirty = dirty_rules(&before, &compiled.3, &compiled.0, &self.engine.model, true, &vec![false; compiled.0.cubes.len()], &vec![false; n_dims]);
+        if let Some((ci, ri)) = dirty.iter().enumerate().find_map(|(ci, d)| d.iter().position(|&x| x).map(|ri| (ci, ri))) {
+            say(&format!("rule {}/{} would be calculated again", compiled.0.cubes[ci].name, compiled.0.cubes[ci].rules[ri].name));
+            return false;
+        }
+        *self.compiled.ahead.lock().unwrap() = Some((ops.to_vec(), self.engine.id, self.version, compiled));
+        true
+    }
+
+    /// put_back_fast's values written into sandbox `si` (keyed in its model), a cube at a time,
+    /// marked with the revert's `op_id` as the rebuild marks them.
+    pub(crate) fn write_back(&mut self, si: usize, values: &crate::api::Ordered<crate::api::Write>, op_id: &Value) -> Res<()> {
+        let sid = self.sandboxes[si].id.clone();
+        let meta = self.sandbox_meta(si);
+        let held: Vec<Option<usize>> = self.eng(Some(self.sandboxes[si].overlay)).model.cubes.iter().map(|c| c.held_of).collect();
+        let mut by_cube: std::collections::BTreeMap<usize, Vec<Value>> = std::collections::BTreeMap::new();
+        for (k, w) in values.iter() {
+            let to = held[k.0].unwrap_or(k.0);
+            by_cube.entry(to).or_default().push(json!({"cell": crate::write::names_in(meta, to, &k.1),
+                                                        "value": w.value.as_ref().map_or(Value::Null, |v| v.to_json())}));
+        }
+        let names: Vec<String> = meta.cubes.iter().map(|c| c.name.clone()).collect();
+        // written as a call into the sandbox is: its own model's names (Api::enter)
+        self.enter(&sid);
+        let mut done = Ok(());
+        for (ci, list) in by_cube.into_iter().flat_map(|(ci, l)| l.chunks(1000).map(|c| (ci, c.to_vec())).collect::<Vec<_>>()) {
+            let args = json!({"sandbox": sid, "cube": names[ci], "cells": list});
+            if let Err(e) = self.write_cells(args.as_object().unwrap()) {
+                done = Err(e);
+                break;
+            }
+        }
+        self.leave();
+        done?;
+        let w = &mut self.sandboxes[si].work_mut().writes;
+        for (k, _) in values.iter() {
+            for c in [Some(k.0), held[k.0]].into_iter().flatten() {
+                if let Some(x) = w.get_mut(&(c, k.1.clone())) {
+                    x.op_id = op_id.clone();
+                }
+            }
+        }
+        if std::env::var("NIISA_DERIVE_LOG").is_ok_and(|v| v == "1") {
+            eprintln!("derive: put back: {} values written through the write path", values.len());
+        }
+        Ok(())
+    }
+
     pub fn delete_element(&mut self, args: &Map<String, Value>) -> Res<Value> {
         let (si, op_id, replayed) = self.structure_sandbox(args)?;
         if let Some(r) = replayed {
@@ -5987,7 +7072,23 @@ impl<K: Key> Api<K> {
         let before = self.sandboxes[si].work_mut().writes.iter().filter(|(_, w)| w.op_id == json!(crate::api::DELETED)).count();
         let op = json!({"op": "delete_element", "dimension": dname, "element": el_name});
         let sid = self.sandboxes[si].id.clone();
-        let mut result = self.added(si, op, "", None, None)?;
+        let fast = self.clear_then_delete(si, &dname, &el_name, &op);
+        if self.planning && fast.is_some() {
+            return Err(deferred()); // no rebuild recorded: the call runs as it is, not planned
+        }
+        let res = self.added(si, op.clone(), "", None, None);
+        *self.compiled.cleared_for_delete.lock().unwrap() = None;
+        *self.compiled.ahead.lock().unwrap() = None;
+        let (mut result, fast_cleared) = match (res, fast) {
+            (Ok(r), Some(c)) => (r, Some(c)),
+            (Ok(r), None) => (r, None),
+            (Err(e), None) => return Err(e),
+            (Err(_), Some(c)) => {
+                // The clears put back, then the delete as before (the rebuild clears them).
+                self.unclear(si, &c);
+                (self.added(si, op, "", None, None)?, None)
+            }
+        };
         result["note"] = json!(format!("Deleted in sandbox {sid}: its cells are cleared and its children stay; reverting the commit brings it back; commit_sandbox makes it part of the model."));
         let meta: &crate::meta::Meta = match self.sandboxes[si].side { Some(sd) if self.entered != Some(sd) => &self.sides[&sd].meta, _ => &self.meta };
         let mut by_cube = Map::new();
@@ -5998,6 +7099,16 @@ impl<K: Key> Api<K> {
                 let c = meta.cubes[k.0].name.clone();
                 let was = by_cube.get(&c).and_then(|v| v.as_u64()).unwrap_or(0);
                 by_cube.insert(c, json!(was + 1));
+            }
+        }
+        if let Some(c) = &fast_cleared {
+            // Dec 26: cleared through the write path before the delete (Api::clear_then_delete).
+            n = before + c.len();
+            by_cube = Map::new();
+            for (k, _) in c {
+                let name = meta.cubes.get(k.0).map(|x| x.name.clone()).unwrap_or_default();
+                let was = by_cube.get(&name).and_then(|v| v.as_u64()).unwrap_or(0);
+                by_cube.insert(name, json!(was + 1));
             }
         }
         result["cells_cleared"] = json!(n - before);
@@ -6177,11 +7288,17 @@ impl<K: Key> Api<K> {
                     depends.push(format!("subset '{k}' of '{dname}'"));
                 }
             }
+            // security step 5a: a grant on the attribute
+            for g in d0["grants"].as_array().into_iter().flatten() {
+                if g.get("attribute").and_then(Value::as_str).is_some_and(|x| normalise(x) == normalise(&a)) {
+                    depends.push(format!("the grant of role '{}' on attribute '{a}'", crate::compile::py_str_pub(g.get("role").unwrap_or(&Value::Null))));
+                }
+            }
         }
         if !depends.is_empty() {
             let n = depends.len();
             return Err(structure_err(format!("{n} thing{} attribute '{a}' of '{dname}', so it cannot be deleted yet.", if n == 1 { " uses" } else { "s use" }), depends,
-                                     "Change or delete those first (save_rule, save_subset, set_metadata display_alias), then delete it."));
+                                     "Change or delete those first (save_rule, save_subset, set_metadata display_alias, save_grant), then delete it."));
         }
         let before = self.sandboxes[si].work_mut().writes.iter().filter(|(_, w)| w.op_id == json!(crate::api::DELETED)).count();
         let op = json!({"op": "delete_attribute", "dimension": dname, "attribute": a});
@@ -6274,31 +7391,42 @@ impl<K: Key> Api<K> {
         if is_closed {
             out.push(format!("the closed_through of '{dname}'"));
         }
-        if let Ok(model) = crate::compile::parse_model(&doc) {
-            for c in doc["cubes"].as_array().into_iter().flatten() {
-                let cname = c["name"].as_str().unwrap_or_default();
-                for r in c["rules"].as_array().into_iter().flatten() {
+        // Dec 25: the model is parsed only when some rule's text can name the element
+        // (renames::may_name, as rename does; 2 s at 1M elements), and only the dimension's
+        // subsets are rewritten (a rename of an element changes no link), not a copy of the whole
+        // document. NIISA_CHECK_RENAME_FILTER=1 parses, rewrites every rule and compares.
+        let check = crate::renames::check_rename_filter();
+        let rules: Vec<(&str, &Value)> = doc["cubes"].as_array().into_iter().flatten()
+            .flat_map(|c| c["rules"].as_array().into_iter().flatten().map(move |r| (c["name"].as_str().unwrap_or_default(), r))).collect();
+        if check || rules.iter().any(|(_, r)| crate::renames::may_name(&rule_text(r), &probe)) {
+            if let Ok(model) = crate::compile::parse_model(&doc) {
+                for (cname, r) in &rules {
                     let t = rule_text(r);
                     if crate::compile::rename_rule(&model, &t, cname, &probe) != t {
+                        assert!(crate::renames::may_name(&t, &probe), "NIISA_CHECK_RENAME_FILTER: rule '{}' names '{el}' but the filter passed over it", rule_name(r).unwrap_or_default());
                         out.push(format!("rule '{}' of cube '{cname}'", rule_name(r).unwrap_or_default()));
                     }
                 }
             }
         }
-        let mut after = doc.clone();
-        crate::renames::rename_document(&mut after, &probe);
-        let find = |d: &Value| d["dimensions"].as_array().and_then(|ds| ds.iter().find(|x| normalise(x["name"].as_str().unwrap_or_default()) == normalise(dname))).cloned().unwrap_or(Value::Null);
-        let (d0, d1) = (find(&doc), find(&after));
-        for (k, v) in d0["subsets"].as_object().into_iter().flatten() {
-            if d1["subsets"].get(k) != Some(v) {
-                out.push(format!("subset '{k}' of '{dname}'"));
+        let dim = doc["dimensions"].as_array().and_then(|ds| ds.iter().find(|x| normalise(x["name"].as_str().unwrap_or_default()) == normalise(dname)));
+        if let Some(d) = dim {
+            let own = d["name"].as_str().unwrap_or_default();
+            for (k, v) in d["subsets"].as_object().into_iter().flatten() {
+                if crate::renames::subset(v, own, &probe) != *v {
+                    out.push(format!("subset '{k}' of '{dname}'"));
+                }
             }
         }
-        let empty = vec![];
-        for (l0, l1) in doc["links"].as_array().unwrap_or(&empty).iter().zip(after["links"].as_array().unwrap_or(&empty)) {
-            if l0 != l1 {
-                out.push(format!("link '{}'", crate::compile::py_str_pub(&l0["name"])));
-            }
+        if check {
+            // The way before: the whole document renamed, its subsets and links compared.
+            let mut after = doc.clone();
+            crate::renames::rename_document(&mut after, &probe);
+            let find = |d: &Value| d["dimensions"].as_array().and_then(|ds| ds.iter().find(|x| normalise(x["name"].as_str().unwrap_or_default()) == normalise(dname))).cloned().unwrap_or(Value::Null);
+            let (d0, d1) = (find(&doc), find(&after));
+            let subsets: Vec<String> = d0["subsets"].as_object().into_iter().flatten().filter(|(k, v)| d1["subsets"].get(*k) != Some(*v)).map(|(k, _)| format!("subset '{k}' of '{dname}'")).collect();
+            assert!(out.iter().filter(|o| o.starts_with("subset ")).eq(subsets.iter()), "NIISA_CHECK_RENAME_FILTER: names_it's subsets differ");
+            assert_eq!(doc["links"], after["links"], "NIISA_CHECK_RENAME_FILTER: renaming an element changed a link");
         }
         out
     }
@@ -6595,12 +7723,19 @@ impl<K: Key> Api<K> {
         let sid = self.sandboxes[si].id.clone();
         // the sandbox's elements before (api.py: its dimension), and the rule-area report's leaf
         // under which elements go, which becomes a total (new elements cover nothing before)
-        let (before, dname, grown) = {
+        // Dec 25 (1M-element adds): where the new dimension's first ids hold exactly the names
+        // the elements before had (the ledger keeps them, as a rule) and no element after them is
+        // deleted, only those after can be new; one of them is not when a deleted element among
+        // the first holds its name (two live elements never share one). Otherwise, and with
+        // NIISA_FULL_NAMES=1, every name is compared, as before (1M names hashed twice);
+        // NIISA_CHECK_NAMES=1 does both and compares.
+        let (full, check) = (std::env::var("NIISA_FULL_NAMES").is_ok_and(|v| v == "1"), std::env::var("NIISA_CHECK_NAMES").is_ok_and(|v| v == "1"));
+        let (names_before, dname, grown) = {
             let meta = self.sandbox_meta(si);
             let dm = &meta.dimensions[di];
-            let before: HashSet<String> = dm.elements.iter().map(|e| normalise(&e.name)).collect();
+            let names: Vec<String> = dm.elements.iter().map(|e| e.name.clone()).collect();
             let under = op.get("under").and_then(|u| u.as_str()).and_then(|u| dm.find(u)).filter(|&u| dm.is_leaf(u));
-            (before, dm.name.clone(), under.map(|u| dm.elements[u as usize].name.clone()))
+            (names, dm.name.clone(), under.map(|u| dm.elements[u as usize].name.clone()))
         };
         let areas_before = match &grown {
             Some(u) => self.rule_areas(si, &dname, std::slice::from_ref(u)),
@@ -6608,8 +7743,23 @@ impl<K: Key> Api<K> {
         };
         self.restructure(si, &mut op)?;
         let side = self.sandboxes[si].side.expect("additions give a sandbox its own model");
-        let added: Vec<String> = self.sides[&side].meta.dimensions[di].elements.iter().filter(|e| !before.contains(&normalise(&e.name)))
-            .map(|e| e.name.clone()).collect();
+        let nd = &self.sides[&side].meta.dimensions[di];
+        let had = names_before.len();
+        let by_name = || -> Vec<String> {
+            let before: HashSet<String> = names_before.iter().map(|n| normalise(n)).collect();
+            nd.elements.iter().filter(|e| !before.contains(&normalise(&e.name))).map(|e| e.name.clone()).collect()
+        };
+        let quick = !full && nd.elements.len() >= had && nd.elements.iter().zip(&names_before).all(|(e, n)| e.name == *n)
+            && nd.elements[had..].iter().all(|e| !e.deleted);
+        let added: Vec<String> = if quick {
+            nd.elements[had..].iter().filter(|e| !nd.deleted_elements.get(&normalise(&e.name)).is_some_and(|&k| (k as usize) < had))
+                .map(|e| e.name.clone()).collect()
+        } else {
+            by_name()
+        };
+        if quick && check {
+            assert_eq!(added, by_name(), "NIISA_CHECK_NAMES: the elements added differ from those found by name");
+        }
         let mut result = json!({"context": self.context(None, Some(&sid))?, "changes": [op],
                             "note": format!("Added in sandbox {sid}: reads and writes in this sandbox see them; new elements list last in definition order. commit_sandbox makes it part of the model."),
                             "added": added.clone()});
@@ -6953,12 +8103,12 @@ fn dimension_ops(have: &Value, want: &Value, cur: &Value, tgt: &Value) -> Vec<Va
         d.adding(alone, Value::Null, Value::Null, Value::Null);
     }
     let mut ops = d.ops;
-    // labels of existing elements: description and unit set, aliases only added
+    // labels of existing elements: description, unit and format set, aliases only added
     for e in cur_els {
         let en = e["name"].as_str().unwrap_or_default();
         let (old, now) = (doc_meta(have, en), doc_meta(want, en));
         let mut change = Map::new();
-        for k in ["description", "unit"] {
+        for k in ["description", "unit", "format"] {
             if now[k] != old[k] {
                 change.insert(k.into(), now[k].clone());
             }
@@ -6998,6 +8148,46 @@ fn dimension_ops(have: &Value, want: &Value, cur: &Value, tgt: &Value) -> Vec<Va
 
 /// The structure operations that turn model document `have` into `want`, as far as additions
 /// and label changes can: `cur` and `tgt` are their compiled exports (export_api).
+/// structure.py _grant_ops (security step 1a): the grants a dimension gains, changes and loses.
+fn grant_ops(dim: &Value, have: &Value, want: &Value) -> Vec<Value> {
+    fn keyed(grants: &Value) -> Vec<((String, &'static str, String), &Value)> {
+        let mut out: Vec<((String, &'static str, String), &Value)> = Vec::new();
+        for g in grants.as_array().into_iter().flatten() {
+            let (Some(role), true) = (g.get("role").and_then(Value::as_str), !(g.get("element").is_some() && g.get("subset").is_some())) else { continue };
+            let (kind, name) = grant_target(g);
+            let key = (normalise(role), kind, name);
+            if !out.iter().any(|(k, _)| *k == key) {
+                out.push((key, g));
+            }
+        }
+        out
+    }
+    let (old, new) = (keyed(have), keyed(want));
+    let mut ops = Vec::new();
+    for (k, g) in &old {
+        if !new.iter().any(|(n, _)| n == k) {
+            let mut m = Map::new();
+            for (f, v) in [("op", json!("delete_grant")), ("dimension", dim.clone()), ("role", g["role"].clone())] {
+                m.insert(f.into(), v);
+            }
+            put_grant_on(&mut m, g);
+            ops.push(Value::Object(m));
+        }
+    }
+    for (k, g) in &new {
+        if old.iter().find(|(o, _)| o == k).is_none_or(|(_, o)| o.get("right") != g.get("right")) {
+            let mut m = Map::new();
+            for (f, v) in [("op", json!("save_grant")), ("dimension", dim.clone()), ("role", json!(join_ws(g["role"].as_str().unwrap_or_default())))] {
+                m.insert(f.into(), v);
+            }
+            put_grant_on(&mut m, g);
+            m.insert("right".into(), g.get("right").cloned().unwrap_or(Value::Null));
+            ops.push(Value::Object(m));
+        }
+    }
+    ops
+}
+
 pub(crate) fn document_ops(have: &Value, want: &Value, cur: &Value, tgt: &Value) -> Vec<Value> {
     let mut ops = Vec::new();
     let mut change = Map::new();
@@ -7016,6 +8206,7 @@ pub(crate) fn document_ops(have: &Value, want: &Value, cur: &Value, tgt: &Value)
             Some(h) => {
                 if let (Some(c), Some(t)) = (find_named(&cur_dims, &key), find_named(&tgt_dims, &key)) {
                     ops.extend(dimension_ops(h, d, c, t));
+                    ops.extend(grant_ops(&c["name"], &h["grants"], &d["grants"]));
                 }
             }
         }
@@ -7030,10 +8221,62 @@ pub(crate) fn document_ops(have: &Value, want: &Value, cur: &Value, tgt: &Value)
         if c["description"] != h["description"] {
             ops.push(json!({"op": "set_metadata", "target": {"cube": name}, "set": {"description": c["description"]}}));
         }
+        if c["default_format"] != h["default_format"] {
+            ops.push(json!({"op": "set_metadata", "target": {"cube": name}, "set": {"default_format": c["default_format"]}}));
+        }
         let or_empty = |v: &Value| if falsy(v) { json!([]) } else { v.clone() };
         let (hr, wr) = (or_empty(&h["rules"]), or_empty(&c["rules"]));
         if let (Some(hr), Some(wr)) = (hr.as_array(), wr.as_array()) {
             ops.extend(rule_ops(name.as_str().unwrap_or_default(), hr, wr));
+        }
+    }
+    ops.extend(rights_ops(&have["rights"], &want["rights"]));
+    ops
+}
+
+/// structure.py _rights_ops: the rights rules a document gains, changes and loses.
+fn rights_ops(have: &Value, want: &Value) -> Vec<Value> {
+    let keyed = |v: &Value| -> Vec<((String, String, Vec<(String, String)>), Value)> {
+        let mut out: Vec<((String, String, Vec<(String, String)>), Value)> = Vec::new();
+        for r in v.as_array().into_iter().flatten() {
+            if r.is_object() && r["role"].is_string() && r["cube"].is_string() {
+                let k = rights_key(r);
+                if !out.iter().any(|x| x.0 == k) {
+                    out.push((k, r.clone()));
+                }
+            }
+        }
+        out
+    };
+    let (old, new) = (keyed(have), keyed(want));
+    let mut ops = Vec::new();
+    let with_slice = |m: &mut Map<String, Value>, r: &Value| {
+        if r["slice"].as_object().is_some_and(|x| !x.is_empty()) {
+            m.insert("slice".into(), r["slice"].clone());
+        }
+    };
+    for (k, r) in &old {
+        if !new.iter().any(|x| &x.0 == k) {
+            let mut m = Map::new();
+            m.insert("op".into(), json!("delete_rights"));
+            m.insert("role".into(), r["role"].clone());
+            m.insert("cube".into(), r["cube"].clone());
+            with_slice(&mut m, r);
+            ops.push(Value::Object(m));
+        }
+    }
+    for (k, r) in &new {
+        if old.iter().find(|x| &x.0 == k).is_none_or(|x| &x.1 != r) {
+            let mut m = Map::new();
+            m.insert("op".into(), json!("save_rights"));
+            m.insert("role".into(), json!(join_ws(r["role"].as_str().unwrap_or_default())));
+            m.insert("cube".into(), r["cube"].clone());
+            with_slice(&mut m, r);
+            m.insert("rule".into(), r.get("rule").cloned().unwrap_or(Value::Null));
+            if r["deciders"].as_array().is_some_and(|x| !x.is_empty()) {
+                m.insert("deciders".into(), r["deciders"].clone());
+            }
+            ops.push(Value::Object(m));
         }
     }
     ops
@@ -7713,15 +8956,56 @@ pub(crate) fn name_problem(what: &str, owner: &str, name: &str) -> Option<(Strin
 }
 
 /// Refuse the first name `new` has that `old` does not and the naming rules refuse.
+///
+/// Dec 25 (1M-element changes): an element that holds exactly the name its id held in the same
+/// dimension of `old` is one `old` has, so it is passed by one comparison; any other name is put
+/// to the naming rules first, and only a refused one is looked for among `old`'s names (the
+/// index of every name took 1 s at 1M elements). The same name is refused as before: the first,
+/// in model_names order, that `old` does not have and the rules refuse. NIISA_FULL_NAMES=1 checks
+/// the old way, by an index of every name.
 pub(crate) fn check_new_names(old: &crate::meta::Meta, new: &crate::meta::Meta) -> Res<()> {
-    let had: std::collections::HashSet<(&str, String, String)> = model_names(old).into_iter().map(|(w, o, n)| (w, normalise(&o), normalise(&n))).collect();
-    for (what, owner, name) in model_names(new) {
-        if had.contains(&(what, normalise(&owner), normalise(&name))) {
-            continue;
+    let index = || -> std::collections::HashSet<(&str, String, String)> {
+        model_names(old).into_iter().map(|(w, o, n)| (w, normalise(&o), normalise(&n))).collect()
+    };
+    if std::env::var("NIISA_FULL_NAMES").is_ok_and(|v| v == "1") {
+        let had = index();
+        for (what, owner, name) in model_names(new) {
+            if had.contains(&(what, normalise(&owner), normalise(&name))) {
+                continue;
+            }
+            if let Some((problem, fix)) = name_problem(what, &owner, &name) {
+                return Err(structure_err(problem, vec![], fix));
+            }
         }
-        if let Some((problem, fix)) = name_problem(what, &owner, &name) {
-            return Err(structure_err(problem, vec![], fix));
+        return Ok(());
+    }
+    let had = std::cell::OnceCell::new();
+    let check = |what: &'static str, owner: &str, name: &str| -> Res<()> {
+        let Some((problem, fix)) = name_problem(what, owner, name) else { return Ok(()) };
+        if had.get_or_init(index).contains(&(what, normalise(owner), normalise(name))) {
+            return Ok(());
         }
+        Err(structure_err(problem, vec![], fix))
+    };
+    // model_names' order and filters, without copying the names
+    for (di, d) in new.dimensions.iter().enumerate().filter(|(_, d)| !d.deleted && !normalise(&d.name).starts_with("#_")) {
+        check("dimension", "", &d.name)?;
+        for (h, _) in &d.hierarchies {
+            check("hierarchy", &d.name, h)?;
+        }
+        let was = old.dimensions.get(di).filter(|od| od.name == d.name && !od.deleted);
+        for (i, e) in d.elements.iter().enumerate().filter(|(_, e)| !e.deleted) {
+            if was.and_then(|od| od.elements.get(i)).is_some_and(|oe| !oe.deleted && oe.name == e.name) {
+                continue;
+            }
+            check("element", &d.name, &e.name)?;
+        }
+        for a in d.attributes.iter().filter(|a| !d.attr_gone(&a.0)) {
+            check("attribute", &d.name, &a.0)?;
+        }
+    }
+    for c in new.cubes.iter().filter(|c| (c.kind == "model" || c.kind == "link") && !c.deleted) {
+        check("cube", "", &c.name)?;
     }
     Ok(())
 }

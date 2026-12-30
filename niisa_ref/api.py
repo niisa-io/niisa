@@ -21,8 +21,11 @@ Stage 1 limits, stated in responses where they apply:
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 import copy
 import itertools
+import math
+import os
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -31,6 +34,9 @@ from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 from . import dimload
 from .errors import DataError, ModelError, NiisaError, StructureError, closest
+from .grants import (PRINCIPAL, VIEWER, cell_level, cube_levels, first_seen, hides_attribute, hides_cube, hides_dimension, limited, reads_cube, resolve_seen, seen_names,
+                     seen_outline, seen_parents, sees)
+from .formats import DEFAULT_LOCALE, FORMAT_OPTIONS, FORMAT_SUGGESTION, LOCALES, display, display_date, format_problem
 from .evaluator import DECIMAL_CONTEXT, Evaluator, rule_condition
 from .incremental import IncrementalEngine
 from .model import MIN_STORE_SCALE, STORE_DIGITS, Coord, Cube, Dimension, Model, NumericType, attribute_cube_name, outline_dimension, default_name, input_cube_name, is_system_name, normalise, SYSTEM_PREFIX, parse_weight, weight_text
@@ -38,7 +44,8 @@ from .ledger import ledger_of_model, moved_elements, structure_changes
 from .renames import Renames, Translate, renames_of
 from .structure import (ADD_OPS, LOAD_RUN, METADATA_FIELDS, SUBSET_OPS, added_names, apply_all, apply_to_document, changes_model, document_ops, document_with,
                         export_differences, without_null_labels, new_names, op_key, op_label, outline_depth, outline_name, removed_object, retyped, retypes, rule_name, target_kind, undo_of)
-from .subsets import WHERE_OPS, Subset, define_subset, find_subset, members, parse_where, subset_kind, where_filter
+from .subsets import (WHERE_OPS, Subset, define_subset, find_subset, members, parse_where, private_key, subset_kind, subset_label,
+                      where_filter)
 
 CellKey = Tuple[str, Coord]  # (cube name, coordinate)
 SPREAD_METHODS = ["proportional", "equal", "repeat", "last_pattern"]
@@ -357,7 +364,7 @@ def _closed_notes(cube, ids_by_pos: Mapping[int, Sequence[int]], base) -> List[s
     notes = []
     for p, d in enumerate(cube.dims):
         mark = d.closed_mark()
-        if mark is None:
+        if mark is None or not sees(d, d.closed_through):
             continue
         ids = ids_by_pos.get(p, [base[p]] if base is not None else [])
         later, earlier = set(), False
@@ -368,10 +375,10 @@ def _closed_notes(cube, ids_by_pos: Mapping[int, Sequence[int]], base) -> List[s
                 else:
                     earlier = True
         if earlier and later:
-            first = sorted(later)
+            first = [x for x in sorted(later) if sees(d, x)]  # security step 1c: only names the caller can read
             names = ", ".join(d.elements[x].name for x in first[:3]) + (", ..." if len(first) > 3 else "")
-            notes.append(f"{d.name} is closed through {d.elements[d.closed_through].name}: this read also covers later elements ({names}), "
-                         "whose data may be partial or missing.")
+            notes.append(f"{d.name} is closed through {d.elements[d.closed_through].name}: this read also covers later elements"
+                         + (f" ({names})" if first else "") + ", whose data may be partial or missing.")
     return notes
 
 
@@ -425,13 +432,153 @@ def _spreads_same(result: dict) -> dict:
     return out
 
 
+def _op_key(op_id) -> str:
+    """write.rs op_key: the key an op_id's answer is kept under, the caller's own (security review)."""
+    p = PRINCIPAL.get()
+    return f"{p.lower()}\x1f{op_id}" if p is not None else op_id
+
+
+_PRIVATE_SAVE: ContextVar[bool] = ContextVar("private_save", default=False)  # step 5d: _save_private's own key
+UNREAD_SUGGESTION = "Your roles do not give read on it. Ask a model admin to change the grants."
+RULE_HIDDEN = "Calculated by a rule that reads cells, or names elements, attributes or cubes, you cannot read; its text is not shown."
+TRACE_HIDDEN = "The trace passes through cells you cannot read, so it is not shown."
+
+
+def _rule_hidden(cube, rule) -> bool:
+    """Whether a rule's text names an element the caller cannot see (a reference to one, or a
+    target that covers one), an attribute hidden from it, or reads a cube it may not read (step
+    5c). Always False for a caller no grant limits."""
+    if VIEWER.get() is None:
+        return False
+    if any(not sees(r.cube.dims[p], e) for r in rule.refs if r.cube is not None for p, e in r.overrides.items()):
+        return True
+    if any(r.cube is not None and r.cube is not cube and not reads_cube(r.cube) for r in rule.refs):
+        return True
+    if any(r.attr_of is not None and hides_attribute(*r.attr_of) for r in rule.refs):
+        return True
+    return any(not sees(cube.dims[p], e) for p, ids in rule.target_sets.items() for e in ids)
+
+
+def subset_hidden(model, dim, s) -> bool:
+    """Whether a subset's definition reads something the caller may not read (step 5c): an
+    element it cannot see, a hidden attribute, a cube it may not read, or for a data stage or a
+    sort by value any cell it reads. Such a subset is not there for the caller: its members
+    would tell what it cannot read ("Salary over 100,000")."""
+    if VIEWER.get() is None or s.standard:
+        return False
+    if s.hierarchy is not None and any(e is not None and not sees(dim, e) for e in (s.hierarchy[1], s.hierarchy[6])):
+        return True
+    if s.picklist is not None and any(not sees(dim, e) for e in s.picklist[0]):
+        return True
+    attrs = list(dim.attribute_defs)
+    named = ([s.text[1]] if s.text is not None and s.text[1] is not None else []) + [t[0] for t in (s.where or [])] \
+        + ([s.sort[2]] if s.sort is not None and s.sort[2] is not None else [])
+    if any(hides_attribute(dim.name, attrs[a]) for a in named):
+        return True
+    cells = ([s.data[:2]] if s.data is not None else []) + ([s.sort[3]] if s.sort is not None and s.sort[3] is not None else [])
+    return any(_cells_hidden(model, dim, name, coord) for name, coord in cells)
+
+
+def _cells_hidden(model, dim, cube_name: str, coord) -> bool:
+    """Whether the caller may not read some cell a data stage reads: the cube at `coord`, the
+    subset's dimension open (-1), at each of its live elements."""
+    c = next((x for n, x in model.cubes.items() if normalise(n) == normalise(cube_name)), None)
+    if c is None or hides_cube(c) or not reads_cube(c):
+        return True
+    if any(e >= 0 and not sees(c.dims[p], e) for p, e in enumerate(coord)):
+        return True
+    levels = cube_levels(c.dims, c.name)
+    if levels is None:
+        return False
+    pos, at = list(coord).index(-1), list(coord)
+    for e in dim.live():
+        at[pos] = e.id
+        if cell_level(levels, at) < 1:
+            return True
+    return False
+
+
+RIGHT_NAMES = ("none", "read", "write")
+
+
+def _rights_rule_text(model, r) -> Tuple[str, str]:
+    """A rights rule as a refusal names it: whose and on which cube, and ": its text" unless the
+    text names an element the caller cannot see (step 3)."""
+    cube = model.cubes[r.cube]
+    who = f"role '{r.role}' on cube '{cube.name}'" + (f" ({_slice_text(r.slice_names)})" if r.slice_names else "")
+    return who, ("" if _rule_hidden(cube, r.rule) else f": {r.text}")
+
+
+def _slice_text(sl: Mapping) -> str:
+    """A rights rule's slice in a message: "Version: Actual, Entity: AU01"."""
+    return ", ".join(f"{k}: {v}" for k, v in sl.items())
+
+
+def _coord_hidden(cube, coord) -> bool:
+    """Whether a cell holds an element the caller cannot see, or is one it may not read."""
+    if any(not sees(d, e) for d, e in zip(cube.dims, coord)):
+        return True
+    levels = cube_levels(cube.dims, cube.name)
+    return levels is not None and cell_level(levels, coord) == 0
+
+
+def _private_hidden(op) -> bool:
+    """rights.rs private_hidden: whether a structure change is to another principal's private
+    subset (security review): counted, never shown."""
+    from .subsets import PRIVATE_PREFIX
+    me, subset = PRINCIPAL.get(), op.get("subset") if isinstance(op, dict) else None
+    if me is None or not isinstance(subset, str):
+        return False
+    key = normalise(subset)
+    return key.startswith(normalise(PRIVATE_PREFIX)) and not key.startswith(normalise(private_key(me, "")))
+
+
+def _label_hidden(model, label) -> bool:
+    """Whether a structure change, or its label, names an element of a dimension the caller is
+    limited in and cannot see."""
+    d = model.dimensions.get(label.get("dimension")) if isinstance(label, dict) and isinstance(label.get("dimension"), str) else None
+    if d is None or not limited(d):
+        return False
+
+    def names(v):
+        if isinstance(v, str):
+            yield v
+        elif isinstance(v, (list, tuple)):
+            for x in v:
+                yield from names(x)
+        elif isinstance(v, dict):
+            for x in v.values():
+                yield from names(x)
+    return any(d.has(n) and not sees(d, d.resolve(n).id) for k, v in label.items() if k not in ("dimension", "op") for n in names(v))
+
+
+def _names_hidden(hidden, obj) -> bool:
+    """Whether any {"cube", "cell"} object inside obj names a cell hidden(cube, cell) says is hidden."""
+    if isinstance(obj, dict):
+        if "cell" in obj and isinstance(obj.get("cell"), dict) and hidden(obj.get("cube"), obj["cell"]):
+            return True
+        return any(_names_hidden(hidden, v) for v in obj.values())
+    if isinstance(obj, list):
+        return any(_names_hidden(hidden, v) for v in obj)
+    return False
+
+
+class _NoAccess:
+    """A cell the caller may not read (security step 2): it shows as {"access": "none"}."""
+
+
+NO_ACCESS = _NoAccess()
+
+
 def _out(value) -> object:
+    if value is NO_ACCESS:
+        return {"access": "none"}
     return str(value) if isinstance(value, Decimal) else value
 
 
 def _number(value) -> bool:
-    """A numeric cell value (Decimal or float), as opposed to text or empty."""
-    return value is not None and not isinstance(value, str)
+    """A numeric cell value (Decimal or float), as opposed to text, empty or no access."""
+    return value is not None and value is not NO_ACCESS and not isinstance(value, str)
 
 
 def _size(value) -> object:
@@ -705,6 +852,77 @@ class _Move:
         return {**p, "shares": shares}
 
 
+def _rights_levels(cube, depends: List[int], sizes: List[int], level) -> bytearray:
+    """Security step 4d: a rights rule's level at every combination of the elements of the
+    positions it varies over (mixed radix, the last position fastest). The rule is worked out at
+    leaves only (deleted ones left out); a total takes the lowest level of its children of
+    non-zero weight, worked up from the leaves one position at a time."""
+    dims = [cube.dims[p] for p in depends]
+    stride = _strides(sizes)
+    leaves = _leaf_lists(dims)
+    levels = bytearray([2]) * math.prod(sizes)
+    coord = [0] * len(cube.dims)
+    for combo in itertools.product(*leaves):
+        for p, e in zip(depends, combo):
+            coord[p] = e
+        levels[sum(e * s for e, s in zip(combo, stride))] = level(coord)
+    _totals_pass(dims, sizes, stride, leaves, levels)
+    return levels
+
+
+LOG_CHANGES = 64  # changes kept per cube
+LOG_CELLS = 10_000  # cells listed per change, past which it is "too many"
+
+
+def _strides(sizes: List[int]) -> List[int]:
+    stride = [1] * len(sizes)
+    for j in range(len(sizes) - 2, -1, -1):
+        stride[j] = stride[j + 1] * sizes[j + 1]
+    return stride
+
+
+def _leaf_lists(dims) -> List[List[int]]:
+    return [[e.id for e in d.elements if not e.children and not e.deleted] for d in dims]
+
+
+def _totals_pass(dims, sizes: List[int], stride: List[int], leaves: List[List[int]], levels: bytearray) -> None:
+    """Each total's level: the lowest of its children of non-zero weight, one position at a time
+    (leaves at the positions after it, anything at those before)."""
+    _totals_pass_in(dims, stride, leaves, [range(s) for s in sizes], levels)
+
+
+def _totals_pass_in(dims, stride: List[int], leaves, elements, levels: bytearray) -> None:
+    """_totals_pass over some elements only: per position, `leaves` (leaves) and `elements` (the
+    totals worked out, and anything their combinations take at the positions before)."""
+    n = len(dims)
+    for j, d in enumerate(dims):
+        wanted = set(elements[j])
+        order, seen = [], set()  # the totals, children before their parents
+        for start in range(len(d.elements)):
+            stack = [(start, False)]
+            while stack:
+                e, done = stack.pop()
+                if done:
+                    if d.elements[e].children and e in wanted:
+                        order.append(e)
+                    continue
+                if e in seen:
+                    continue
+                seen.add(e)
+                stack.append((e, True))
+                stack.extend((c, False) for c, _ in d.elements[e].children)
+        pos = [i for i in range(n) if i != j]
+        others = [elements[i] if i < j else leaves[i] for i in pos]
+        for combo in itertools.product(*others):
+            base = sum(e * stride[i] for e, i in zip(combo, pos))
+            for e in order:
+                m = 2
+                for c, w in d.elements[e].children:
+                    if w != 0 and not d.elements[c].deleted:
+                        m = min(m, levels[base + c * stride[j]])
+                levels[base + e * stride[j]] = m
+
+
 class Api:
     def __init__(self, model: Model, data: Mapping[str, Mapping[Coord, Decimal]]) -> None:
         self.model = model
@@ -765,7 +983,9 @@ class Api:
     # ----- helpers ------------------------------------------------------------------------
     @staticmethod
     def _default(dim: Dimension) -> Optional[str]:
-        return default_name(dim)
+        from .grants import sees  # security step 1c: a default the caller cannot see is no default
+        name = default_name(dim)
+        return name if name is None or sees(dim, dim.resolve(name).id) else None
 
     def _coord(self, cube: Cube, cell: Mapping[str, str]) -> Coord:
         if not isinstance(cell, Mapping):
@@ -777,9 +997,9 @@ class Api:
             name = given.get(i) or self._default(dim)
             if name is None:
                 raise ApiError(f"No element given for dimension '{dim.name}', which has no single top element.",
-                               [e.name for e in dim.live()],
+                               [e.name for e in dim.live() if sees(dim, e.id)],
                                f'Add "{dim.name}": "<element>" to the cell.')
-            ids.append(dim.resolve(name).id)
+            ids.append(resolve_seen(dim, name).id)
         return tuple(ids)
 
     def _model(self, sandbox: Optional[str] = None) -> Model:
@@ -789,9 +1009,15 @@ class Api:
 
     def _cube(self, name: str, sandbox: Optional[str] = None) -> Cube:
         model = self._model(sandbox)
-        cube = model.cube(name)
-        if cube.kind == "input" or cube.deleted:  # internal (4b.2c): its inputs are read and written through cube.of; 8b: deleted
-            raise ModelError(f"There is no cube '{name}'.", _cube_names(model), "Use one of the model's cubes.")
+        try:
+            cube = model.cube(name)
+        except ModelError:
+            if VIEWER.get() is None:
+                raise
+            cube = None
+        # internal (4b.2c): its inputs are read and written through cube.of; 8b: deleted; step 5a: hidden
+        if cube is None or cube.kind == "input" or cube.deleted or hides_cube(cube):
+            raise ModelError(f"There is no cube '{name}'.", _seen_cube_names(model), "Use one of the model's cubes.")
         return cube
 
     def _sandbox(self, sandbox_id: str) -> _Sandbox:
@@ -827,6 +1053,31 @@ class Api:
     def _subsets(self, sandbox: Optional[str]) -> Dict[str, Dict[str, Subset]]:
         """Each dimension's subsets as the base or a sandbox sees them."""
         return self.subsets if not sandbox else self._sandbox(sandbox).subsets
+
+    def _seen_subsets(self, sandbox: Optional[str]) -> Dict[str, Dict[str, Subset]]:
+        """_subsets as the caller sees them: less those whose definitions read what it may not read
+        (step 5c), and less other principals' private subsets, its own under the names it gave
+        them, before a shared subset of that name (step 5d)."""
+        pools = self._subsets(sandbox)
+        principal = PRINCIPAL.get()
+        if VIEWER.get() is None and principal is None:
+            return pools
+        model = self._model(sandbox)
+        out: Dict[str, Dict[str, Subset]] = {}
+        for d, pool in pools.items():
+            view: Dict[str, Subset] = {}
+            mine: Dict[str, Subset] = {}
+            for k, s in pool.items():
+                if principal is not None and s.scope == "private" and s.owner is not None:
+                    if normalise(s.owner) == normalise(principal):
+                        mine[subset_label(s)] = s
+                    continue
+                if d in model.dimensions and subset_hidden(model, model.dimensions[d], s):
+                    continue
+                view[k] = s
+            taken = {normalise(m) for m in mine}
+            out[d] = {**{k: s for k, s in view.items() if normalise(k) not in taken}, **mine}
+        return out
 
     def _copy_subsets(self, model: Optional[Model] = None) -> Dict[str, Dict[str, Subset]]:
         """The base's subset pools, and those of dimensions `model` adds (as it compiled them)."""
@@ -1218,9 +1469,9 @@ class Api:
     def _dimension(self, name: object, sandbox: Optional[str] = None) -> Dimension:
         model = self._model(sandbox)
         for dname, dim in model.dimensions.items():
-            if normalise(dname) == normalise(str(name)) and not dim.deleted:
+            if normalise(dname) == normalise(str(name)) and not dim.deleted and not hides_dimension(dname):
                 return dim
-        names = [n for n, d in model.dimensions.items() if not d.deleted]
+        names = [n for n, d in model.dimensions.items() if not d.deleted and not hides_dimension(n)]
         raise ApiError(f"There is no dimension '{name}'.", closest(str(name), names) or names,
                        "Use one of the model's dimensions; describe_model lists them.")
 
@@ -1254,17 +1505,55 @@ class Api:
 
     @staticmethod
     def _unit(cube: Cube, coord: Coord) -> Optional[str]:
-        for dim, e in zip(cube.dims, coord):
-            if dim.elements[e].unit:
-                return dim.elements[e].unit
+        # display formats (docs/display-formats.md): a cell's unit comes through the cube's
+        # type_dimensions, in their order, as its type and format do; units elsewhere are not used
+        for pos in cube.type_dimensions:
+            unit = cube.dims[pos].elements[coord[pos]].unit
+            if unit:
+                return unit
         return None
 
-    def _cell_out(self, cube: Cube, coord: Coord, value) -> dict:
+    def _cell_out(self, cube: Cube, coord: Coord, value, locale: Optional[str] = None) -> dict:
         out = {"cell": cube.names(coord), "value": _out(value), "type": str(cube.cell_type(coord))}
         unit = self._unit(cube, coord)
         if unit:
             out["unit"] = unit
+        text = None if locale is None else self._display(cube, coord, value, locale)
+        if text is not None:
+            out["text"] = text
         return out
+
+    @staticmethod
+    def _display(cube: Cube, coord: Coord, value, locale: str) -> Optional[str]:
+        """A cell's value as its format shows it in a locale (docs/display-formats.md, build step 2):
+        a number through the cell's format (or its type's default), a date attribute's value in the
+        locale's form; None for other text and for an empty cell."""
+        if value is None or value is NO_ACCESS:
+            return None
+        if isinstance(value, str):
+            if cube.kind == "attribute" and cube.attribute_kind(coord[1]) == "date":
+                return display_date(value, locale)
+            return None
+        t = cube.cell_type(coord)
+        return display(value, cube.cell_format(coord), None if t.kind == "float" else t.scale, locale)
+
+    @staticmethod
+    def _locale(formatted: object, locale: object) -> Optional[str]:
+        """The locale a read shows values in (formatted: true), or None for raw values only."""
+        if formatted is not None and not isinstance(formatted, bool):
+            raise ApiError(f"formatted must be true or false, not {formatted!r}.", ["true", "false"],
+                           "Pass formatted: true to get each value's display text too.")
+        if locale is not None and not formatted:
+            raise ApiError("locale goes with formatted: true.", ["formatted"],
+                           "Pass formatted: true with locale, or leave locale out.")
+        if not formatted:
+            return None
+        if locale is None:
+            return DEFAULT_LOCALE
+        if locale not in LOCALES:
+            raise ApiError(f"Locale {locale!r} is not one niisa shows.", list(LOCALES),
+                           "Use one of the locales listed, or leave locale out for en-US.")
+        return locale  # type: ignore[return-value]
 
     def _base_inputs(self) -> Dict[str, Dict[Coord, Decimal]]:
         return self.base.input_cells()
@@ -1277,12 +1566,14 @@ class Api:
     # ----- 1. describe_model --------------------------------------------------------------
     def describe_model(self, sandbox: Optional[str] = None, document: bool = False, cube: Optional[str] = None,
                        dimension: Optional[str] = None) -> dict:
-        subsets = self._subsets(sandbox)
+        subsets = self._seen_subsets(sandbox)
         model = self._model(sandbox)
         if document and (cube or dimension):
             raise ApiError("describe_model gives the document, or one cube or dimension, not both.", ["document", "cube", "dimension"],
                            "Call it with document: true for the whole document, or with cube or dimension for that part.")
         if document:
+            if VIEWER.get() is not None:  # security step 3: every element and grant
+                raise ApiError("The whole model document is for model admins: it holds every element and grant.", None, "Call describe_model without document for the summary, or ask a model admin.")
             if self.document is None:
                 raise self._no_document()
             if sandbox:
@@ -1297,63 +1588,91 @@ class Api:
         limit = DIMENSION_OUTLINE_LIMIT if only_dim else OUTLINE_LIMIT
         dims = []
         for d in model.dimensions.values():
-            if (only_dim and d is not only_dim) or (only_cube and d not in only_cube.dims) or d.deleted:
+            if (only_dim and d is not only_dim) or (only_cube and d not in only_cube.dims) or d.deleted or hides_dimension(d.name):
                 continue
             entry = d.summary()
+            live = d.live()
+            if limited(d):  # security step 1c: only what the caller can read, and counts of only that
+                live = [e for e in live if sees(d, e.id)]
+                entry["elements"] = len(live)
+                entry["leaves"] = sum(1 for x in d.leaf_ids if sees(d, x))
+                entry["hierarchies"] = {h: d.elements[r].name for h, r in d.hierarchies.items() if sees(d, r)}
+                entry.pop("roots", None)
+                roots = sum(1 for e in live if not e.is_leaf and not seen_parents(d, e.id))  # readable tops
+                if roots > len(entry["hierarchies"]):
+                    entry["roots"] = roots
+                entry = {k: entry[k] for k in ("name", "description", "elements", "leaves", "hierarchies", "roots", "depth") if k in entry}
             entry["default"] = self._default(d)
-            if d.display_alias:
+            if d.display_alias and not hides_attribute(d.name, d.display_alias):
                 entry["display_alias"] = d.display_alias
-            if d.closed_through is not None:
+            if d.closed_through is not None and sees(d, d.closed_through):
                 entry["closed_through"] = d.elements[d.closed_through].name
             tops = _tops(d)
             if not tops:
-                entry["elements_list"] = [e.name for e in d.live()[:limit]]
-            elif len(d.live()) <= limit:
+                entry["elements_list"] = [e.name for e in live[:limit]]
+            elif len(live) <= limit:
                 # The whole structure, so an agent needs no search_elements call to find names or weights.
-                entry["outline"] = {h: _outline(d, root) for h, root in tops.items()}
+                entry["outline"] = _seen_outlines(d, tops) if limited(d) else {h: _outline(d, root) for h, root in tops.items()}
                 placed = {e for root in tops.values() for e in _descendants(d, root)}
-                standalone = [e.name for e in d.live() if e.id not in placed]
+                standalone = [e.name for e in live if e.id not in placed]
                 if standalone:
                     entry["standalone"] = standalone
-            if d.live_attributes():
+            if [n for n in d.live_attributes() if not hides_attribute(d.name, n)]:
                 entry["attributes"] = [{"name": n, "kind": k, **({"type": str(t)} if k == "numeric" else {}),
                                         **({"description": d.attr_descriptions[n]} if n in d.attr_descriptions else {})}
-                                       for n, (k, t) in d.attribute_defs.items() if normalise(n) not in d.attr_deleted]
+                                       for n, (k, t) in d.attribute_defs.items() if normalise(n) not in d.attr_deleted and not hides_attribute(d.name, n)]
                 entry["attribute_cube"] = attribute_cube_name(d.name)
             own = [s for s in subsets.get(d.name, d.subsets).values() if not s.standard]
             if own:
-                entry["subsets"] = [{"name": s.name, **({"description": s.description} if s.description else {}),
+                entry["subsets"] = [{"name": subset_label(s) if PRINCIPAL.get() is not None else s.name, **({"description": s.description} if s.description else {}),
                                      **({"scope": s.scope} if s.scope != "shared" else {}),
                                      **({"owner": s.owner} if s.owner is not None else {}),
                                      **subset_kind(s)} for s in own]
             dims.append(entry)
         cubes = []
         for c in model.cubes.values():
-            if (only_cube and c is not only_cube) or (only_dim and only_dim not in c.dims) or c.kind == "input" or c.deleted:
+            if (only_cube and c is not only_cube) or (only_dim and only_dim not in c.dims) or c.kind == "input" or c.deleted or hides_cube(c):
                 continue
             typed = [
-                {"element": e.name, "dimension": c.dims[p].name, "type": str(e.numeric_type), **({"unit": e.unit} if e.unit else {})}
-                for p in c.type_dimensions for e in c.dims[p].elements if (e.numeric_type is not None or e.unit) and not e.deleted
+                {"element": e.name, "dimension": c.dims[p].name, "type": str(e.numeric_type), **({"unit": e.unit} if e.unit else {}),
+                 **({"format": e.format} if e.format else {})}
+                for p in c.type_dimensions for e in c.dims[p].elements
+                if (e.numeric_type is not None or e.unit or e.format) and not e.deleted and sees(c.dims[p], e.id)
             ]
+            # display formats: a dimension of the cube whose formats it does not use (not in its type_dimensions)
+            unused = [d.name for p, d in enumerate(c.dims) if p not in c.type_dimensions
+                      and any(e.format and not e.deleted for e in d.elements)]
+            units_unused = [d.name for p, d in enumerate(c.dims) if p not in c.type_dimensions
+                            and any(e.unit and not e.deleted for e in d.elements)]
             link = getattr(model, "links", {}).get(c.name) if c.kind == "link" else None
             cubes.append({"name": c.name, "kind": c.kind, **({"of": c.of} if c.of else {}),
                           # 4b.5: what the link reads, as declared
                           **({"link": {"pins": dict(link.pins), "map": {k: {"dimension": v.dimension, "attribute": v.attribute}
                                                                        for k, v in link.map.items()}}} if link else {}),
                           "description": c.description, "dimensions": [d.name for d in c.shown_dims()],
-                          "rules": [r.text for r in c.rules],
-                          **({"rule_descriptions": descriptions} if (descriptions := {r.name: r.description for r in c.rules if r.description}) else {}),
+                          "rules": [r.text for r in c.rules if not _rule_hidden(c, r)],
+                          **({"rules_you_cannot_read": n} if (n := sum(1 for r in c.rules if _rule_hidden(c, r))) else {}),
+                          **({"rule_descriptions": descriptions} if (descriptions := {r.name: r.description for r in c.rules
+                                                                                      if r.description and not _rule_hidden(c, r)}) else {}),
                           "typed_elements": typed[:30],
-                          "default_type": str(c.default_type)})
+                          "default_type": str(c.default_type),
+                          **({"default_format": c.default_format} if c.default_format else {}),
+                          **({"formats_not_used": unused} if unused else {}),
+                          **({"units_not_used": units_unused} if units_unused else {})})
         result = {
             "context": self._context(None, sandbox),
             "model": model.name,
             "description": model.description,
             "settings": dict(model.settings),
             **({"closed_through": closed} if (closed := {d.name: d.elements[d.closed_through].name for d in model.dimensions.values()
-                                                         if d.closed_through is not None and not d.deleted}) else {}),
+                                                         if d.closed_through is not None and not d.deleted
+                                                         and not hides_dimension(d.name) and sees(d, d.closed_through)}) else {}),
             "dimensions": dims,
             "cubes": cubes,
+            **({"rights": [{"role": r.role, "cube": r.cube, **({"slice": dict(r.slice_names)} if r.slice_names else {}), "rule": r.text,
+                            **({"deciders": list(r.deciders)} if r.deciders else {}),
+                            "varies_over": [model.cubes[r.cube].dims[p].name for p in r.depends]} for r in model.rights_rules]}
+               if model.rights_rules and not cube and not dimension and VIEWER.get() is None else {}),
             "open_sandboxes": self._open_sandboxes(),
         }
         if cube or dimension:
@@ -1389,21 +1708,22 @@ class Api:
         limit = max(1, min(int(limit), 100))
         if sandbox:
             self._sandbox(sandbox)
-        model, pools = self._model(sandbox), self._subsets(sandbox)
+        model, pools = self._model(sandbox), self._seen_subsets(sandbox)
         if dimension:
             key = " ".join(dimension.split()).lower()
-            dims = [d for n, d in model.dimensions.items() if " ".join(n.split()).lower() == key and not d.deleted]
+            dims = [d for n, d in model.dimensions.items() if " ".join(n.split()).lower() == key and not d.deleted and not hides_dimension(n)]
             if not dims:
-                live = [n for n, d in model.dimensions.items() if not d.deleted]
+                live = [n for n, d in model.dimensions.items() if not d.deleted and not hides_dimension(n)]
                 raise ApiError(f"There is no dimension '{dimension}'.", closest(dimension, live) or live,
                                "Use one of the dimensions listed, or leave dimension out to search all.")
         else:
-            dims = [d for d in model.dimensions.values() if not d.deleted]
+            dims = [d for d in model.dimensions.values() if not d.deleted and not hides_dimension(d.name)]
         q = " ".join(str(query).split()).lower()
         exact, partial, fuzzy = [], [], []
         for d in dims:
-            names = {e.id: [e.name] + e.aliases + list(d.alias_values.get(e.id, {}).values()) for e in d.live()}
-            for e in d.live():
+            seen = [e for e in d.live() if sees(d, e.id)]  # security step 1c
+            names = {e.id: [e.name] + e.aliases + [x for a, x in d.alias_values.get(e.id, {}).items() if not hides_attribute(d.name, a)] for e in seen}
+            for e in seen:
                 lowered = [n.lower() for n in names[e.id]]
                 if q in lowered:
                     exact.append((d, e))
@@ -1411,7 +1731,7 @@ class Api:
                     partial.append((d, e))
         if not exact and not partial:  # close matches only on a miss
             for d in dims:
-                fuzzy += [(d, d.resolve(name)) for name in closest(q, [e.name for e in d.live()], n=limit)]
+                fuzzy += [(d, d.resolve(name)) for name in closest(q, seen_names(d), n=limit)]
         found = exact + partial + fuzzy
         matches = []
         for d, e in found[:limit]:
@@ -1419,8 +1739,8 @@ class Api:
                  "match": "exact" if (d, e) in exact else "contains" if (d, e) in partial else "close"}
             if e.aliases:
                 m["aliases"] = e.aliases
-            if d.alias_values.get(e.id):
-                m["alias_attributes"] = dict(d.alias_values[e.id])
+            if shown := {a: x for a, x in d.alias_values.get(e.id, {}).items() if not hides_attribute(d.name, a)}:
+                m["alias_attributes"] = shown
             if e.parents:
                 m["parents"] = [d.elements[p].name for p, _ in e.parents[:PARENTS_SHOWN]]
                 if len(e.parents) > PARENTS_SHOWN:
@@ -1435,10 +1755,11 @@ class Api:
                 m["type"] = str(e.numeric_type)
             matches.append(m)
         result = {"context": self._context(None, sandbox), "query": query, "matches": matches}
-        found_subsets = [(d, sub) for d in dims for sub in pools[d.name].values() if not sub.standard and " ".join(sub.name.split()).lower() == q] + \
-            [(d, sub) for d in dims for sub in pools[d.name].values() if not sub.standard and q in sub.name.lower() and " ".join(sub.name.split()).lower() != q]
+        label = (lambda x: subset_label(x)) if PRINCIPAL.get() is not None else (lambda x: x.name)  # noqa: E731 (step 5d)
+        found_subsets = [(d, sub) for d in dims for sub in pools[d.name].values() if not sub.standard and " ".join(label(sub).split()).lower() == q] + \
+            [(d, sub) for d in dims for sub in pools[d.name].values() if not sub.standard and q in label(sub).lower() and " ".join(label(sub).split()).lower() != q]
         if found_subsets:
-            result["subsets"] = [{"dimension": d.name, "subset": sub.name, **({"description": sub.description} if sub.description else {})}
+            result["subsets"] = [{"dimension": d.name, "subset": label(sub), **({"description": sub.description} if sub.description else {})}
                                  for d, sub in found_subsets[:limit]]
         if len(found) > limit:
             result["truncated"] = f"{len(found)} matches, showing {limit}. Give a dimension or a longer query to narrow it."
@@ -1453,17 +1774,24 @@ class Api:
         parent_name = axis.get("parent") or self._default(dim)
         if parent_name is None or axis.get("leaves") or axis.get("subset") is not None:
             return {}
-        return {child: w for child, w in dim.resolve(parent_name).children if w != 1}
+        return {child: w for child, w in resolve_seen(dim, parent_name).children if w != 1}
 
     def _members(self, cube: Cube, axis: Mapping, role: str, engine: Optional[IncrementalEngine] = None,
                  sandbox: Optional[str] = None) -> Tuple[int, List[int]]:
-        pos, ids = self._axis_members(cube, axis, role, engine or self.base, self._subsets(sandbox))
+        pos, ids = self._axis_members(cube, axis, role, engine or self.base, self._seen_subsets(sandbox))
+        if limited(cube.dims[pos]):  # security step 1c: hidden elements are left out of an axis, as if not there
+            ids = [i for i in ids if sees(cube.dims[pos], i)]
         if axis.get("where"):
             ids = self._where(cube.dims[pos], ids, axis["where"], engine or self.base)
         return pos, ids
 
     def _where(self, dim: Dimension, ids: List[int], spec, engine: IncrementalEngine) -> List[int]:
         """The members whose attributes meet every condition (values as the engine read sees them)."""
+        if isinstance(spec, Mapping) and any(hides_attribute(dim.name, a) for a in dim.live_attributes()):
+            shown = [a for a in dim.live_attributes() if not hides_attribute(dim.name, a)]  # step 5a: a hidden attribute is not there
+            for name in spec:
+                if hides_attribute(dim.name, str(name)) or not any(normalise(a) == normalise(str(name)) for a in dim.live_attributes()):
+                    raise ApiError(f"Dimension '{dim.name}' has no attribute '{name}'.", shown, "Use one of its attributes (listed).")
         tests = parse_where(dim, spec, ApiError)
         with localcontext(DECIMAL_CONTEXT):
             return where_filter(dim, tests, ids, engine.value)
@@ -1486,20 +1814,22 @@ class Api:
         parent_name = axis.get("parent") or self._default(dim)
         if parent_name is None:
             return pos, [e.id for e in dim.live()]
-        parent = dim.resolve(parent_name)
+        parent = resolve_seen(dim, parent_name)
         if axis.get("leaves"):
             return pos, sorted(dim.leaf_set_under(parent.id))
         if parent.is_leaf:
             raise ApiError(f"'{parent.name}' in '{dim.name}' is a leaf, so it has no children to list.",
-                           [dim.elements[p].name for p, _ in parent.parents],
+                           [dim.elements[p].name for p, _ in parent.parents if sees(dim, p)],
                            "Use one of its parents (listed) as the parent, or read_cells for the leaf itself.")
         return pos, [c for c, _ in parent.children]
 
     def read_slice(self, cube: str, rows: Mapping, columns: Optional[Mapping] = None,
                    filter: Optional[Mapping[str, str]] = None, compare_with: Optional[Mapping[str, str]] = None,
                    top: Optional[int] = None, include_empty: bool = False, limit: int = 25,
-                   sandbox: Optional[str] = None) -> dict:
+                   sandbox: Optional[str] = None, formatted: Optional[bool] = None, locale: Optional[str] = None,
+                   offset: int = 0) -> dict:
         c = self._cube(cube, sandbox)
+        loc = self._locale(formatted, locale)
         engine = self._engine(sandbox)
         filter = dict(filter or {})
         row_pos, row_ids = self._members(c, rows, "rows", engine, sandbox)
@@ -1519,47 +1849,76 @@ class Api:
         pinned = dict(filter)  # the axis dimensions at their first member: a flat dimension has no default to fall back on
         for p, ids in ((row_pos, row_ids), (col_pos, col_ids)):
             if p is not None:
-                pinned[c.dims[p].name] = c.dims[p].elements[ids[0] if ids else 0].name
+                pinned[c.dims[p].name] = c.dims[p].elements[ids[0] if ids else first_seen(c.dims[p])].name
         base = list(self._coord(c, pinned))
         other = None
         if compare_with:
             other = list(self._coord(c, {**pinned, **compare_with}))
         limit = max(1, min(int(limit), MAX_ROWS))
+        offset = max(0, int(offset))
         col_ids = col_ids[:MAX_COLUMNS] if col_pos is not None else col_ids
         row_weights = self._weights(c, rows)
         out_rows = []
+        levels = cube_levels(c.dims, c.name)  # security step 2: a cell the caller may not read is no access
+
+        def value(coord):
+            if levels is not None and cell_level(levels, coord) == 0:
+                return NO_ACCESS
+            return engine.value(c.name, coord)
+
         with localcontext(DECIMAL_CONTEXT):
             for r in row_ids:
-                values = []
+                values, coords, lvs = [], [], []
                 for col in col_ids:
                     coord = list(base)
                     coord[row_pos] = r
                     if col_pos is not None:
                         coord[col_pos] = col
-                    values.append(engine.value(c.name, tuple(coord)))
+                    coords.append(tuple(coord))
+                    lv = 2 if levels is None else cell_level(levels, tuple(coord))  # once per cell
+                    lvs.append(lv)
+                    values.append(NO_ACCESS if lv == 0 else engine.value(c.name, tuple(coord)))
+                at = coords[0] if coords else None  # the row's cell (no columns: none)
+                show = (lambda v: None) if loc is None else (lambda v: None if at is None else self._display(c, at, v, loc))
                 entry = {"row": c.dims[row_pos].elements[r].name}
                 if r in row_weights:
                     entry["weight_in_parent"] = weight_text(row_weights[r])
                 if other is not None:
                     o = list(other)
                     o[row_pos] = r
-                    cmp = engine.value(c.name, tuple(o))
+                    cmp = value(tuple(o))
                     entry.update(value=_out(values[0]), compare=_out(cmp))
                     a, b = values[0], cmp
-                    if (isinstance(a, Decimal) or isinstance(b, Decimal)) and not isinstance(a, str) and not isinstance(b, str):
+                    if (isinstance(a, Decimal) or isinstance(b, Decimal)) and not isinstance(a, str) and not isinstance(b, str) \
+                            and a is not NO_ACCESS and b is not NO_ACCESS:
                         entry["variance"] = _out((a or Decimal(0)) - (b or Decimal(0)))
+                    if loc is not None:
+                        # the comparison and the variance show in the row's cell's format
+                        for key, v in (("text", a), ("compare_text", b)):
+                            if show(v) is not None:
+                                entry[key] = show(v)
+                        if "variance" in entry:
+                            entry["variance_text"] = show((a or Decimal(0)) - (b or Decimal(0)))
                     values = [values[0], cmp]
                 elif col_pos is None:
                     entry["value"] = _out(values[0])
+                    if show(values[0]) is not None:
+                        entry["text"] = show(values[0])
                 else:
                     entry["values"] = [_out(v) for v in values]
+                    if loc is not None:
+                        entry["texts"] = [self._display(c, k, v, loc) for k, v in zip(coords, values)]
+                if levels is not None:  # security step 2: cells the caller may read but not write
+                    ro = [col for col, lv in zip(col_ids, lvs) if lv == 1]
+                    if ro:
+                        entry["read_only"] = [c.dims[col_pos].elements[x].name for x in ro] if col_pos is not None else True
                 if include_empty or any(v is not None for v in values):
                     entry["_key"] = max((_size(v) for v in values), default=0)
                     out_rows.append(entry)
         if top:
             out_rows.sort(key=lambda e: e["_key"], reverse=True)
             out_rows = out_rows[: max(1, int(top))]
-        shown = out_rows[:limit]
+        shown = out_rows[offset:offset + limit]
         for e in out_rows:
             e.pop("_key")
         fixed = {d.name: d.elements[e].name for i, (d, e) in enumerate(zip(c.dims, base)) if i not in (row_pos, col_pos)}
@@ -1571,8 +1930,16 @@ class Api:
             rows_dim = c.dims[row_pos].name  # each row compares with itself, so the rows' parent is not part of the comparison
             result["compare_with"] = {k: v for k, v in c.names(tuple(other)).items() if k != rows_dim and fixed.get(k) != v}  # type: ignore[arg-type]
         notes = []
-        if len(out_rows) > limit:
-            notes.append(f"{len(out_rows)} rows, showing {limit}. Use top, a lower parent, or a higher limit (up to {MAX_ROWS}).")
+        if offset:
+            notes.append(f"{len(out_rows)} rows, showing rows {offset + 1} to {offset + len(shown)}." if shown else
+                         f"{len(out_rows)} rows: offset {offset} is past the last.")
+        elif len(out_rows) > limit:
+            notes.append(f"{len(out_rows)} rows, showing {limit}. Use top, a lower parent, or a higher limit (up to {MAX_ROWS}), "
+                         "or offset for the next page.")
+        if offset or len(out_rows) > limit:
+            result["total_rows"] = len(out_rows)
+        if offset + len(shown) < len(out_rows):
+            result["next_offset"] = offset + len(shown)
         if columns and len(self._members(c, columns, "columns", engine, sandbox)[1]) > MAX_COLUMNS:
             notes.append(f"Columns cut to {MAX_COLUMNS}. Choose a lower parent for the columns.")
         skipped = len(row_ids) - len(out_rows) if not top else None
@@ -1586,17 +1953,24 @@ class Api:
         return result
 
     # ----- 4. read_cells ------------------------------------------------------------------
-    def read_cells(self, cube: str, cells: Sequence[Mapping[str, str]], sandbox: Optional[str] = None) -> dict:
+    def read_cells(self, cube: str, cells: Sequence[Mapping[str, str]], sandbox: Optional[str] = None,
+                   formatted: Optional[bool] = None, locale: Optional[str] = None) -> dict:
         c = self._cube(cube, sandbox)
+        loc = self._locale(formatted, locale)
         engine = self._engine(sandbox)
         if not cells or len(cells) > 500:
             raise ApiError(f"read_cells takes 1 to 500 cells, not {len(cells or [])}.", None,
                            "Use read_slice for larger areas.")
         out, coords = [], []
+        levels = cube_levels(c.dims, c.name)
         for cell in cells:
             coord = self._coord(c, cell)
             coords.append(coord)
-            out.append(self._cell_out(c, coord, engine.value(c.name, coord)))
+            level = 2 if levels is None else cell_level(levels, coord)  # security step 2
+            entry = self._cell_out(c, coord, NO_ACCESS if level == 0 else engine.value(c.name, coord), loc)
+            if level == 1:
+                entry["access"] = "read"
+            out.append(entry)
         result = _with_fixed({"context": self._context(c, sandbox), "cells": out}, "cells")
         closed = _closed_notes(c, {p: [k[p] for k in coords] for p in range(len(c.dims))}, None)
         if closed:
@@ -2069,7 +2443,7 @@ class Api:
                     shape_from: Optional[Mapping[str, str]] = None) -> dict:
         """Write into a sandbox, or with sandbox None, write and commit in one step."""
         if not cube:
-            raise ApiError("write_cells needs a cube.", _cube_names(self._model(sandbox)), "Name the cube to write to.")
+            raise ApiError("write_cells needs a cube.", _seen_cube_names(self._model(sandbox)), "Name the cube to write to.")
         if sandbox is None:
             return self._write_and_commit(cube, cells, op_id, spread, mode, shape_from)
         sb = self._sandbox(sandbox)
@@ -2090,12 +2464,15 @@ class Api:
         planned: Dict[Coord, Optional[Decimal]] = {}
         spreads = []
         patterns: Dict[CellKey, dict] = {}
+        levels = cube_levels(c.dims, c.name)  # security step 2: every cell written needs write
         with localcontext(DECIMAL_CONTEXT):
             for item in cells:
                 if not isinstance(item, Mapping) or "cell" not in item or "value" not in item:
                     raise ApiError("Each item must have 'cell' and 'value'.", ["cell", "value"],
                                    'Give items like {"cell": {"Account": "Sales", ...}, "value": "100.00"}.')
                 coord = self._coord(c, item["cell"])
+                if levels is not None and cell_level(levels, coord) < 2:
+                    raise self._unwritable_cell(c, coord, levels)
                 if c.cell_type(coord).kind == "text":
                     _check_text_write(c, coord, mode, spread)
                 if c.is_leaf_coord(coord):
@@ -2109,6 +2486,10 @@ class Api:
                     planned[coord] = number
                 else:
                     parts, shares, filled = self._spread(sb, c, coord, item["value"], spread, mode, shape_from)
+                    denied = 0 if levels is None else sum(1 for k in parts if cell_level(levels, k) < 2)
+                    if denied:
+                        raise ApiError(f"The spread onto {_label(c, coord)} would change {denied} cells you may not write.", None,
+                                       "A spread changes every cell under the total, so it needs write on all of them. Write the cells you may write instead, or ask a model admin to change the grants.")
                     if shares is not None:
                         patterns[(c.name, coord)] = {"shares": shares, "method": spread, "op_id": op_id,
                                                      **({"shape_from": dict(shape_from)} if shape_from else {})}
@@ -2175,10 +2556,10 @@ class Api:
         maps = {}
         for d, e in shape_from.items():
             p = c.dim_index(d)
-            maps[p] = _parallel_leaves(c.dims[p], c.dims[p].resolve(e).id, coord[p])
+            maps[p] = _parallel_leaves(c.dims[p], resolve_seen(c.dims[p], e).id, coord[p])
         shape = list(coord)
         for p, m in maps.items():
-            shape[p] = c.dims[p].resolve(shape_from[c.dims[p].name]).id
+            shape[p] = resolve_seen(c.dims[p], shape_from[c.dims[p].name]).id
         if c.cell_type(tuple(shape)).kind == "text":
             raise ApiError(f"The shape slice {_label(c, tuple(shape))} holds text, which has no amounts to follow.", SPREAD_METHODS,
                            "Choose a shape_from slice of numbers, or use spread='equal'.")
@@ -2425,7 +2806,8 @@ class Api:
             theirs_writes, _ = _Move(self._model(against), self._model(sandbox)).keys(
                 {k: w for k, w in self._sandbox(against).writes.items() if not (w.brought or w.summed)})
             written = sorted({**dict(written), **theirs_writes}.items(), key=lambda kv: (kv[0][0], kv[0][1]))
-        changes = []
+        changes, unread = [], 0
+        limited_view = VIEWER.get() is not None  # security step 3: cells the caller may not read are counted, never named or valued
         for (cname, coord), w in written:
             c = self._model(sandbox).cube(cname)  # a cube the sandbox deleted too: its writes stay with it, hidden (as in Rust)
             mine, theirs = sb.engine.value(cname, coord), theirs_at(cname, coord)
@@ -2435,11 +2817,13 @@ class Api:
                 mine = sb.writes[(cname, coord)].value if (cname, coord) in sb.writes else None
                 if (cname, coord) in theirs_writes:
                     theirs = theirs_writes[(cname, coord)].value
-            if mine != theirs:
+            if mine != theirs and limited_view and _coord_hidden(c, coord):
+                unread += 1
+            elif mine != theirs:
                 changes.append({"cube": cname, "cell": c.names(coord), "sandbox": _out(mine),
                                 "against": _out(theirs), "op_id": w.op_id})
-        result = {"context": self._context(None, sandbox), "against": against or "base", "changed_inputs": len(changes),
-                  "changes": changes[:limit]}
+        result = {"context": self._context(None, sandbox), "against": against or "base", "changed_inputs": len(changes) + unread,
+                  "changes": changes[:limit], **({"changes_you_cannot_read": unread} if unread else {})}
         result = _with_fixed(result, "changes")
         if len(changes) > limit:
             result["truncated"] = f"{len(changes)} changed inputs, showing {limit}. Raise limit (up to {MAX_ROWS})."
@@ -2447,31 +2831,47 @@ class Api:
             moved = self._base_changes_since(sb.base_version)
             in_base = self._writes_in_base(sandbox)
             conflicts = [k for k in moved if k in in_base]
+            shown_moved = list(moved.items())
+            if limited_view:
+                shown_moved = [(k, e) for k, e in shown_moved if not _coord_hidden(self.model.cube(k[0]), k[1])]
+                if len(shown_moved) < len(moved):
+                    result["base_changes_you_cannot_read"] = len(moved) - len(shown_moved)
             result["base_changes_since_branch"] = [  # a cube deleted since too
                 {"cube": k[0], "cell": self.model.cube(k[0]).names(k[1]), "now": _out(e["new"]), "version": e["version"]}
-                for k, e in list(moved.items())[:limit]
+                for k, e in shown_moved[:limit]
             ]
-            result["conflicts"] = [{"cube": k[0], "cell": self.model.cube(k[0]).names(k[1])} for k in conflicts[:limit]]
+            shown_conflicts = [k for k in conflicts if not (limited_view and _coord_hidden(self.model.cube(k[0]), k[1]))]
+            result["conflicts"] = [{"cube": k[0], "cell": self.model.cube(k[0]).names(k[1])} for k in shown_conflicts[:limit]]
             mine = {op_key(op) for op in sb.structure if op["op"] not in ADD_OPS}
             base_ops = [h for h in self.structure_history if h["version"] > sb.base_version]
+            hidden_ops = [h for h in base_ops if (limited_view and _label_hidden(self.model, op_label(h))) or _private_hidden(h)]
+            if hidden_ops:
+                result["base_structure_you_cannot_read"] = len(hidden_ops)
             if base_ops:
-                result["base_structure_since_branch"] = [{"version": h["version"], "op": h["op"], **op_label(h)} for h in base_ops][:limit]
-            ops_met = [op_label(h) for h in base_ops if op_key(h) in mine]
+                result["base_structure_since_branch"] = [{"version": h["version"], "op": h["op"], **op_label(h)} for h in base_ops
+                                                         if not any(h is x for x in hidden_ops)][:limit]
+            ops_met = [op_label(h) for h in base_ops if op_key(h) in mine and not any(h is x for x in hidden_ops)]
             result["conflicts"] += ops_met
-            result["conflicts_count"] = len(conflicts) + len(ops_met)
+            result["conflicts_count"] = len(conflicts) + len(ops_met) + sum(1 for h in hidden_ops if op_key(h) in mine)
         if _brought(sb):
             result["brought_back"] = {"cells": _brought(sb), "note": BROUGHT_NOTE}
         if _summed(sb):
             result["summed"] = {"cells": _summed(sb), "note": SUMMED_NOTE}
         if sb.structure:
-            result["structure"] = sb.structure[:limit]
+            ops = [op for op in sb.structure if not (limited_view and _label_hidden(self._model(sandbox), op))]
+            result["structure"] = ops[:limit]
+            if len(ops) < len(sb.structure):
+                result["structure_you_cannot_read"] = len(sb.structure) - len(ops)
         if cells:
             if not cube:
-                raise ApiError("Comparing cells needs the cube they belong to.", _cube_names(self._model(sandbox)), "Pass cube as well as cells.")
+                raise ApiError("Comparing cells needs the cube they belong to.", _seen_cube_names(self._model(sandbox)), "Pass cube as well as cells.")
             c = self._cube(cube, sandbox)
             compared = []
             for cell in cells[:100]:
                 coord = self._coord(c, cell)
+                if limited_view and _coord_hidden(c, coord):
+                    compared.append({"cell": c.names(coord), "sandbox": _out(NO_ACCESS), "against": _out(NO_ACCESS)})
+                    continue
                 a, b = sb.engine.value(c.name, coord), theirs_at(c.name, coord)
                 entry = {"cell": c.names(coord), "sandbox": _out(a), "against": _out(b)}
                 if (isinstance(a, Decimal) or isinstance(b, Decimal)) and not isinstance(a, str) and not isinstance(b, str):
@@ -2663,7 +3063,19 @@ class Api:
         warnings = [] if sb.writes or sb.structure else ["The sandbox has no writes; committing it changes nothing."]
         sb.validated = len(sb.writes) if not violations else None
         found = self._rule_warnings(sandbox)
-        return {"context": self._context(None, sandbox), "valid": not violations, "violations": violations,
+        unread = 0
+        if VIEWER.get() is not None:  # security step 3: counted, never named or valued
+            model = self._model(sandbox)
+            shown = [v for v in violations if not self._hidden_cell(model, v.get("cube"), v.get("cell"))]
+            unread, violations = len(violations) - len(shown), shown
+            for w in found:
+                examples = [x for x in w["examples"]
+                            if not self._hidden_cell(model, w["cube"], x.get("cell")) and not _names_hidden(lambda cu, ce: self._hidden_cell(model, cu, ce), x)]
+                if len(examples) < len(w["examples"]):
+                    w["examples_you_cannot_read"] = len(w["examples"]) - len(examples)
+                    w["examples"] = examples
+        return {"context": self._context(None, sandbox), "valid": not violations and not unread, "violations": violations,
+                **({"violations_you_cannot_read": unread} if unread else {}),
                 "warnings": warnings, **({"rule_warnings": found} if found else {}),
                 "checks": ["every write is a valid input", "sandbox is current with the base", RULE_CHECK],
                 "note": "The model defines no validation rules yet; only the listed checks ran."}
@@ -2747,7 +3159,7 @@ class Api:
         factor; mode 'set' makes the target slice the copy, 'add' adds it on top. Without a sandbox,
         written and committed in one step."""
         if not cube:
-            raise ApiError("copy_slice needs a cube.", _cube_names(self._model(sandbox)), "Name the cube to copy in.")
+            raise ApiError("copy_slice needs a cube.", _seen_cube_names(self._model(sandbox)), "Name the cube to copy in.")
         if sandbox is None:
             return self._direct("copy slice", cube, op_id, lambda sid: self.copy_slice(cube, source, target, sid, filter, factor, mode, op_id))
         sb = self._sandbox(sandbox)
@@ -2760,13 +3172,13 @@ class Api:
         if not isinstance(source, Mapping) or not isinstance(target, Mapping) or not source:
             raise ApiError("copy_slice needs source and target, each {dimension: element} over the same dimensions.", ["source", "target"],
                            'Give, for example, source {"Year": "2025"} and target {"Year": "2026"}.')
-        src = {c.dim_index(d): c.dims[c.dim_index(d)].resolve(e).id for d, e in source.items()}
-        dst = {c.dim_index(d): c.dims[c.dim_index(d)].resolve(e).id for d, e in target.items()}
+        src = {c.dim_index(d): resolve_seen(c.dims[c.dim_index(d)], e).id for d, e in source.items()}
+        dst = {c.dim_index(d): resolve_seen(c.dims[c.dim_index(d)], e).id for d, e in target.items()}
         if set(src) != set(dst):
             raise ApiError("source and target must name the same dimensions.", [c.dims[p].name for p in sorted(set(src) | set(dst))],
                            "Name each dimension that changes in both, e.g. source {\"Version\": \"Actual\", \"Year\": \"2025\"} "
                            "and target {\"Version\": \"Budget\", \"Year\": \"2026\"}.")
-        where = {c.dim_index(d): c.dims[c.dim_index(d)].resolve(e).id for d, e in (filter or {}).items()}
+        where = {c.dim_index(d): resolve_seen(c.dims[c.dim_index(d)], e).id for d, e in (filter or {}).items()}
         both = sorted(set(where) & set(src))
         if both:
             raise ApiError(f"Dimension '{c.dims[both[0]].name}' is in source and target, so it cannot also be in filter.",
@@ -2813,6 +3225,14 @@ class Api:
             if len(planned) > MAX_COPY_CELLS:
                 raise ApiError(f"This copy writes {len(planned)} cells; copy_slice writes at most {MAX_COPY_CELLS} in one call.", None,
                                "Narrow it with filter (for example one entity or version at a time), or load a file with load_data.")
+        levels = cube_levels(c.dims, c.name)  # security step 2: sources need read, every cell written needs write
+        if levels is not None:
+            unread = sum(1 for k in sources if cell_level(levels, k) < 1)
+            if unread:
+                raise ApiError(f"You may not read {unread} of the source cells.", None, "Narrow the copy with filter to cells your roles may read and write, or ask a model admin to change the grants.")
+            unwritten = sum(1 for k in planned if cell_level(levels, k) < 2)
+            if unwritten:
+                raise ApiError(f"You may not write {unwritten} of the cells this copy would change.", None, "Narrow the copy with filter to cells your roles may read and write, or ask a model admin to change the grants.")
         planned = dict(sorted(planned.items()))
         extra = {"source": {c.dims[p].name: c.dims[p].elements[e].name for p, e in sorted(src.items())},
                  "target": {c.dims[p].name: c.dims[p].elements[e].name for p, e in sorted(dst.items())},
@@ -2822,8 +3242,8 @@ class Api:
 
     def _direct(self, name: str, cube: str, op_id: Optional[str], run) -> dict:
         """A call without a sandbox: a private sandbox, run and committed in one step."""
-        if op_id and op_id in self._direct_ops:
-            return {**self._direct_ops[op_id], "replayed": True}
+        if op_id and _op_key(op_id) in self._direct_ops:
+            return {**self._direct_ops[_op_key(op_id)], "replayed": True}
         sid = self.create_sandbox(name=name)["sandbox"]
         try:
             result = run(sid)
@@ -2836,7 +3256,7 @@ class Api:
         result.pop("note", None)
         result.pop("aliases_note", None)  # committed at once: the aliases already resolve
         if op_id:
-            self._direct_ops[op_id] = result
+            self._direct_ops[_op_key(op_id)] = result
         return result
 
     # ----- load_data (8a.6) -----------------------------------------------------------------
@@ -2852,12 +3272,12 @@ class Api:
         `loads` loads several cubes in one commit: a list of {cube, file, mode, clear}."""
         from . import loading
         if loads is None and not cube:
-            raise ApiError("load_data needs a cube.", list(self.model.cubes), "Name the cube to load into.")
+            raise ApiError("load_data needs a cube.", _seen_cube_names(self.model), "Name the cube to load into.")
         if loads is not None and (cube or file is not None or mode != "set" or clear is not None):
             raise ApiError("Give either loads, or cube and file, not both.", ["loads", "cube", "file"],
                            "With loads, give each cube's file, mode and clear inside its entry.")
-        if op_id and op_id in self._direct_ops:
-            return {**self._direct_ops[op_id], "replayed": True}
+        if op_id and _op_key(op_id) in self._direct_ops:
+            return {**self._direct_ops[_op_key(op_id)], "replayed": True}
         if loads is None:
             items = [{"cube": cube, "file": file, "mode": mode, "clear": clear}]
         else:
@@ -2926,6 +3346,10 @@ class Api:
                 for coord in sorted(self.base.inputs[c.name]):
                     if all(coord[p] in under for p, under in clear_at.items()) and self.base.value(c.name, coord) is not None:
                         planned[coord] = None
+            levels = cube_levels(c.dims, c.name)  # security step 2b: clear empties only cells the caller may write
+            unwritten = 0 if levels is None else sum(1 for k in planned if cell_level(levels, k) < 2)
+            if unwritten:
+                raise ApiError(f"You may not write {unwritten} of the cells clear would empty.", ["clear"], "Narrow clear to cells your roles may write, or ask a model admin to change the grants.")
             cleared = set(planned)
             with localcontext(DECIMAL_CONTEXT):
                 for r in mine:
@@ -2982,7 +3406,7 @@ class Api:
         result.update(context=self._context(cubes[0] if loads is None else None, None), committed_version=done["version"],
                       cells_changed=done["cells_changed"])
         if op_id:
-            self._direct_ops[op_id] = result
+            self._direct_ops[_op_key(op_id)] = result
         return result
 
     def load_cube(self, cube: object = None, file=None, description: Optional[str] = None, default_type: Optional[str] = None,
@@ -2995,8 +3419,8 @@ class Api:
         load_data (two versions); refused rows stop it before anything is committed, unless
         skip_refused (Nov 28)."""
         from . import loading
-        if op_id and op_id in self._direct_ops:
-            return {**self._direct_ops[op_id], "replayed": True}
+        if op_id and _op_key(op_id) in self._direct_ops:
+            return {**self._direct_ops[_op_key(op_id)], "replayed": True}
         name = " ".join(cube.split()) if isinstance(cube, str) else ""
         if not name:
             raise ApiError("load_cube needs the new cube's name.", ["cube"], 'Pass cube, like "Traffic".')
@@ -3114,7 +3538,7 @@ class Api:
                 raise ApiError(f"An entry in loads has an unknown key '{extra[0]}'.", ["cube", "file", "mode", "clear"],
                                "Give each entry a cube and a file, and optionally a mode and a clear slice; the other options apply to the whole call.")
             if not entry.get("cube"):
-                raise ApiError("Each entry in loads needs a cube.", list(self.model.cubes), example)
+                raise ApiError("Each entry in loads needs a cube.", _seen_cube_names(self.model), example)
             items.append({"cube": entry["cube"], "file": entry.get("file"), "mode": entry.get("mode", "set"), "clear": entry.get("clear")})
         return items
 
@@ -3146,8 +3570,8 @@ class Api:
                            'Pass file: "accounts.csv", or rows: [{"element": "6001", "parent": "6000", "Description": "Wages"}, ...].')
         if dry_run and sandbox:
             raise ApiError("dry_run works in a sandbox of its own; leave sandbox out.", ["dry_run", "sandbox"], "Leave sandbox out to see what the load would do.")
-        if op_id and op_id in self._direct_ops:
-            return {**self._direct_ops[op_id], "replayed": True}
+        if op_id and _op_key(op_id) in self._direct_ops:
+            return {**self._direct_ops[_op_key(op_id)], "replayed": True}
         if sandbox:
             self._sandbox(sandbox)
         if rows is not None:
@@ -3233,7 +3657,7 @@ class Api:
         else:
             result["sandbox"] = sid
         if op_id and not dry_run:
-            self._direct_ops[op_id] = result
+            self._direct_ops[_op_key(op_id)] = result
         return result
 
     def _add_many(self, sandbox: str, steps: List[dict]) -> None:
@@ -3334,11 +3758,28 @@ class Api:
         if not isinstance(clear, Mapping):
             raise ApiError("clear must be a slice: {dimension: element}.", [d.name for d in c.dims],
                            'Write clear like {"Version": "Actual", "Year": "2026"}, or {} for the whole cube.')
-        return {c.dim_index(d): c.dims[c.dim_index(d)].leaves_under(c.dims[c.dim_index(d)].resolve(e).id) for d, e in clear.items()}
+        return {c.dim_index(d): c.dims[c.dim_index(d)].leaves_under(resolve_seen(c.dims[c.dim_index(d)], e).id) for d, e in clear.items()}
+
+    def _unwritable(self, writes) -> int:
+        """How many of a sandbox's written cells this call's caller may not write (security step 2b)."""
+        by_cube: Dict[str, List[Coord]] = {}
+        for cname, coord in writes:
+            by_cube.setdefault(cname, []).append(coord)
+        n = 0
+        for cname, coords in by_cube.items():
+            c = self.model.cubes.get(cname)
+            levels = cube_levels(c.dims, c.name) if c is not None else None
+            if levels is not None:
+                n += sum(1 for k in coords if cell_level(levels, k) < 2)
+        return n
 
     def commit_sandbox(self, sandbox: str, keep_mine: bool = False) -> dict:
         sb = self._sandbox(sandbox)
         self._check_peer_cycles(sb)
+        # Security step 2b: every cell written is checked again, against the grants as they are now.
+        n = 0 if sb.structure else self._unwritable(sb.writes)
+        if n:
+            raise ApiError(f"Sandbox '{sandbox}' wrote {n} cells you may no longer write, so it was not committed.", ["discard_sandbox"], "The grants, the rights rules or the cells they read changed since those writes. Discard the sandbox and write again, or ask a model admin.")
         refreshed = None
         if sb.base_version != self.version:
             # 8a.5c: rebase first, as refresh_sandbox does; commit only when no cell or subset both
@@ -3410,6 +3851,10 @@ class Api:
                 was = self._apply_structure(self.subsets, op)
             self.structure_history.append({"version": version, "sandbox": sb.id, **op, "was": was})
         self.version = version
+        written: dict = {}
+        for cname, coord in sb.writes:
+            written.setdefault(cname, []).append(coord)
+        self.note_cells_changed(written)
         self.authors[version] = self.author
         if sb.parent.startswith("revert of version "):
             self.reverts[version] = int(sb.parent[len("revert of version "):])
@@ -3430,12 +3875,453 @@ class Api:
                         if self.sandboxes else "The sandbox is closed."}
 
     # ----- 11. discard_sandbox ------------------------------------------------------------
+    def _grants_in(self, sb: "_Sandbox", dimension: str) -> List[dict]:
+        """A dimension's grants as the sandbox's document has them (security step 1a)."""
+        doc = self._sandbox_document(sb)
+        d = next((x for x in doc.get("dimensions") or [] if normalise(str(x.get("name"))) == normalise(dimension)), None)
+        grants = d.get("grants") if d is not None else None
+        return grants if isinstance(grants, list) else []
+
+    def viewer(self, roles: Optional[List[str]], sandbox: Optional[str] = None, admin: bool = False,
+               hidden: Optional[List[List[str]]] = None) -> Optional[dict]:
+        """rights.rs viewer: what a caller with these roles may see in the base or a sandbox
+        (security step 1c). None: nothing hidden."""
+        from .grants import viewer
+        if roles is None:
+            return None
+        if sandbox:
+            try:
+                self._sandbox(sandbox)
+            except NiisaError:
+                return None  # the call refuses the sandbox itself
+        # The base's grants, as they are now, unless the sandbox changes the structure (rights.rs viewer).
+        own = sandbox if sandbox and self.sandboxes[sandbox].structure else None
+        model, pools, engine = self._model(own), self._subsets(sandbox), self._engine(sandbox)
+
+        def members_for(dim):
+            def members_of(name: str) -> List[int]:
+                sub = next(x for n, x in pools[dim.name].items() if normalise(n) == normalise(name))
+                return members(dim, sub, engine.value)
+            return members_of
+        return viewer([d for d in model.dimensions.values() if not d.deleted], lambda d: model.grants.get(d.name, []), members_for, roles,
+                      self._rights_tables_for, None if admin else self._deciding_for, hidden)
+
+    def _read_only_reason(self, coord, levels) -> str:
+        """rights.rs read_only_reason: why the caller may read a cell but not write it, for
+        explain_cell (the reason a write there is refused with)."""
+        from .grants import why_not_written
+        why = why_not_written(levels, coord)
+        if why and why[0] == "rule":
+            who, text = _rights_rule_text(self.base.model, why[1].source)
+            return f"the rights rule of {who} gives \"{RIGHT_NAMES[why[2]]}\" there{text}."
+        if why:
+            who, text = _rights_rule_text(self.base.model, why[1])
+            return f"only model admins and the rule's deciders write the cells the rights rule of {who} reads{text}."
+        return "your roles do not give write on it."
+
+    def _unwritable_cell(self, c, coord, levels) -> ApiError:
+        """The refusal of a write to a cell the caller may not write: with the rights rule that
+        keeps it, when one does (step 4c), else the grants."""
+        from .grants import why_not_written
+        label = _label(c, coord)
+        why = why_not_written(levels, coord)
+        if why and why[0] == "rule":
+            who, text = _rights_rule_text(self.base.model, why[1].source)
+            return ApiError(f"You may not write cell {label}: the rights rule of {who} gives \"{RIGHT_NAMES[why[2]]}\" there{text}.", None,
+                            "Leave it out. The right follows the committed cells the rule reads; a model admin or one of its deciders may change them.")
+        if why:
+            who, text = _rights_rule_text(self.base.model, why[1])
+            return ApiError(f"You may not write cell {label}: only model admins and the rule's deciders write the cells the rights rule of {who} reads{text}.", None,
+                            "Leave it out, or ask a model admin or one of the rule's deciders to write it.")
+        return ApiError(f"You may not write cell {label}.", None, "Your roles do not give write on it. Leave it out, or ask a model admin to change the grants.")
+
+    def _deciding_for(self, role: str) -> dict:
+        """security step 4b: the cells the base's rights rules read (their deciding cells), per
+        cube, for the rules whose deciders do not include the role: it may read them, never write
+        them. Model admins write them all. Each is, per position a reference names, that element
+        and everything under it (a total is decided by the cells under it); and where a rule
+        calculates such cells, the cells that rule reads, and so on (step 4c)."""
+        out: dict = {}
+        for r in self.base.model.rights_rules:
+            if any(normalise(d) == normalise(role) for d in r.deciders):
+                continue
+            seen = set()
+            todo = [(ref, {}) for ref in r.rule.refs]  # (reference, the elements the cell reading it is limited to)
+            while todo:
+                ref, outer = todo.pop()
+                if ref.cube is None:
+                    continue
+                fixed = {p: ref.cube.dims[p].descendants(e) for p, e in ref.overrides.items() if p not in ref.lookups}
+                shared = [(p, p) for p in range(len(ref.cube.dims)) if p not in ref.overrides] if ref.cube_name is None else ref.shared
+                for rp, cp in shared:  # a position the reference shares with the cell reading it (all it leaves, in its own cube)
+                    if cp in outer and rp not in fixed and rp not in ref.lookups:
+                        fixed[rp] = outer[cp]
+                cells = sorted(fixed.items())
+                key = normalise(ref.cube.name)
+                if not any(x == cells for x, _ in out.setdefault(key, [])):
+                    out[key].append((cells, r))
+                for i, rule in enumerate(ref.cube.rules):  # the rules that may calculate these cells
+                    if (key, i, tuple(cells)) in seen:
+                        continue
+                    if all(p not in fixed or fixed[p] & frozenset(ids) for p, ids in rule.target_sets.items()):
+                        seen.add((key, i, tuple(cells)))
+                        todo.extend((x, fixed) for x in rule.refs)
+        return out
+
+    def note_cells_changed(self, cells) -> None:
+        """Cells of these cubes changed in the base (a commit, a link fill), per cube name, None
+        where too many to list: the rights tables reading them are worked out again, only the
+        combinations that read them where that can be told (security step 4d)."""
+        from collections import deque
+        changes = self.__dict__.setdefault("_cube_changes", {})
+        logs = self.__dict__.setdefault("_cube_log", {})
+        for name, coords in cells.items():
+            key = normalise(name)
+            changes[key] = changes.get(key, 0) + 1
+            if coords is not None and len(coords) > LOG_CELLS:
+                coords = None
+            logs.setdefault(key, deque(maxlen=LOG_CHANGES)).append((changes[key], coords))
+
+    def _rights_update(self, model, r, old, at):
+        """rights.rs rights_update: a rights table's levels after cells of the cubes it reads
+        changed, working out again only the leaf combinations that read them, then the totals;
+        None where that cannot be told: worked out in full."""
+        refs = r.rule.refs
+        if any(x.cube is None or x.lookups or x.lookup_nodes or x.reads_text or x.held or x.attr_of or x.leaves or x.cube.rules
+               for x in refs):
+            return None
+        changes, logs = self.__dict__.get("_cube_changes", {}), self.__dict__.get("_cube_log", {})
+        cells = []
+        for name, was in at:
+            now = changes.get(name, 0)
+            if now == was:
+                continue
+            if not any(normalise(x.cube.name) == name for x in refs):
+                return None  # an attribute cube, or one read through rules
+            log = {n: coords for n, coords in logs.get(name, ())}
+            for n in range(was + 1, now + 1):
+                if log.get(n) is None:
+                    return None
+                cells.extend((name, coord) for coord in log[n])
+        cube = model.cubes[r.cube]
+        dims = [cube.dims[p] for p in r.depends]
+        sizes, stride, leaves = old.sizes, _strides(old.sizes), _leaf_lists(dims)
+        total = math.prod(sizes)
+        todo: set = set()
+        for name, key in cells:
+            for x in refs:
+                if normalise(x.cube.name) != name:
+                    continue
+                if not all(key[p] in x.cube.dims[p].descendants(e) for p, e in x.overrides.items()):
+                    continue  # the reference never reads this cell
+                pairs = [(p, p) for p in range(len(x.cube.dims)) if p not in x.overrides] if x.cube_name is None else x.shared
+                lists = []
+                for j, p in enumerate(r.depends):
+                    rp = next((a for a, b in pairs if b == p), None)
+                    if rp is None:
+                        lists.append(leaves[j])
+                    else:
+                        e = key[rp]
+                        el = dims[j].elements[e] if e < len(dims[j].elements) else None
+                        lists.append([e] if el is not None and not el.children and not el.deleted else [])
+                todo.update(sum(e * s for e, s in zip(combo, stride)) for combo in itertools.product(*lists))
+                if len(todo) > total // 4 + 1:
+                    return None
+        from .rights_rules import LEVEL_OF_CODE
+        levels = bytearray(old.levels)
+        coord = [0] * len(cube.dims)
+        changed: List[set] = [set() for _ in dims]  # per position, the changed leaves
+        for i in todo:
+            rest = i
+            for j in range(len(sizes) - 1, -1, -1):
+                coord[r.depends[j]] = rest % sizes[j]
+                changed[j].add(rest % sizes[j])
+                rest //= sizes[j]
+            code = self.base._eval(r.rule.expr, cube, tuple(coord))
+            levels[i] = LEVEL_OF_CODE.get(int(code), 2) if code == int(code) else 2
+        leaves_in = [sorted(c) for c in changed]
+        above = [sorted(c | {t.id for t in d.elements if t.children and any(e in d.descendants(t.id) for e in c)}) for d, c in zip(dims, changed)]
+        _totals_pass_in(dims, stride, leaves_in, above, levels)
+        return levels
+
+    @staticmethod
+    def _rights_reads(model, r) -> List[str]:
+        """The cubes a rights rule's results may depend on: those it reads, those the rules of
+        those cubes read, and so on, and every attribute cube (attribute values reach cells by
+        lookups and by text read as element names)."""
+        seen: set = set()
+        todo = [ref.cube for ref in r.rule.refs]
+        while todo:
+            c = todo.pop()
+            if normalise(c.name) in seen:
+                continue
+            seen.add(normalise(c.name))
+            for rule in c.rules:
+                todo.extend(ref.cube for ref in rule.refs)
+        seen.update(normalise(c.name) for c in model.cubes.values() if c.kind == "attribute")
+        return sorted(seen)
+
+    def _rights_tables_for(self, role: str) -> dict:
+        """security step 4b: a role's rights rules worked out from the committed base, never a
+        sandbox's (data-driven-rights.md), per cube. Each rule's table is kept until cells of a
+        cube it may depend on change in the base, or the model changes (step 4d)."""
+        from .grants import RightsTable
+        from .rights_rules import LEVEL_OF_CODE
+        model = self.base.model
+        if not model.rights_rules:
+            return {}
+        cache = getattr(self, "_rights_cache", None)
+        if cache is None or cache[0] is not self.base or cache[1] is not model:
+            cache = self._rights_cache = (self.base, model, {})
+        changes = self.__dict__.setdefault("_cube_changes", {})
+        out: dict = {}
+        for i, r in enumerate(model.rights_rules):
+            if normalise(r.role) != normalise(role):
+                continue
+            kept = cache[2].get(i)
+            table = kept[0] if kept is not None and all(changes.get(n, 0) == at for n, at in kept[1]) else None
+            if kept is not None and table is None:
+                levels = self._rights_update(model, r, kept[0], kept[1])
+                if levels is not None and os.environ.get("NIISA_CHECK_RIGHTS"):
+                    cube = model.cubes[r.cube]
+
+                    def level(coord, r=r, cube=cube):
+                        code = self.base._eval(r.rule.expr, cube, tuple(coord))
+                        return LEVEL_OF_CODE.get(int(code), 2) if code == int(code) else 2
+                    if _rights_levels(cube, list(r.depends), kept[0].sizes, level) != levels:
+                        raise AssertionError(f"NIISA_CHECK_RIGHTS: rights rule {i}: the partial update differs from the full one")
+                if levels is not None:
+                    old = kept[0]
+                    table = RightsTable(old.slice, old.depends, old.sizes, bytes(levels), r)
+                    cache[2][i] = (table, [(n, changes.get(n, 0)) for n, _ in kept[1]])
+            if table is None:
+                cube = model.cubes[r.cube]
+                sizes = [len(cube.dims[p].elements) for p in r.depends]
+
+                def level(coord, r=r, cube=cube):
+                    code = self.base._eval(r.rule.expr, cube, tuple(coord))
+                    return LEVEL_OF_CODE.get(int(code), 2) if code == int(code) else 2
+                levels = _rights_levels(cube, list(r.depends), sizes, level)
+                slice_ = [(p, [False] * len(cube.dims[p].elements)) for p in sorted(r.slice)]
+                for p, inside in slice_:
+                    for e in r.slice[p]:
+                        inside[e] = True
+                table = RightsTable(slice_, list(r.depends), sizes, bytes(levels), r)
+                cache[2][i] = (table, [(n, changes.get(n, 0)) for n in self._rights_reads(model, r)])
+            out.setdefault(normalise(r.cube), []).append(table)
+        return out
+
+    def maintain_check(self, tool: str, args: Mapping) -> None:
+        """rights.rs maintain_check (security step 5b): a caller let in by a right of maintain on a
+        dimension changes only the elements its grants let it write there. The names it gives are
+        resolved as it sees them, so one it cannot see is refused as unknown."""
+        from .grants import element_level, limited_anywhere
+        sandbox = args.get("sandbox") if isinstance(args.get("sandbox"), str) else None
+        dim = self._dimension(args.get("dimension"), sandbox)
+        if tool == "load_dimension":
+            if limited_anywhere(dim):
+                raise ApiError(f"load_dimension may change any element of '{dim.name}', and your roles do not give write on all of them.", None,
+                               "Use add_elements, move_element, rename and delete_element on the elements you may write, or ask a model admin.")
+            return
+        names = {"add_elements": ["under"], "move_element": ["element", "from", "to"], "rename": ["from"],
+                 "delete_element": ["element"], "set_metadata": ["element"]}[tool]
+        given = [args[k] for k in names if isinstance(args.get(k), str) and args[k]]
+        if tool == "add_elements" and not given and limited_anywhere(dim):
+            raise ApiError(f"You may not add elements at the top of '{dim.name}': your roles limit you to some of its elements.", None,
+                           "Add them under an element you may write (under), or ask a model admin.")
+        for name in given:
+            el = resolve_seen(dim, name)
+            if element_level(dim, el.id) < 2:
+                raise ApiError(f"You may not change element '{el.name}' of '{dim.name}': your roles do not give write on it.", None,
+                               "Leave it out, or ask a model admin to change the grants.")
+
+    def check_rights(self, dimension: str, roles: List[str], elements: Optional[List[str]] = None, sandbox: Optional[str] = None) -> dict:
+        """Each role's right on a dimension's elements, worked out from its grants (security step
+        1b), in the base or a sandbox: for model admins checking grants before and after a
+        commit. Per role: whether the dimension limits it, how many elements it may write, read
+        or not see, and for the elements named, the right and the grant that decides it."""
+        from .grants import RIGHTS, element_rights
+        if sandbox:
+            self._sandbox(sandbox)
+        model, pools = self._model(sandbox), self._subsets(sandbox)
+        dim = self._dimension(dimension, sandbox)
+        if not isinstance(roles, list) or not roles or not all(isinstance(r, str) and r.strip() for r in roles):
+            raise ApiError("Name the roles to check, as a list.", ["roles"], 'Write {"roles": ["APAC planners"]}.')
+        if len(roles) > 20:
+            raise ApiError(f"Check at most 20 roles at a time, not {len(roles)}.", [], "Split the roles over several calls.")
+        if elements is not None and (not isinstance(elements, list) or len(elements) > 1000):
+            raise ApiError("elements is a list of at most 1000 element names.", ["elements"], 'Write {"elements": ["APAC", "AU01"]}.')
+        ids = []
+        for name in elements or []:
+            ids.append(dim.resolve(str(name)).id)
+        grants = model.grants.get(dim.name, [])
+        engine = self._engine(sandbox)
+
+        def members_of(name: str) -> List[int]:
+            sub = next(x for n, x in pools[dim.name].items() if normalise(n) == normalise(name))
+            return members(dim, sub, engine.value)
+
+        out = []
+        for role in roles:
+            role = " ".join(role.split())
+            rights = element_rights(dim, grants, role, members_of)
+            entry: dict = {"role": role, "limited": rights is not None}
+            if rights is not None:
+                live = [r for e, r in enumerate(rights) if not dim.elements[e].deleted]
+                entry["counts"] = {name: sum(1 for r in live if r[0] == level) for level, name in reversed(list(enumerate(RIGHTS)))}
+                shown = []
+                for e in ids:
+                    level, i, frm = rights[e]
+                    item: dict = {"element": dim.elements[e].name, "right": RIGHTS[level]}
+                    if i is not None:
+                        g = grants[i]
+                        item["grant"] = {k: g[k] for k in ("element", "subset") if k in g} or {"dimension": dim.name}
+                        if frm is not None:
+                            item["inherited_from"] = dim.elements[frm].name
+                    shown.append(item)
+                if elements is not None:
+                    entry["elements"] = shown
+            out.append(entry)
+        return {"context": self._context(None, sandbox), "dimension": dim.name, "roles": out,
+                "note": "A role with no grant in this dimension is not limited by it."}
+
+    def save_grant(self, dimension: str, role: str, sandbox: Optional[str] = None, element: Optional[str] = None,
+                   subset: Optional[str] = None, right: Optional[str] = None, delete: bool = False, op_id: Optional[str] = None,
+                   attribute: Optional[str] = None) -> dict:
+        """Give a role a right (none, read or write) on an element or a subset of a dimension, or
+        take it away (delete: true), in a sandbox (security step 1a). commit_sandbox makes it part
+        of the model. Grants hide the elements a caller cannot read from names, search, describe_model, reads and exports, and limit which cells it may read and write."""
+        from .grants import ATTRIBUTE_RIGHTS, DIMENSION_RIGHTS, RIGHTS, grant_on, same_target
+        sb, replayed = self._structure_args(sandbox, op_id)
+        if replayed:
+            return replayed
+        model = self._model(sandbox)
+        dim = self._dimension(dimension, sandbox)
+        if not isinstance(role, str) or not role.strip():
+            raise ApiError("Name the role the grant is for.", ["role"], "Give the name of a role of the server's access store, such as \"APAC planners\".")
+        role = " ".join(role.split())
+        if (element is not None) + (subset is not None) + (attribute is not None) > 1:
+            raise ApiError("Give one of an element, a subset or an attribute; none gives a right on the dimension itself.", ["element", "subset", "attribute"],
+                           'Write {"element": "APAC"} for one element and what is under it, {"subset": "Open Months"}, {"attribute": "Salary"}, or none with right none to hide the dimension.')
+        if delete and right is not None:
+            raise ApiError("Give a right, or delete: true, not both.", ["right", "delete"],
+                           "Pass right to give or change the grant, or delete: true alone to take it away.")
+        whole = element is None and subset is None and attribute is None  # step 5a: a right on the dimension itself
+        if not delete and attribute is not None and right not in ATTRIBUTE_RIGHTS:
+            raise ApiError(f"A right on an attribute is none or read, not {right!r}.", list(ATTRIBUTE_RIGHTS),
+                           "Give none (the attribute hidden) or read; writing attribute values follows the dimension.")
+        if not delete and whole and right not in DIMENSION_RIGHTS:
+            raise ApiError(f"A right on the dimension itself is none, read or maintain, not {right!r}.", list(DIMENSION_RIGHTS),
+                           "Give none (the dimension and every cube that uses it hidden), read, or maintain (change its elements), or name an element or a subset.")
+        if not delete and not whole and attribute is None and right not in RIGHTS:
+            raise ApiError(f"right must be one of none, read, write, not {right!r}.", list(RIGHTS), "Give none (hidden), read or write.")
+        d = model.dimensions[dim.name]
+        if whole:
+            target: dict = {}
+        elif attribute is not None:
+            live = d.live_attributes()
+            a = next((x for x in live if normalise(x) == normalise(str(attribute))), None)
+            if a is None:
+                raise ApiError(f"Dimension '{dim.name}' has no attribute '{attribute}'.", live or ["(no attributes)"], "Name one of its attributes.")
+            target = {"attribute": a}
+        elif element is not None:
+            target = {"element": d.resolve(str(element)).name}
+        else:
+            given = " ".join(str(subset).split())
+            pool = sb.subsets[dim.name]  # the sandbox's subsets, its own saves too
+            found = next((x for n, x in pool.items() if normalise(n) == normalise(given)), None)
+            names = [x.name for x in pool.values() if getattr(x, "scope", "shared") == "shared"]
+            if found is None:
+                raise ApiError(f"Dimension '{dim.name}' has no subset '{given}'.", closest(given, names) or names[:10],
+                               "Name one of its subsets, or save the subset first.")
+            if getattr(found, "scope", "shared") != "shared":
+                raise ApiError(f"Subset '{found.name}' of '{dim.name}' is private: a private subset cannot carry rights.", None,
+                               "Grant to an element, or to a shared subset.")
+            if found.data is not None:
+                raise ApiError(f"Subset '{found.name}' of '{dim.name}' has a data stage: a number changing must not change who can see what.", None,
+                               "Grant to an element, or to a subset without a data stage.")
+            target = {"subset": found.name}
+        have = next((g for g in self._grants_in(sb, dim.name) if isinstance(g, dict)
+                     and normalise(str(g.get("role"))) == normalise(role) and same_target(g, target)), None)
+        if delete and have is None:
+            on = lambda g: f"{next(iter(grant_on(g)))} '{next(iter(grant_on(g).values()))}'" if grant_on(g) else "the dimension itself"  # noqa: E731
+            mine = [on(g) for g in self._grants_in(sb, dim.name) if isinstance(g, dict) and normalise(str(g.get("role"))) == normalise(role)]
+            raise ApiError(f"Role '{role}' has no grant on {on(target)} of '{dim.name}'.", mine or ["(no grants for this role)"],
+                           "Name one of its grants listed, or give one with right.")
+        if delete:
+            op = {"op": "delete_grant", "dimension": dim.name, "role": str(have["role"]), **target}  # type: ignore[index]
+        else:
+            op = {"op": "save_grant", "dimension": dim.name, "role": role, **target, "right": right}
+        self._restructure(sb, op)
+        sb.validated = None
+        result = {"context": self._context(None, sandbox), "changes": [op],
+                  "note": f"{'Removed' if delete else 'Saved'} in sandbox {sandbox}: describe_model with document: true in this sandbox shows "
+                          "the dimension's grants; commit_sandbox makes it part of the model. Grants hide the elements a caller cannot read from names, search, describe_model, reads and exports, and limit which cells it may read and write."}
+        if op_id:
+            sb.ops[op_id] = result
+        return result
+
+    def save_rights(self, role: str, cube: str, sandbox: Optional[str] = None, rule: Optional[str] = None, slice: Optional[Mapping] = None,
+                    deciders: Optional[Sequence[str]] = None, delete: bool = False, op_id: Optional[str] = None) -> dict:
+        """Give a role a rights rule on a cube, or on a slice of it, or take it away (delete: true), in
+        a sandbox (security step 4a, docs/data-driven-rights.md). commit_sandbox makes it part of
+        the model."""
+        from .structure import rights_key
+        sb, replayed = self._structure_args(sandbox, op_id)
+        if replayed:
+            return replayed
+        if not isinstance(role, str) or not role.strip():
+            raise ApiError("Name the role the rights rule is for.", ["role"], "Give the name of a role of the server's access store, such as \"Planners\".")
+        role = " ".join(role.split())
+        c = self._cube(cube, sandbox)
+        if c.kind != "model":
+            raise ApiError(f"Cube '{c.name}' is not a model cube: rights rules cover the cells of model cubes.", None, "Name one of the model's own cubes.")
+        if delete and rule is not None:
+            raise ApiError("Give a rule, or delete: true, not both.", ["rule", "delete"],
+                           "Pass rule to give or change the rights rule, or delete: true alone to take it away.")
+        if not delete and (not isinstance(rule, str) or not rule.strip()):
+            raise ApiError("Give the rights rule.", ["rule"], 'Write the right as a rule, such as "if(Status![Closed] = 1, \\"read\\", \\"write\\")".')
+        named: Dict[str, str] = {}
+        if slice is not None:
+            if not isinstance(slice, Mapping):
+                raise ApiError("slice is an object of dimension: element.", ["slice"], 'Write {"Version": "Actual"}.')
+            for dname, ename in slice.items():
+                pos = next((p for p, d in enumerate(c.dims) if normalise(d.name) == normalise(str(dname))), None)
+                if pos is None:
+                    raise ApiError(f"Cube '{c.name}' has no dimension '{dname}'.", closest(str(dname), [d.name for d in c.dims]) or [d.name for d in c.dims],
+                                   "Name one of the cube's dimensions.")
+                named[c.dims[pos].name] = c.dims[pos].resolve(str(ename)).name
+        if deciders is not None and (not isinstance(deciders, list) or not all(isinstance(d, str) and d.strip() for d in deciders)):
+            raise ApiError("deciders is a list of role names.", ["deciders"], 'Write ["Close managers"].')
+        where = {"role": role, "cube": c.name, **({"slice": named} if named else {})}
+        have = next((r for r in (self._sandbox_document(sb).get("rights") or []) if rights_key(r) == rights_key(where)), None)
+        if delete and have is None:
+            mine = [f"cube '{r.get('cube')}'" + (f" ({_slice_text(r['slice'])})" if isinstance(r.get("slice"), dict) and r["slice"] else "")
+                    for r in self._sandbox_document(sb).get("rights") or [] if isinstance(r, dict) and normalise(str(r.get("role"))) == normalise(role)]
+            raise ApiError(f"Role '{role}' has no rights rule on cube '{c.name}'" + (f" ({_slice_text(named)})" if named else "") + ".",
+                           mine or ["(no rights rules for this role)"], "Name one of its rights rules listed, or give one with rule.")
+        if delete:
+            op = {"op": "delete_rights", "role": str(have["role"]), "cube": c.name, **({"slice": named} if named else {})}  # type: ignore[index]
+        else:
+            op = {"op": "save_rights", **where, "rule": " ".join(str(rule).split()),
+                  **({"deciders": [" ".join(d.split()) for d in deciders]} if deciders else {})}
+        self._restructure(sb, op)
+        sb.validated = None
+        result = {"context": self._context(None, sandbox), "changes": [op],
+                  "note": f"{'Removed' if delete else 'Saved'} in sandbox {sandbox}: describe_model in this sandbox lists the rights rules and the "
+                          "dimensions each varies over; commit_sandbox makes it part of the model."}
+        if op_id:
+            sb.ops[op_id] = result
+        return result
+
     def save_subset(self, dimension: str, name: str, sandbox: Optional[str] = None, definition: Optional[Mapping] = None,
                     delete: bool = False, op_id: Optional[str] = None) -> dict:
         """Create, replace or delete a subset in a sandbox (8a.1). The definition is a format 1
         subset object; commit_sandbox makes it part of the model."""
         from .model import SYSTEM_PREFIX, is_system_name
-        from .subsets import standard_specs
+        from .subsets import private_key_ok, standard_specs
+        if not sandbox and (delete or (isinstance(definition, Mapping) and definition.get("scope") == "private")):
+            return self._save_private(dimension, name, definition, delete, op_id)  # step 5d
         if not sandbox:
             raise StructureError("Structure changes go in a sandbox.", ["sandbox"],
                                  "Call create_sandbox, pass its id as sandbox, review with diff_sandbox, then commit_sandbox.")
@@ -3446,7 +4332,8 @@ class Api:
         name = " ".join(str(name).split())
         if not name:
             raise ModelError(f"Dimension '{dim.name}' has a subset with an empty name.", None, "Give every subset a name.")
-        if is_system_name(name):
+        private = _PRIVATE_SAVE.get()  # step 5d: _save_private's own key
+        if is_system_name(name) and not (private and (delete or private_key_ok(name, definition))):
             raise ModelError(f"Subset '{name}' of '{dim.name}' starts with '{SYSTEM_PREFIX}', which is reserved for the standard subsets.",
                              list(standard_specs(dim)), f"Choose a name that does not start with '{SYSTEM_PREFIX}'; the standard subsets are generated for you.")
         if delete and definition is not None:
@@ -3460,6 +4347,12 @@ class Api:
         if delete and existing is None:
             find_subset(dim, name, ApiError, pool)
         model = sb.model or self.model
+        held = existing.name if existing is not None else name
+        roles = [str(g.get("role")) for g in self._grants_in(sb, dim.name) if isinstance(g, dict) and normalise(str(g.get("subset", ""))) == normalise(held)]
+        if roles and (delete or (isinstance(definition, Mapping) and "data" in definition)):  # security step 1a
+            why = "delete it" if delete else "give it a data stage (a number changing must not change who can see what)"
+            raise StructureError(f"Subset '{held}' of '{dim.name}' carries grants (roles {', '.join(roles)}), so you cannot {why}.", roles,
+                                 "Remove its grants first: save_grant with the role, the subset and delete: true.")
         if delete:
             op = {"op": "delete_subset", "dimension": dim.name, "subset": existing.name}  # type: ignore[union-attr]
         else:
@@ -3477,6 +4370,103 @@ class Api:
         if op_id:
             sb.ops[op_id] = result
         return result
+
+    def _save_private(self, dimension: str, name: str, definition: Optional[Mapping], delete: bool, op_id: Optional[str]) -> dict:
+        """save_subset of a private subset (security step 5d): straight to the model, no sandbox,
+        for any principal with read on it. Its owner is the caller; its name is the caller's own,
+        apart from other owners' private subsets, and not that of a shared subset it sees."""
+        if op_id and _op_key(op_id) in self._direct_ops:
+            return {**self._direct_ops[_op_key(op_id)], "replayed": True}
+        dim = self._dimension(dimension)
+        name = " ".join(str(name).split())
+        if not name:
+            raise ModelError(f"Dimension '{dim.name}' has a subset with an empty name.", None, "Give every subset a name.")
+        if delete and definition is not None:
+            raise ApiError("Give a definition, or delete: true, not both.", ["definition", "delete"],
+                           "Pass definition to create or replace the subset, or delete: true alone to delete it.")
+        view = self._seen_subsets(None).get(dim.name, {})
+        found = next((s for k, s in view.items() if normalise(k) == normalise(name)), None)
+        principal = PRINCIPAL.get()
+        if delete:
+            if found is None:
+                find_subset(dim, name, ApiError, view)
+            if found.scope != "private" or found.owner is None or (principal is not None and normalise(found.owner) != normalise(principal)):  # type: ignore[union-attr]
+                raise StructureError(f"Subset '{name}' of '{dim.name}' is shared: deleting it is a structure change, in a sandbox.", ["sandbox"],
+                                     "Call create_sandbox, pass its id as sandbox, then commit_sandbox (model admin).")
+            key, spec = found.name, None  # type: ignore[union-attr]
+        else:
+            owner = principal if principal is not None else definition.get("owner")  # type: ignore[union-attr]
+            if not isinstance(owner, str) or not owner:
+                raise ApiError("A private subset belongs to a principal, and this call has none.", ["owner"],
+                               "Give owner in the definition, or save a shared subset in a sandbox.")
+            if found is not None and found.scope != "private":
+                raise ModelError(f"Dimension '{dim.name}' has a shared subset '{found.name}'.", None,
+                                 "Give your private subset another name.")
+            spec = {**definition, "scope": "private", "owner": owner}  # type: ignore[dict-item]
+            self._private_names(dim, name, spec)
+            key = private_key(owner, name)
+        token = _PRIVATE_SAVE.set(True)
+        sid = self.create_sandbox(name="private subset")["sandbox"]
+        try:
+            if delete:
+                self.save_subset(dim.name, key, sid, delete=True)
+            else:
+                self.save_subset(dim.name, key, sid, definition=spec)
+                s = self._subsets(sid)[dim.name][next(k for k in self._subsets(sid)[dim.name] if normalise(k) == normalise(key))]
+                if subset_hidden(self._model(sid), self._model(sid).dimensions[dim.name], s):
+                    raise ApiError(f"The definition of subset '{name}' reads cells you cannot read.", None,
+                                   "Read a cube and cells your roles give read on.")
+            done = self.commit_sandbox(sid)
+        except NiisaError:
+            self.sandboxes.pop(sid, None)
+            raise
+        finally:
+            _PRIVATE_SAVE.reset(token)
+        op = {"op": "delete_subset" if delete else "save_subset", "dimension": dim.name, "subset": name,
+              **({"definition": dict(definition)} if not delete else {}), "scope": "private"}  # type: ignore[arg-type]
+        result = {"context": self._context(None, None), "changes": [op], "committed_version": done["version"],
+                  "note": f"{'Deleted' if delete else 'Saved'} your private subset: only you see it."}
+        if op_id:
+            self._direct_ops[_op_key(op_id)] = result
+        return result
+
+    def _private_names(self, dim, name: str, spec: Mapping) -> None:
+        """The names a private subset's definition gives, checked as the caller sees the model
+        (step 5d): an element, attribute or cube it may not see is unknown, as a misspelling."""
+        model = self.model
+        h = spec.get("hierarchy")
+        if isinstance(h, Mapping):
+            for k in ("below", "above"):
+                if k in h:
+                    resolve_seen(dim, str(h[k]))
+        p = spec.get("picklist")
+        if isinstance(p, Mapping) and isinstance(p.get("elements"), list):
+            for e in p["elements"]:
+                resolve_seen(dim, str(e))
+        attrs = [a for a in dim.live_attributes() if not hides_attribute(dim.name, a)]
+        named: List[object] = []
+        t, w, o = spec.get("text"), spec.get("where"), spec.get("sort")
+        if isinstance(t, Mapping) and "on" in t and normalise(str(t["on"])) != "name":
+            named.append(t["on"])
+        if isinstance(w, Mapping):
+            named += list(w)
+        if isinstance(o, Mapping) and o.get("attribute") is not None:
+            named.append(o["attribute"])
+        for a in named:
+            if not any(normalise(str(a)) == normalise(x) for x in attrs):
+                raise ModelError(f"Dimension '{dim.name}' has no attribute '{a}'.", attrs or ["(no attributes)"], "Use one of its attributes (listed).")
+        seen = [c for c in model.cubes.values() if c.kind in ("model", "link") and not c.deleted and not hides_cube(c) and reads_cube(c)]
+        for stage in (spec.get("data"), o):
+            if not isinstance(stage, Mapping) or "cube" not in stage:
+                continue
+            c = next((x for x in seen if normalise(x.name) == normalise(str(stage["cube"]))), None)
+            if c is None:
+                raise ModelError(f"There is no cube '{stage['cube']}'.", [x.name for x in seen], "Use one of the model's cubes.")
+            cell = stage.get("cell")
+            for dname, ename in (cell.items() if isinstance(cell, Mapping) else ()):
+                d = next((x for x in c.dims if normalise(x.name) == normalise(str(dname))), None)
+                if d is not None and not hides_dimension(d.name):
+                    resolve_seen(d, str(ename))
 
     def _restructure(self, sb: _Sandbox, op: Optional[dict], ops: Optional[List[dict]] = None, force_model: bool = False) -> List[CellKey]:
         """Add an operation to a sandbox (or give it `ops` instead) through the rebuild path, over
@@ -3629,7 +4619,8 @@ class Api:
                      aliases: Optional[Sequence[str]] = None, settings: Optional[Mapping] = None, op_id: Optional[str] = None,
                      default: Optional[str] = None, display_alias: Optional[str] = None, type: Optional[str] = None,
                      default_type: Optional[str] = None, round: Optional[bool] = None, clear: Optional[bool] = None,
-                     type_dimensions: Optional[Sequence[str]] = None, closed_through: Optional[str] = None) -> dict:
+                     type_dimensions: Optional[Sequence[str]] = None, closed_through: Optional[str] = None,
+                     format: Optional[str] = None, default_format: Optional[str] = None) -> dict:
         """Change labels and settings, in a sandbox (8a.3): the model's description and settings, a
         dimension's or cube's description, a dimension's default element and display alias (8b),
         an element's description and unit, and aliases to add. 8b.2: an element's type and a
@@ -3667,7 +4658,8 @@ class Api:
         kind = target_kind(target)
         given = {k: v for k, v in (("description", description), ("unit", unit), ("aliases", aliases), ("settings", settings),
                                    ("default", default), ("display_alias", display_alias), ("closed_through", closed_through), ("type", type),
-                                   ("default_type", default_type), ("type_dimensions", type_dimensions)) if v is not None}
+                                   ("format", format), ("default_type", default_type), ("default_format", default_format),
+                                   ("type_dimensions", type_dimensions)) if v is not None}
         if round is not None and not isinstance(round, bool):
             raise ApiError(f"round must be true or false, not {round!r}.", ["round"], "Pass round: true to round values to a narrower type.")
         if round and not any(k in given for k in ("type", "default_type", "type_dimensions")):
@@ -3684,7 +4676,7 @@ class Api:
         for key in given:
             if key not in valid:
                 raise ApiError(f"{key} cannot be set on the {kind}.", valid, f"On the {kind}, set {', '.join(valid)}.")
-        for key in ("description", "unit", "default", "display_alias", "closed_through", "type", "default_type"):
+        for key in ("description", "unit", "default", "display_alias", "closed_through", "type", "format", "default_type", "default_format"):
             if key in given and not isinstance(given[key], str):
                 raise ApiError(f"{key} must be text, not {given[key]!r}.", [key], f'Write {key} as a string; "" clears it.')
         doc = self._sandbox_document(sb)
@@ -3719,6 +4711,8 @@ class Api:
                 change[key] = hit
             elif key in ("type", "default_type"):
                 change[key] = self._new_type(model, target, key, value)
+            elif key in ("format", "default_format"):
+                change[key] = self._new_format(model, target, value)
             elif key == "type_dimensions":
                 change[key] = self._new_type_dimensions(model, target, value)
             elif key == "aliases":
@@ -4090,6 +5084,32 @@ class Api:
             missing = [n for n in own if n not in out]
             raise ApiError(f"The order leaves out {', '.join(repr(m) for m in missing)}.", own, "Name every dimension of the cube once.")
         return out
+
+    @staticmethod
+    def _new_format(model: Model, target: dict, value: str) -> Optional[str]:
+        """An element's format or a cube's default format (docs/display-formats.md), checked; "" clears
+        it. A format on a dimension no cube takes types and formats from would show on no cell, so it
+        is refused, naming the cubes that use the dimension."""
+        if value == "":
+            return None
+        problem = format_problem(value)
+        if problem:
+            raise ApiError(problem, FORMAT_OPTIONS, FORMAT_SUGGESTION)
+        if "element" not in target:
+            return value
+        dim = model.dimensions[target["dimension"]]
+        cubes = [c for c in model.cubes.values() if c.kind == "model" and not c.deleted and any(d is dim for d in c.dims)]
+        if any(c.dims[p] is dim for c in cubes for p in c.type_dimensions):
+            return value
+        el = target["element"]
+        if not cubes:
+            raise ApiError(f"No cube uses '{dim.name}' yet, so a format on '{el}' would show on no cell.", ["type_dimensions"],
+                           f"Set the format once a cube lists '{dim.name}' in its type_dimensions.")
+        names = [c.name for c in cubes]
+        quoted = ", ".join("'" + n + "'" for n in names)
+        raise ApiError(f"No cube takes formats from '{dim.name}': {quoted} use{'s' if len(cubes) == 1 else ''} it "
+                       f"without listing it in type_dimensions, so a format on '{el}' would show on no cell.", names,
+                       f'List it first: set_metadata with cube and type_dimensions, e.g. ["{dim.name}"]; or give the cube a default_format.')
 
     @staticmethod
     def _untyped_warning(model: Model, op: dict) -> Optional[str]:
@@ -4535,7 +5555,16 @@ class Api:
             table = []
             has_parent = {c for e in dim.elements if not e.deleted for c, _ in e.children}
             kind = lambda e: str(e.numeric_type) if e.numeric_type is not None else ("total" if e.children else "numeric")  # noqa: E731
-            for e in dim.elements:
+            if limited(dim):  # security step 1c: readable elements, each under its nearest readable ancestors
+                for e in dim.elements:
+                    if e.deleted or not sees(dim, e.id):
+                        continue
+                    ups = seen_parents(dim, e.id)
+                    if not ups:
+                        table.append([e.name, "", "", kind(e)])
+                    for p, w in ups:
+                        table.append([e.name, dim.elements[p].name, str(weight_text(w)), kind(e)])
+            for e in ([] if limited(dim) else dim.elements):
                 if e.deleted:
                     continue
                 if e.id not in has_parent:
@@ -4552,12 +5581,15 @@ class Api:
             shown = getattr(cube, "order", None) or list(range(len(cube.dims)))  # columns in the cube's order (restructure_cube)
             header = [cube.dims[p].name for p in shown] + ["value"]
             leaf = self.base.leaf.get(cube.name, {})
+            levels = cube_levels(cube.dims, cube.name)
             keys = sorted(k for k, v in leaf.items() if v is not None and (rule_values or cube.kind == "attribute" or self.base._winning(cube, k) is None
                                                                     or self.base.stets_at(cube.name, k) is not None))  # an input where its rule stets (4b.2c)
             table = []
             for k in keys:
                 if any(cube.dims[p].elements[e].deleted for p, e in enumerate(k)):
                     continue  # a cell under a deleted element cannot be read or loaded back
+                if levels is not None and cell_level(levels, k) == 0:
+                    continue  # security step 2: a cell the caller may not read
                 v = self.base.value(cube.name, k)
                 if v is None:
                     continue
@@ -4694,10 +5726,12 @@ class Api:
         d0 = next(d for d in doc["dimensions"] if normalise(d["name"]) == normalise(dim.name))
         d1 = next(d for d in after["dimensions"] if normalise(d["name"]) == normalise(dim.name))
         depends += [f"subset '{k}' of '{dim.name}'" for k, v in (d0.get("subsets") or {}).items() if (d1.get("subsets") or {}).get(k) != v]
+        depends += [f"the grant of role '{g.get('role')}' on attribute '{a}'" for g in d0.get("grants") or [] if isinstance(g, dict)
+                    and isinstance(g.get("attribute"), str) and normalise(g["attribute"]) == normalise(a)]
         if depends:
             n = len(depends)
             raise StructureError(f"{n} thing{'s use' if n != 1 else ' uses'} attribute '{a}' of '{dim.name}', so it cannot be deleted yet.", depends,
-                                 "Change or delete those first (save_rule, save_subset, set_metadata display_alias), then delete it.")
+                                 "Change or delete those first (save_rule, save_subset, set_metadata display_alias, save_grant), then delete it.")
         before = sum(1 for w in sb.writes.values() if w.op_id == DELETED)
         op = {"op": "delete_attribute", "dimension": dim.name, "attribute": a}
         result = self._added(sb, op, "Deleted", "its values are cleared and it is hidden; reverting the commit brings it back;", op_id)
@@ -5038,14 +6072,19 @@ class Api:
         model = self._model(sandbox)
         c = self._cube(cube, sandbox)
         coord = self._coord(c, cell)
+        levels = cube_levels(c.dims, c.name)  # security step 3: what the caller may not read is counted, never named or valued
+        if levels is not None and cell_level(levels, coord) == 0:
+            raise ApiError(f"You may not read cell {_label(c, coord)}.", None, UNREAD_SUGGESTION)
         engine = self._engine(sandbox)
         data = engine.input_cells()
         evaluator = Evaluator(model, data)
-        explained = evaluator.explain(c.name, c.names(coord))
+        explained = evaluator.explain(c.name, c.names(coord), None if levels is None else (lambda k: cell_level(levels, k) == 0))
         if trace:
             steps, end = evaluator.trace(c.name, c.names(coord), TRACE_STEPS)
             explained.update(trace=steps, trace_end=end)
         explained = _json_values(explained)
+        if VIEWER.get() is not None:
+            self._redact_explain(model, c, explained)
         history = [{"version": e["version"], "sandbox": e["sandbox"], "op_id": e["op_id"], "old": _out(e["old"]), "new": _out(e["new"]),
                     "by": self.authors.get(e["version"])}
                    for e in self.history.get((c.name, coord), [])]
@@ -5055,6 +6094,9 @@ class Api:
         explained.pop("cube", None)
         if "top_contributors" in explained:
             explained = _with_fixed(explained, "top_contributors")
+        if levels is not None and cell_level(levels, coord) == 1:  # step 4d: why it is read only, as a refused write says
+            explained["access"] = "read"
+            explained["read_only_because"] = self._read_only_reason(coord, levels)
         result = {"context": self._context(c, sandbox), **explained, "history": history}
         pattern = (self._sandbox(sandbox).patterns if sandbox else self.patterns).get((c.name, coord))
         if pattern:
@@ -5066,6 +6108,47 @@ class Api:
             }
         return result
 
+    def _hidden_cell(self, model: Model, cube_name: object, names: object) -> bool:
+        """Whether a cell an answer names (a cube's name and its {dimension: element} names, maybe
+        only some dimensions) holds an element the caller cannot see, or is a cell it may not read."""
+        cube = model.cubes.get(cube_name) if isinstance(cube_name, str) else None
+        if cube is None or not isinstance(names, Mapping):
+            return False
+        coord: Optional[List[int]] = []
+        for d in cube.dims:
+            n = names.get(d.name)
+            if not isinstance(n, str) or not d.has(n):
+                coord = None
+                continue
+            e = d.resolve(n).id
+            if not sees(d, e):
+                return True
+            if coord is not None:
+                coord.append(e)
+        levels = cube_levels(cube.dims, cube.name)
+        return coord is not None and levels is not None and cell_level(levels, tuple(coord)) == 0
+
+    def _redact_explain(self, model: Model, c: Cube, explained: dict) -> None:
+        """explain_cell for a caller limited by grants (security step 3): a rule's inputs it may
+        not read are counted, and the rule's text and formula are not shown when it reads such a
+        cell or names an element the caller cannot see; a trace through such cells is not shown."""
+        if explained.get("source") == "rule":
+            rule = next(r for r in c.rules if r.name == explained["rule"])
+            named = _rule_hidden(c, rule)
+            shown = [i for i in explained["inputs"] if not self._hidden_cell(model, i.get("cube"), i.get("cell"))]
+            unread = len(explained["inputs"]) - len(shown)
+            if unread or named:
+                for key in ("rule_text", "rule_description", "formula"):
+                    explained.pop(key, None)
+                explained["inputs"] = shown
+                if unread:
+                    explained["inputs_you_cannot_read"] = unread
+                explained["rule_note"] = RULE_HIDDEN
+        if "trace" in explained and _names_hidden(lambda cube, cell: self._hidden_cell(model, cube, cell), [explained["trace"], explained.get("trace_end")]):
+            explained.pop("trace")
+            explained.pop("trace_end", None)
+            explained["trace_note"] = TRACE_HIDDEN
+
     # ----- 13. drill_through --------------------------------------------------------------
     def drill_through(self, cube: str, cell: Mapping[str, str], sandbox: Optional[str] = None, limit: int = 50) -> dict:
         c = self._cube(cube, sandbox)
@@ -5073,13 +6156,20 @@ class Api:
         engine = self._engine(sandbox)
         limit = max(1, min(int(limit), MAX_ROWS))
         weights = [dim.leaves_under(e) for dim, e in zip(c.dims, coord)]
-        rows = []
+        levels = cube_levels(c.dims, c.name)  # security step 3: inputs the caller may not read are counted only
+        if levels is not None and cell_level(levels, coord) == 0:
+            raise ApiError(f"You may not read cell {_label(c, coord)}.", None, UNREAD_SUGGESTION)
+        rows, unread = [], 0
         for k in _shown_inputs(engine, c):
             if all(k[p] in w for p, w in enumerate(weights)):
+                if levels is not None and cell_level(levels, k) == 0:
+                    unread += 1
+                    continue
                 v = engine.leaf[c.name][k]
                 rows.append((_size(v), k, v, _prod(weights[p][k[p]] for p in range(len(k)))))
         rows.sort(key=lambda r: (-r[0], r[1]))
-        result = {"context": self._context(c, sandbox), "cell": c.names(coord), "input_cells": len(rows),
+        result = {"context": self._context(c, sandbox), "cell": c.names(coord), "input_cells": len(rows) + unread,
+                  **({"input_cells_you_cannot_read": unread} if unread else {}),
                   "rows": [{"cell": c.names(k), "value": _out(v), "weight": weight_text(w)} for _, k, v, w in rows[:limit]],
                   "note": "Stage 1 has no transaction store; these are the input leaf cells under this cell, largest first."}
         result = _with_fixed(result, "rows")
@@ -5153,6 +6243,27 @@ def _outline(dim: Dimension, root: int) -> List[str]:
 
     walk(root, 0, 1)
     return lines
+
+
+def _seen_outlines(dim: Dimension, tops: Mapping[str, int]) -> Dict[str, List[str]]:
+    """describe_model's outlines as a limited caller sees them (grants.seen_outline): a hierarchy
+    whose top is hidden is not named; each of its readable tops gives an outline of its own."""
+    def text(depth: int, eid: int, w) -> str:
+        prefix = {1: "", -1: "-", 0: "~"}.get(w) if isinstance(w, int) else None
+        return "  " * depth + (f"*{weight_text(w)} " if prefix is None else prefix) + dim.elements[eid].name
+
+    out: Dict[str, List[str]] = {}
+    for h, root in tops.items():
+        lines = seen_outline(dim, root)
+        if sees(dim, root):
+            out[h] = [text(*x) for x in lines]
+            continue
+        current: List[str] = []
+        for depth, eid, w in lines:
+            if depth == 0:
+                current = out.setdefault(dim.elements[eid].name, [])
+            current.append(text(depth, eid, w))
+    return out
 
 
 def _tops(dim: Dimension) -> Dict[str, int]:
@@ -5241,6 +6352,12 @@ RULE_CHECK = "stored rule cells the sandbox leaves empty through an empty diviso
 def _cube_names(model: Model) -> List[str]:
     """The cubes a tool can name: not the internal companions of rules that stet (4b.2c)."""
     return [n for n, c in model.cubes.items() if c.kind != "input" and not c.deleted]
+
+
+def _seen_cube_names(model: Model) -> List[str]:
+    """The cubes the call's caller can name: not those a hidden dimension keeps from it (step 5a),
+    nor those its roles give no read on (security review)."""
+    return [n for n, c in model.cubes.items() if c.kind != "input" and not c.deleted and not hides_cube(c) and reads_cube(c)]
 
 
 def _shown_inputs(engine: IncrementalEngine, c: Cube) -> List[Coord]:
@@ -5366,7 +6483,7 @@ OPERATIONS = [
     "describe_model", "search_elements", "list_functions", "read_slice", "read_cells", "create_sandbox", "write_cells", "diff_sandbox",
     "refresh_sandbox", "validate_sandbox", "commit_sandbox", "discard_sandbox", "explain_cell", "drill_through",
 ]
-STRUCTURE_OPERATIONS = ["save_subset", "save_rule", "set_metadata", "add_elements", "add_dimension", "add_attribute", "add_cube", "restructure_cube", "rename", "move_element", "delete_element", "delete_cube", "delete_dimension", "delete_attribute", "save_link", "delete_link", "load_dimension", "apply_model_document", "undo_structure"]  # model building (stage plan 8a), always in a sandbox
+STRUCTURE_OPERATIONS = ["save_subset", "save_grant", "save_rights", "check_rights", "save_rule", "set_metadata", "add_elements", "add_dimension", "add_attribute", "add_cube", "restructure_cube", "rename", "move_element", "delete_element", "delete_cube", "delete_dimension", "delete_attribute", "save_link", "delete_link", "load_dimension", "apply_model_document", "undo_structure"]  # model building (stage plan 8a), always in a sandbox
 DATA_OPERATIONS = ["export", "load_cube", "load_data"]  # files from the import folder, committed in one step (stage plan 8a.6)
 
 

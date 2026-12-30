@@ -156,6 +156,11 @@ impl Translate {
         self.old.is_empty() && self.new.is_empty()
     }
 
+    /// Dec 25: no element or attribute is renamed either way, so `element` gives every name back.
+    pub fn keeps_element_names(&self) -> bool {
+        self.old.steps.iter().chain(&self.new.steps).all(|s| s.0 != "element" && s.0 != "attribute")
+    }
+
     pub fn dimension(&self, name: &str) -> String {
         if self.none() { name.to_string() } else { self.new.dimension(&self.old.dimension(name, true), false) }
     }
@@ -353,6 +358,12 @@ pub fn rename_document(doc: &mut Value, op: &Value) {
                             }
                         }
                     }
+                    // security step 1a: a grant follows its element
+                    for g in d.get_mut("grants").and_then(|g| g.as_array_mut()).into_iter().flatten() {
+                        if g.get("element").is_some_and(|e| e.is_string() && is_name(e, &old)) {
+                            g["element"] = json!(new);
+                        }
+                    }
                 } else {
                     if let Some(m) = d.get("attributes").and_then(|a| a.as_object()).cloned() {
                         d["attributes"] = Value::Object(renamed_key(&m, &old, &new));
@@ -367,10 +378,33 @@ pub fn rename_document(doc: &mut Value, op: &Value) {
                     if is_name(&d["display_alias"], &old) {
                         d["display_alias"] = json!(new);
                     }
+                    // security step 5a: an attribute's grants follow it
+                    for g in d.get_mut("grants").and_then(|g| g.as_array_mut()).into_iter().flatten() {
+                        if g.get("attribute").is_some_and(|e| e.is_string() && is_name(e, &old)) {
+                            g["attribute"] = json!(new);
+                        }
+                    }
                 }
             }
         }
         _ => {}
+    }
+    // Security step 4a: a rights rule names its cube, and its slice names dimensions and elements.
+    for r in doc.get_mut("rights").and_then(|v| v.as_array_mut()).into_iter().flatten() {
+        if !r.is_object() {
+            continue;
+        }
+        if kind == "cube" && is_name(&r["cube"], &old) {
+            r["cube"] = json!(new);
+        }
+        if let Some(sl) = r.get("slice").and_then(|v| v.as_object()).cloned() {
+            if kind == "dimension" {
+                r["slice"] = Value::Object(renamed_key(&sl, &old, &new));
+            } else if kind == "element" {
+                let dim = s(&op["dimension"]);
+                r["slice"] = Value::Object(sl.iter().map(|(k, v)| (k.clone(), if same(k, &dim) && is_name(v, &old) { json!(new) } else { v.clone() })).collect());
+            }
+        }
     }
     if let Some(dims) = doc["dimensions"].as_array_mut() {
         for x in dims.iter_mut() {

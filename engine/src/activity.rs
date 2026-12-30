@@ -198,6 +198,9 @@ impl<K: Key> Api<K> {
                 && args["since"].as_str().filter(|s| !s.is_empty()).is_none_or(|s| at >= s)
                 && args["until"].as_str().filter(|u| !u.is_empty()).is_none_or(|u| !at.is_empty() && at <= u)
         };
+        // Security step 3: a structure change naming an element the caller cannot see is counted, not shown or searched.
+        let limited = crate::rights::active();
+        let op_hidden = |h: &Value| (limited && crate::rights::label_hidden(meta, &crate::structure::op_label(h))) || crate::rights::private_hidden(h);
         self.with_index(|ix| {
             // words that must all appear in the commit's record: who, call, sandbox, cubes, structure
             let words: Vec<String> = args["text"].as_str().map(|t| t.to_lowercase().split_whitespace().map(String::from).collect()).unwrap_or_default();
@@ -210,7 +213,7 @@ impl<K: Key> Api<K> {
                     hay.push(' ');
                     hay.push_str(meta.cubes.get(*c).map_or("", |x| x.name.as_str()));
                 }
-                for h in ops.get(&v).into_iter().flatten() {
+                for h in ops.get(&v).into_iter().flatten().filter(|h| !op_hidden(h)) {
                     hay.push(' ');
                     hay.push_str(&h.to_string());
                 }
@@ -232,7 +235,8 @@ impl<K: Key> Api<K> {
                         json!({"cube": cm.map(|x| x.name.clone()), "cube_index": c, "kind": cm.map(|x| x.kind.clone()),
                                "deleted": cm.is_some_and(|x| x.deleted), "cells": n, "text_cells": t})
                     }).collect();
-                let these = ops.get(&v).map(Vec::as_slice).unwrap_or(&[]);
+                let all = ops.get(&v).map(Vec::as_slice).unwrap_or(&[]);
+                let these: Vec<&Value> = all.iter().filter(|h| !op_hidden(h)).copied().collect();
                 let structure: Vec<Value> = these.iter().take(OPS_SHOWN).map(|h| {
                     let mut l = shorten(crate::structure::op_label(h));
                     l["op"] = h["op"].clone();
@@ -242,6 +246,9 @@ impl<K: Key> Api<K> {
                                      "cells": cells, "structure": structure});
                 if these.len() > OPS_SHOWN {
                     row["structure_count"] = json!(these.len());
+                }
+                if these.len() < all.len() {
+                    row["structure_you_cannot_read"] = json!(all.len() - these.len());
                 }
                 row
             }).collect();
@@ -273,6 +280,19 @@ impl<K: Key> Api<K> {
             }).collect();
             Value::Object(m)
         };
+        // Security step 3: a cell the caller may not read is counted, never named or valued.
+        let limited = crate::rights::active();
+        let rights = if limited { self.cube_rights_of(c) } else { None };
+        let unread = std::cell::Cell::new(0usize);
+        let hidden = |coord: &[u32]| -> bool {
+            let h = limited
+                && (meta.cubes[c].dims.iter().zip(coord).any(|(&d, &e)| !crate::rights::sees(&meta.dimensions[d], e))
+                    || rights.as_ref().is_some_and(|r| r.level(coord) == 0));
+            if h {
+                unread.set(unread.get() + 1);
+            }
+            h
+        };
         let old = |o: Option<V>| o.map_or(Value::Null, |x| x.to_json());
         let new = |n: Option<&In>| n.map_or(Value::Null, |x| x.to_json());
         let mut total: usize;
@@ -282,6 +302,9 @@ impl<K: Key> Api<K> {
             for i in offset..(offset + limit).min(total) {
                 let (o, n) = l.entry(i)?;
                 let Some(c) = l.coord(i)? else { continue }; // a later reshape left it nowhere
+                if hidden(&c) {
+                    continue;
+                }
                 cells.push(json!({"cell": named(&c), "old": old(o), "new": new(n.as_ref())}));
             }
         } else {
@@ -291,6 +314,9 @@ impl<K: Key> Api<K> {
             for &(l, i) in filed.iter().skip(offset).take(limit) {
                 let (o, n) = l.entry(i)?;
                 let Some(c) = l.coord(i)? else { continue }; // a later reshape left it nowhere
+                if hidden(&c) {
+                    continue;
+                }
                 cells.push(json!({"cell": named(&c), "old": old(o), "new": new(n.as_ref())}));
             }
             total = filed.len();
@@ -301,13 +327,16 @@ impl<K: Key> Api<K> {
                 .collect();
             found.sort_unstable_by(|a, b| a.0.cmp(b.0));
             for (coord, e) in found {
-                if total >= offset && cells.len() < limit {
+                if total >= offset && cells.len() < limit && !hidden(coord) {
                     cells.push(json!({"cell": named(coord), "old": old(e.old), "new": new(e.new.as_ref())}));
                 }
                 total += 1;
             }
         }
         let mut out = json!({"version": v, "cube": meta.cubes[c].name, "total": total, "offset": offset, "cells": cells});
+        if unread.get() > 0 {
+            out["cells_you_cannot_read"] = json!(unread.get());
+        }
         if v <= self.history_floor && v > 0 {
             out["note"] = json!(format!("History older than {} days is not kept (up to version {}): this commit's cells are no longer listed; \
                                          activity still counts them.", crate::persist::history_days(), self.history_floor));

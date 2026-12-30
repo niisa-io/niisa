@@ -39,6 +39,7 @@ Writing the log never stops or slows the server: if a write fails, the server sa
 | `startup` | info | `command` (`serve`, `load`, `checkpoint`, `compile`), `dir`, `niisa_version`, `log_schema`, and the command's options (`durable` and `threads` for serve; `cube`, `file`, `replace`, `strict` for load; `model_dir`, `discard_commits` for compile) |
 | `recovery` | info | `version`, `commits_replayed`, `cells_replayed`, `log_bytes`, `read_log_seconds`, `start_to_serving_seconds` (durable servers) |
 | `serving` | info | `model`, `version`, `build_seconds`, `max_rss_mb`: the model is open |
+| `start_phases` | info | `dir`, `seconds`, `cores`, `phases`, `rules`, `slowest_rules`: where opening the model spent its time. Each phase has its `seconds`, the `cores` it kept busy on average and the memory held after it (`rss_mb`); `slowest_rules` names up to 15 rules with their `cube`, `cells`, `seconds` and `cores` |
 | `model_unavailable` | error | `model`, `dir`, `problem`, `seconds`: a model of the folder could not be opened (or opening it panicked); it is set aside and the others are served |
 | `model_opened` | info | `model`, `seconds`: opened beside the models already served |
 | `model_reopening` | error | `model`, `problem`, `sandboxes_lost`: as `model_reopened`, for a large model, opened again while the others are served |
@@ -63,6 +64,7 @@ Writing the log never stops or slows the server: if a write fails, the server sa
 | `panic` | error | `message`, `location` (file:line), `thread`: logged for every panic, also those a call catches (which then log `internal_error` too) |
 | `checkpoint` | info | `version`, `commits_folded`, `cubes_rewritten`, `seconds` |
 | `checkpoint_failed` | warn | `problem`; the commit log still holds everything and the checkpoint is retried |
+| `checkpoint_gave_way` | debug | `after_seconds`; a checkpoint stopped so a write could go first, and is made again at the next quiet moment |
 | `loaded` | info | `niisa load`'s report: `cube`, `rows`, `refused`, cells before and after |
 | `commits_kept` | info | `dir`, `version`: `niisa compile` kept committed changes across an additive model change |
 | `commits_discarded` | warn | `dir`, `version`: `niisa compile --discard-commits` deleted committed changes |

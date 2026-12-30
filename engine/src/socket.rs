@@ -31,7 +31,7 @@ pub(crate) type Early<'e> = Option<&'e mut dyn FnMut(Option<Value>)>;
 
 /// NIISA_CHECKPOINT_BEFORE_ANSWER=1: a checkpoint a call made due is written before its answer
 /// is sent, as before Dec 8, for comparison.
-fn checkpoint_before_answer() -> bool {
+pub(crate) fn checkpoint_before_answer() -> bool {
     std::env::var("NIISA_CHECKPOINT_BEFORE_ANSWER").is_ok_and(|v| v == "1")
 }
 
@@ -40,6 +40,21 @@ fn checkpoint_before_answer() -> bool {
 /// waited 6.7 to 16.4 s for one at full size). The answer is then returned as None. Writers stay
 /// held out and a stop waits until the checkpoint is done, as before.
 pub(crate) fn answer_with(hub: &RwLock<Hub>, line: &str, sid: Option<u64>, early: Early) -> Option<Value> {
+    let r = answer_inner(hub, line, sid, early);
+    // A refused call, kept as the session's last error for report_issue (0.2 item 10).
+    if let (Some(sid), Some(out)) = (sid, r.as_ref()) {
+        if out["result"]["isError"] == true {
+            if let Ok(m) = serde_json::from_str::<Value>(line) {
+                if m["method"] == "tools/call" {
+                    crate::report::remember(sid, m["params"]["name"].as_str().unwrap_or(""), &m["params"]["arguments"], &out["result"]);
+                }
+            }
+        }
+    }
+    r
+}
+
+fn answer_inner(hub: &RwLock<Hub>, line: &str, sid: Option<u64>, early: Early) -> Option<Value> {
     let message = match serde_json::from_str::<Value>(line) {
         Ok(m) => m,
         Err(e) => return Some(json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": format!("Parse error: {e}")}})),
@@ -81,6 +96,8 @@ pub(crate) fn answer_with(hub: &RwLock<Hub>, line: &str, sid: Option<u64>, early
     // A sandbox structure call first runs alone up to its rebuild (milliseconds, changing
     // nothing), then makes the rebuild beside readers, then publishes (docs/sandbox-rebuilds.md).
     // The work budget (engine.rs `budget`) covers the plan, the rebuild and the call, not the link fills after.
+    // Dec 29: counted from before it waits for the hub, so a running checkpoint gives way to it
+    let _writing = crate::checkpointer::writing();
     let budget = if message["method"] == "tools/call" { crate::engine::budget::start(tool) } else { None };
     let (prep, busy) = if message["method"] == "tools/call" && crate::server::PLANNED_REBUILDS.contains(&tool) && !crate::server::no_plan() {
         let mut alone = crate::sessions::hold(hub, sid, tool, model);
@@ -250,7 +267,9 @@ fn session(calls: mpsc::Sender<Job>, stream: UnixStream, id: u64) {
 
 /// Answer connections on `path` until the process is stopped (SIGTERM stops it cleanly).
 pub fn serve(hub: Hub, path: &Path) -> ! {
-    serve_shared(Arc::new(RwLock::new(hub)), path)
+    let shared = Arc::new(RwLock::new(hub));
+    crate::checkpointer::start(shared.clone());
+    serve_shared(shared, path)
 }
 
 /// As `serve`, for a hub the modeller UI shares (`--ui`).
@@ -407,7 +426,7 @@ pub fn connect(path: &Path, wait: f64, probe: bool, principal: Option<&str>, tok
 }
 
 /// A writer's hold that lets readers in except while it writes (step B, link fills).
-struct Split<'a>(Option<crate::sessions::Held<parking_lot::RwLockUpgradableReadGuard<'a, Hub>>>);
+pub(crate) struct Split<'a>(pub(crate) Option<crate::sessions::Held<parking_lot::RwLockUpgradableReadGuard<'a, Hub>>>);
 
 impl crate::hub::LinkLock for Split<'_> {
     fn hub(&self) -> &Hub {

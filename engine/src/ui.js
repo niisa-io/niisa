@@ -19,6 +19,17 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem("niisa." + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem("niisa." + k, JSON.stringify(v)); } catch (e) { /* storage off: per-visit only */ } },
 };
+// The locale values and times show in (display formats; the picker is near the end).
+const LOCALE_NAMES = {"en-AU": "English (Australia)", "en-US": "English (United States)", "en-GB": "English (United Kingdom)",
+                      "de-DE": "German (Germany)", "fr-FR": "French (France)", "de-CH": "German (Switzerland)"};
+let serverLocale = "en-US";
+// "none" (the user, Dec 26): no formats, values exactly as stored; times in the browser's own way.
+const NO_FORMATS = "none";
+const myLocale = () => { const l = store.get("locale", null); return l in LOCALE_NAMES || l === NO_FORMATS ? l : null; };
+function shownLocale() { return myLocale() || serverLocale; }
+const localeName = (l) => l === NO_FORMATS ? "None (exact values)" : LOCALE_NAMES[l] || l;
+const gridLocale = () => shownLocale() === NO_FORMATS ? null : shownLocale();
+const timeLocale = () => shownLocale() === NO_FORMATS ? undefined : shownLocale();
 const visit = {
   get(k) { try { return sessionStorage.getItem("niisa." + k); } catch (e) { return null; } },
   set(k, v) { try { sessionStorage.setItem("niisa." + k, v); } catch (e) { /* storage off */ } },
@@ -389,7 +400,7 @@ async function exportRules(srv, model, cube) {
 function reloadDialog(srv) {
   const open = srv.info ? srv.info.open_sandboxes : 0;
   const m = modal(`<h2>Reload from disk</h2><p>Read every model on <b>${esc(serverName(srv))}</b> again from its files: committed data and structure as saved, and any model added to or removed from its folder.</p>
-    <p class="muted" style="font-size:13px">A server started with --memory-only has not saved its commits; they are lost. Open sandboxes live only in memory, so reload is refused while any is open${open ? ` (${esc(open)} open now)` : ""}.</p>
+    <p class="muted" style="font-size:13px">A server started with --memory-only has not saved its commits; they are lost. Reload is refused while any sandbox is open${open ? ` (${esc(open)} open now)` : ""}.</p>
     <div id="rl-out"></div><div class="row" style="margin-top:12px"><button class="btn" id="rl-go">Reload</button><button class="btn2" id="rl-cancel">Cancel</button></div>`);
   $("#rl-cancel", m).onclick = closeModal;
   $("#rl-go", m).onclick = async (ev) => {
@@ -494,11 +505,18 @@ async function serverSandboxes(srv) {
   el.innerHTML = `<h3>Open sandboxes</h3>` + (!list.length ? `<p class="muted" style="margin:0">None open.</p>`
     : `<table class="list"><tr><th>Model</th><th>Sandbox</th><th>Opened by</th><th>Opened</th><th>Writes</th><th>Structure changes</th><th>Base</th><th></th></tr>${list.map((s, i) =>
       `<tr><td>${esc(s.model)}</td><td><b>${esc(s.id)}</b>${s.name && s.name !== s.id ? `<div class="tsmall">${esc(s.name)}</div>` : ""}</td>`
-      + `<td>${who(s.by)}${s.connected ? "" : `<div class="tsmall">not connected now</div>`}</td><td class="muted">${s.opened ? esc(when(s.opened)) : "before this build"}</td>`
+      + `<td>${who(s.by)}${s.connected ? "" : `<div class="tsmall">not connected now</div>`}</td><td class="muted">${s.opened ? esc(when(s.opened)) : "before this build"}${sbBack(s)}</td>`
       + `<td>${fmtNum(s.writes)}</td><td>${fmtNum(s.structure_changes)}</td><td class="muted">v${esc(s.base_version)}${s.behind ? ` <span class="tsmall">(${esc(s.behind)} behind)</span>` : ""}</td>`
       + `<td style="white-space:nowrap"><button class="btn2" data-sbx="${i}" data-act="diff">Changes…</button> <button class="btn2" data-sbx="${i}" data-act="commit">Commit…</button> <button class="btn2" data-sbx="${i}" data-act="discard">Discard…</button></td></tr>`).join("")}</table>
-      <p class="muted" style="font-size:12px;margin:8px 0 0">Sandboxes live in memory: a restart is refused while any is open. Commit checks the sandbox first, as commit_sandbox does, and Activity records it as the Explorer's. Discard drops its writes and structure changes; it cannot be undone.</p>`);
+      <p class="muted" style="font-size:12px;margin:8px 0 0">Open sandboxes come back after a restart, a kill or a crash; a restart is refused only while one is open that would not. Commit checks the sandbox first, as commit_sandbox does, and Activity records it as the Explorer's. Discard drops its writes and structure changes; it cannot be undone.</p>`);
   el.onclick = (ev) => { const b = ev.target.closest("[data-sbx]"); if (b) sandboxDialog(srv, list[+b.dataset.sbx], b.dataset.act); };
+}
+// Durable sandboxes (step 4): whether a sandbox came back after a restart, and one a restart would lose.
+function sbBack(s) {
+  const r = s.restored;
+  const back = !r ? "" : `<div class="tsmall">came back after a restart${r.at ? `: ${esc(when(r.at))}` : ""}${r.refreshed_from !== null && r.refreshed_from !== undefined
+    ? `, refreshed from v${esc(r.refreshed_from)}: the model's structure changed since it opened` : ""}</div>`;
+  return back + (s.lost_on_restart ? `<div class="tsmall error">would not come back after a restart</div>` : "");
 }
 function sandboxDialog(srv, s, act) {
   const title = {diff: "Changes in", commit: "Commit", discard: "Discard"}[act];
@@ -542,10 +560,25 @@ async function drawAccess(srv) {
   const how = `<p class="muted" style="font-size:13px;margin:8px 0 0">Rights are given on the command line (<code>niisa principal</code>, <code>niisa grant</code>, <code>niisa token create</code>) or by a server admin's agent with the access tools. See <code>docs/access.md</code>.</p>`;
   if (!a.folder) { pane.innerHTML = `<div class="card"><p style="margin:0">This server serves one model, so it has no access store: every session may do everything.</p></div>`; return; }
   if (!a.store) {
-    pane.innerHTML = `<div class="card"><h3>No access control</h3><p style="margin:0">This server has no access store, so nothing is checked: any agent that reaches it may read, write and commit anything, and MCP over HTTP cannot be turned on. To start, make yourself server admin: <code>niisa principal NAME --role server-admin</code> (a new folder from <code>niisa init</code> has one).</p>${how}</div>`;
+    const me = esc(a.server_principal || "you");
+    pane.innerHTML = `<div class="card offbanner"><h3>Access control is off</h3><p style="margin:0">This server has no access store, so nothing is checked: every agent that reaches it may read, write and commit anything, on every model, and MCP over HTTP cannot be turned on.</p>
+      <p style="margin:10px 0 0">Turning it on makes <b>${me}</b> (the user this server runs as, whom your own local agents act for) server admin. From then on a principal the store does not hold may do nothing: add the others, and give their roles rights, before they connect.</p>
+      <div class="row" style="margin-top:12px"><button class="btn" id="acc-on">Turn on access control</button></div><div id="acc-out"></div>
+      <p class="muted" style="font-size:13px;margin:8px 0 0">The same from a terminal: <code>niisa access on</code>; <code>niisa access off</code> turns it off again. Or ask a server admin's agent: <code>create_principal</code> with <code>turn_on: true</code>.</p></div>`;
+    $("#acc-on", pane).onclick = () => {
+      const m = modal(`<h2>Turn on access control</h2><p><b>${me}</b> becomes server admin. Every other principal may do nothing until it is added and its roles are given rights, on every model of this server. Agents connected as ${me} keep every right.</p>
+        <div id="on-out"></div><div class="row" style="margin-top:12px"><button class="btn" id="on-go">Turn on</button><button class="btn2" id="on-cancel">Cancel</button></div>`);
+      $("#on-cancel", m).onclick = closeModal;
+      const go = $("#on-go", m);
+      go.onclick = async () => {
+        go.disabled = true; go.textContent = "Turning on…";
+        try { await rpc(srv, "access_on"); closeModal(); toast(`Access control is on: ${me} is server admin.`); drawAccess(srv); }
+        catch (e) { $("#on-out", m).innerHTML = fail(e); go.disabled = false; go.textContent = "Turn on"; }
+      };
+    };
     return;
   }
-  const s = a.access, day = (t) => t ? esc(new Date(t).toLocaleString()) : `<span class="muted">never</span>`;
+  const s = a.access, day = (t) => t ? esc(new Date(t).toLocaleString(timeLocale())) : `<span class="muted">never</span>`;
   const principals = Object.entries(s.principals || {}).sort((x, y) => x[0].localeCompare(y[0]));
   const right = (r) => `<span class="rightbadge">${esc(r)}</span>`;
   const on = (g) => esc(g.model === "*" || !g.model ? "every model" : g.model) + (g.cube ? ` › ${esc(g.cube)}` : "");
@@ -607,7 +640,7 @@ async function drawTrash(srv) {
   }
   const total = ms.reduce((a, m) => a + (m.bytes || 0), 0);
   pane.innerHTML = `<div class="card"><table class="list"><tr><th>Model</th><th>Deleted</th><th>Size on disk</th><th></th></tr>${ms.map((m) =>
-    `<tr><td><b>${esc(m.name)}</b></td><td>${m.deleted ? esc(new Date(m.deleted * 1000).toLocaleString()) : "–"}</td><td>${m.bytes == null ? "in memory" : bytes(m.bytes)}</td>`
+    `<tr><td><b>${esc(m.name)}</b></td><td>${m.deleted ? esc(new Date(m.deleted * 1000).toLocaleString(timeLocale())) : "–"}</td><td>${m.bytes == null ? "in memory" : bytes(m.bytes)}</td>`
     + `<td style="text-align:right;white-space:nowrap"><button class="btn2" data-trash="restore" data-model="${esc(m.name)}">Restore</button> `
     + `<button class="btn2 danger" data-trash="delete" data-model="${esc(m.name)}">Delete for good…</button></td></tr>`).join("")}</table>
     <div class="row" style="margin-top:12px;align-items:center;gap:12px"><button class="btn2 danger" data-trash="empty">Empty trash…</button>
@@ -662,11 +695,11 @@ function trashDialog(srv, action, model, count) {
 }
 function restartDialog(srv, normal) {
   const info = srv.info || {}, d = info.details || {}, open = info.open_sandboxes || 0;
-  const built = d.built ? new Date(d.built * 1000).toLocaleString() : "unknown";
+  const built = d.built ? new Date(d.built * 1000).toLocaleString(timeLocale()) : "unknown";
   const m = modal(`<h2>Restart ${normal ? "normally" : "server"}</h2><p>Stop <b>${esc(serverName(srv))}</b> and start it again from its binary, ${normal
       ? "out of safe mode: every model it can open is served for reading and writing again, and links between models are filled. Models left out with --only or --skip are opened too."
       : "with the same models and settings."} A newer build installed since it started takes over (this one: ${esc(d.binary || "?")}, built ${esc(built)}).</p>
-    <p class="muted" style="font-size:13px">Committed data is kept. Open sandboxes live only in memory, so restart is refused while any is open${open ? ` (${esc(open)} open now)` : ""}. A call in progress finishes first; agents connected through niisa connect reconnect by themselves.</p>
+    <p class="muted" style="font-size:13px">Committed data is kept, and open sandboxes come back as they were${open ? ` (${esc(open)} open now)` : ""}; one whose model's structure changed since it opened comes back refreshed. Restart is refused only while a sandbox is open that would not come back. A call in progress finishes first; agents connected through niisa connect reconnect by themselves.</p>
     <div id="rs-out"></div><div class="row" style="margin-top:12px"><button class="btn" id="rs-go">Restart</button><button class="btn2" id="rs-cancel">Cancel</button></div>`);
   $("#rs-cancel", m).onclick = closeModal;
   $("#rs-go", m).onclick = async (ev) => {
@@ -681,7 +714,7 @@ function restartDialog(srv, normal) {
       }
       if (!fresh) throw new Error("The server did not come back within a minute; see its log, or start it again (Claude Desktop does on its next session).");
       srv.info = fresh; closeModal(); refresh(srv.id);
-      const b = fresh.details.built ? new Date(fresh.details.built * 1000).toLocaleString() : "?";
+      const b = fresh.details.built ? new Date(fresh.details.built * 1000).toLocaleString(timeLocale()) : "?";
       toast(`Restarted: binary built ${esc(b)}.`);
     } catch (e) { $("#rs-out", m).innerHTML = fail(e); ev.target.disabled = false; ev.target.textContent = "Restart"; }
   };
@@ -913,7 +946,7 @@ function importCubeDialog(srv, model) {
 }
 
 // ----- the main pane --------------------------------------------------------------------------
-const TABS = {trash: ["Models"], server: ["Connection", "Access", "Logs"], model: ["Overview", "Links", "Activity"], cube: ["Overview", "Rules", "Data", "Activity"], dim: ["Overview", "Elements", "Attributes", "Subsets", "Activity"]};
+const TABS = {trash: ["Models"], server: ["Connection", "Map", "Access", "Logs"], model: ["Overview", "Map", "Links", "Security", "Activity"], cube: ["Overview", "Rules", "Data", "Activity"], dim: ["Overview", "Elements", "Attributes", "Subsets", "Activity"]};
 const DEFAULT_TAB = {trash: "Models", server: "Connection", model: "Overview", cube: "Data", dim: "Overview"};
 let drawn = 0;   // guards against a slow answer drawing over a newer page
 
@@ -940,6 +973,8 @@ async function renderMain() {
   const ticket = ++drawn, p = parse(state.node), srv = serverById(p.sid), main = $("#main");
   if (!srv) { state.node = "server|here"; return renderMain(); }
   const tab = TABS[p.kind].includes(state.tab[p.kind]) ? state.tab[p.kind] : DEFAULT_TAB[p.kind];
+  // Full view belongs to the page it was asked on: another page or tab leaves it (the user, Dec 29).
+  if (state.maximised && main.dataset.shown && main.dataset.shown !== state.node + "|" + (state.tab[p.kind] || "")) { state.maximised = false; document.body.classList.remove("maxed"); showTreeButton(); }
   main.dataset.shown = state.node + "|" + (state.tab[p.kind] || "");
   const crumbs = [["server|" + p.sid, serverName(srv)]];
   if (p.model) crumbs.push([`model|${p.sid}|${p.model}`, p.model]);
@@ -952,7 +987,7 @@ async function renderMain() {
   try {
     if (p.kind === "server") {
       main.innerHTML = head("◉", serverName(srv), serverAddr(srv));
-      return tab === "Logs" ? drawLogs(srv) : tab === "Access" ? drawAccess(srv) : drawServer(srv);
+      return tab === "Logs" ? drawLogs(srv) : tab === "Access" ? drawAccess(srv) : tab === "Map" ? drawMap(srv) : drawServer(srv);
     }
     if (p.kind === "trash") {
       main.innerHTML = head(TRASH_ICON, "Trash", `Models deleted from ${serverName(srv)}, kept with their data and history until restored or deleted for good. Agents can move models here and restore them, but only you can delete one for good. Cubes, dimensions, elements, attributes and links deleted inside a model are not listed here: reverting the commit that deleted them brings them back.`);
@@ -963,7 +998,7 @@ async function renderMain() {
     if (ticket !== drawn) return;
     if (p.kind === "model") {
       main.innerHTML = head("M", p.model, `${plural(userCubes(d).length, "cube")} · ${plural(userDims(d).length, "dimension")} · `, "", versionLink(p.sid, p.model, versionOf(srv, p.model)));
-      return ({Overview: drawModelOverview, Links: drawLinks, Activity: drawActivity})[tab](d, p);
+      return ({Overview: drawModelOverview, Map: () => drawMap(srv, p.model), Links: drawLinks, Security: drawSecurity, Activity: drawActivity})[tab](d, p);
     }
     if (p.kind === "cube") {
       const c = d.cubes.find((x) => x.name === p.name);
@@ -998,7 +1033,7 @@ $("#main").addEventListener("click", (ev) => {
 const bytes = (n) => n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(1)} KB` : n < 1 << 30 ? `${(n / (1 << 20)).toFixed(1)} MB` : `${(n / (1 << 30)).toFixed(2)} GB`;
 const when = (secs) => { const d = new Date(secs * 1000), ago = Math.max(0, Date.now() / 1000 - secs);
   const rel = ago < 90 ? "just now" : ago < 5400 ? `${Math.round(ago / 60)} min ago` : ago < 129600 ? `${Math.round(ago / 3600)} h ago` : `${Math.round(ago / 86400)} days ago`;
-  return `${d.toLocaleString()} (${rel})`; };
+  return `${d.toLocaleString(timeLocale())} (${rel})`; };
 // The server itself: which build runs, how it saves, where its models live, memory against its limit.
 function serverCard(info) {
   const x = info.details;
@@ -1120,7 +1155,7 @@ function drawLogs(srv) {
     try {
       const r = await rpc(srv, "server_log", {...LOG_PRESETS[f.preset], ...(f.model ? {model: f.model} : {}), ...(f.text ? {text: f.text} : {}), limit: f.limit});
       const lvl = (l) => `<span class="${l === "error" ? "error" : l === "warn" ? "warnword" : "muted"}">${esc(l)}</span>`;
-      const at = (ts) => { const d = new Date(ts); return `${d.toLocaleDateString()} <b>${d.toLocaleTimeString()}</b>`; };
+      const at = (ts) => { const d = new Date(ts); return `${d.toLocaleDateString(timeLocale())} <b>${d.toLocaleTimeString(timeLocale())}</b>`; };
       const start = f.preset === "Startup" && r.events.length ? Date.parse(r.events[0].ts) : null;
       out.innerHTML = r.events.length ? `<table class="list logs"><tr><th>When</th>${start !== null ? "<th>After</th>" : ""}<th>Level</th><th>What</th><th>Model</th><th>Details</th></tr>${r.events.map((e) =>
         `<tr><td class="tsmall" style="white-space:nowrap">${at(e.ts)}</td>${start !== null ? `<td class="tsmall">${((Date.parse(e.ts) - start) / 1000).toFixed(1)} s</td>` : ""}`
@@ -1397,6 +1432,428 @@ function drawLinks(d, p) {
       <p class="muted" style="font-size:12px">Source dimensions neither mapped nor pinned are summed. Filled from the source's commits; open sandboxes keep their values until refreshed. <button class="crumb" data-go="${esc(`cube|${p.sid}|${p.model}|${l.name}`)}">See the map of every cell →</button></p>
       <p style="margin:10px 0 4px"><b>Rules that read it</b></p>${readers.length ? readers.map(([cn, n, r]) => `<div class="rule" style="border-top:0"><span class="rnum">${n}</span><div style="min-width:0;flex:1"><div class="code">${highlight(r)}</div><div class="rreads">${esc(cn)}, rule ${n} · <button class="crumb" data-go="${esc(`cube|${p.sid}|${p.model}|${cn}`)}">open ${esc(cn)}</button></div></div></div>`).join("") : `<p class="muted">No rule reads it yet.</p>`}</div>`;
   }).join("");
+}
+// ----- Security (docs/security-model.md): who may read and write what in this model -------------
+// Read only, like the rest of the Explorer: grants and rights rules are given by agents
+// (save_grant, save_rights, in a sandbox) and the command line. The view as a role is check_rights.
+async function drawSecurity(d, p) {
+  const srv = serverById(p.sid), pane = $("#pane");
+  pane.innerHTML = `<p class="muted">Reading…</p>`;
+  let doc, access;
+  try {
+    [doc, access] = await Promise.all([rpc(srv, "describe_model", {model: p.model, document: true}).then((r) => r.document || {}), rpc(srv, "access_info").catch(() => null)]);
+  } catch (e) { if ($("#pane") === pane) pane.innerHTML = `<div class="card">${fail(e)}</div>`; return; }
+  if ($("#pane") !== pane) return;
+  const right = (r) => `<span class="rightbadge r-${esc(r)}">${esc(r)}</span>`;
+  const dims = (doc.dimensions || []).filter((x) => !String(x.name).startsWith("#"));
+  const rules = d.rights || [];
+  const deciders = (r) => ((doc.rights || []).find((x) => x.role === r.role && x.cube === r.cube && JSON.stringify(x.slice || {}) === JSON.stringify(r.slice || {})) || {}).deciders || [];
+  const target = (g) => g.element ? esc(g.element) : g.subset ? `subset ${esc(g.subset)}` : g.attribute ? `attribute ${esc(g.attribute)}` : `<i>the dimension itself</i>`;
+  const store = access && access.access && access.access.roles ? Object.keys(access.access.roles) : [];
+  const named = new Set([...dims.flatMap((x) => (x.grants || []).map((g) => g.role)), ...rules.map((r) => r.role)]);
+  const roles = [...new Set([...named, ...store.filter((r) => r !== "server-admin")])].sort((a, b) => a.localeCompare(b, undefined, {sensitivity: "base"}));
+  const granted = dims.filter((x) => (x.grants || []).length);
+  const how = `<p class="muted" style="font-size:12px;margin:8px 0 0">Read only. Agents change grants with <code>save_grant</code> and rights rules with <code>save_rights</code>, in a sandbox; model admins and server admins see everything. How rights combine: a cell's right is each role's lowest over the dimensions (and its rights rules), then the highest across the caller's roles.</p>`;
+  const grantsCard = `<div class="card"><h3>Grants</h3>${granted.length ? granted.map((x) => `<p style="margin:10px 0 4px"><button class="crumb" data-go="${esc(`dim|${p.sid}|${p.model}|${x.name}`)}" style="font-weight:700">${esc(x.name)}</button> <span class="muted">${plural(x.grants.length, "grant")}</span></p>
+      <table class="list"><tr><th>Role</th><th>On</th><th>Right</th></tr>${x.grants.slice().sort((a, b) => a.role.localeCompare(b.role)).map((g) => `<tr><td><b>${esc(g.role)}</b></td><td>${target(g)}</td><td>${right(g.right)}</td></tr>`).join("")}</table>`).join("")
+    : `<p class="muted" style="margin:0">No dimension of this model has grants, so every role with read on the model reads all its elements.</p>`}
+    <p class="muted" style="font-size:12px;margin:8px 0 0">A role with no grant in a dimension is not limited by it. Once it has one, an element no grant reaches is hidden from it; a grant on a total covers what is under it.</p></div>`;
+  const rulesCard = `<div class="card"><h3>Rights rules</h3>${rules.length ? `<table class="list"><tr><th>Role</th><th>Cube</th><th>Slice</th><th>Rule</th><th>Varies over</th><th>Deciders</th></tr>${rules.map((r) => `<tr><td><b>${esc(r.role)}</b></td><td><button class="crumb" data-go="${esc(`cube|${p.sid}|${p.model}|${r.cube}`)}">${esc(r.cube)}</button></td>
+      <td>${r.slice && Object.keys(r.slice).length ? esc(Object.entries(r.slice).map(([k, v]) => `${k}: ${v}`).join(", ")) : `<span class="muted">whole cube</span>`}</td><td><div class="code">${highlight(r.rule)}</div></td>
+      <td>${(r.varies_over || []).length ? esc(r.varies_over.join(", ")) : `<span class="muted">nothing</span>`}</td><td>${deciders(r).length ? esc(deciders(r).join(", ")) : `<span class="muted">model admins</span>`}</td></tr>`).join("")}</table>
+      <p class="muted" style="font-size:12px;margin:8px 0 0">A rights rule only lowers a role's right, worked out from committed values. Only its deciders and model admins may write the cells it reads.</p>`
+    : `<p class="muted" style="margin:0">This model has no rights rules.</p>`}</div>`;
+  const viewCard = `<div class="card"><h3>View as a role</h3>${roles.length && dims.length ? `<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">
+      <label>Role <select id="sec-role">${roles.map((r) => `<option>${esc(r)}</option>`).join("")}</select></label>
+      <label>Dimension <select id="sec-dim">${dims.map((x) => `<option${(x.grants || []).length ? "" : ` class="muted"`}>${esc(x.name)}</option>`).join("")}</select></label></div><div id="sec-view" style="margin-top:10px"></div>`
+    : `<p class="muted" style="margin:0">${roles.length ? "This model has no dimensions." : "No role is named in this model's grants or rights rules, and the server's access store has none."}</p>`}</div>`;
+  const off = access && access.folder && !access.store
+    ? `<div class="card offbanner"><h3>Access control is off</h3><p style="margin:0">This server has no access store, so none of the grants and rights rules below are applied: every session has every right. Turn it on in the server's Access tab.</p></div>` : "";
+  pane.innerHTML = off + grantsCard + rulesCard + viewCard + how;
+  const sel = (id) => pane.querySelector("#" + id);
+  if (!sel("sec-role")) return;
+  const first = granted.length ? granted[0].name : dims[0].name;
+  sel("sec-dim").value = first;
+  const firstRole = roles.find((r) => named.has(r));
+  if (firstRole) sel("sec-role").value = firstRole; // a role this model's grants or rights rules name
+  const view = async () => {
+    const role = sel("sec-role").value, dim = sel("sec-dim").value, out = sel("sec-view");
+    out.innerHTML = `<p class="muted">Working it out…</p>`;
+    try {
+      // The top level and, while there is room, the level under each total: up to 200 elements.
+      const top = (await rpc(srv, "dimension_children", {model: p.model, dimension: dim, limit: 200})).elements || [];
+      const rows = [];
+      for (const e of top) {
+        rows.push({name: e.name, depth: 0});
+        if (e.children && rows.length + e.children <= 200) {
+          for (const k of (await rpc(srv, "dimension_children", {model: p.model, dimension: dim, parent: e.name, limit: 200})).elements || []) rows.push({name: k.name, depth: 1});
+        }
+        if (rows.length >= 200) break;
+      }
+      const names = [...new Set(rows.map((x) => x.name))];
+      const depth = Object.fromEntries(rows.map((x) => [x.name, x.depth]));
+      const r = await rpc(srv, "check_rights", {model: p.model, dimension: dim, roles: [role], ...(names.length ? {elements: names} : {})});
+      if (sel("sec-view") !== out) return;
+      const one = (r.roles || [])[0] || {};
+      const rules = (d.rights || []).filter((x) => x.role.toLowerCase() === role.toLowerCase());
+      const ruleNote = rules.length ? `<p class="muted" style="font-size:12px">${esc(role)} also has ${plural(rules.length, "rights rule")} (${esc(rules.map((x) => x.cube).join(", "))}), which can lower its right on single cells; they are not shown here.</p>` : "";
+      if (!one.limited) { out.innerHTML = `<p style="margin:0"><b>${esc(role)}</b> has no grant in ${esc(dim)}, so ${esc(dim)} does not limit it: it reads and writes every element, as far as its model and cube rights allow.</p>${ruleNote}`; return; }
+      const c = one.counts || {};
+      out.innerHTML = `<p style="margin:0 0 8px"><b>${esc(role)}</b> in ${esc(dim)}: ${["write", "read", "none"].map((k) => `${right(k)} ${(c[k] || 0).toLocaleString()}`).join(" · ")} ${["write", "read", "none"].some((k) => k in c) ? "elements" : ""}</p>
+        <table class="list"><tr><th>Element</th><th>Right</th><th>Decided by</th></tr>${(one.elements || []).map((e) => `<tr class="r-row-${esc(e.right)}"><td style="padding-left:${8 + 16 * (depth[e.element] || 0)}px">${esc(e.element)}</td><td>${right(e.right)}</td><td>${e.grant ? (e.grant.element ? `grant on ${esc(e.grant.element)}` : e.grant.subset ? `grant on subset ${esc(e.grant.subset)}` : "grant on the dimension") + (e.inherited_from ? `, through ${esc(e.inherited_from)}` : "") : `<span class="muted">no grant reaches it</span>`}</td></tr>`).join("")}</table>
+        <p class="muted" style="font-size:12px">${names.length >= 200 ? "The first 200 elements from the top" : "The top level and the level under it"}; an element further down takes the right of its nearest granted total unless a grant names it. <code>check_rights</code> gives any element.</p>${ruleNote}`;
+    } catch (e) { if (sel("sec-view") === out) out.innerHTML = fail(e); }
+  };
+  // The grid shaded by the role's right on each cell of a cube (rights_grid): its grants, its
+  // rights rules and its right on the cube, as the engine applies them to that role's calls.
+  const cubes = (doc.cubes || []).filter((c) => !String(c.name).startsWith("#"));
+  const gridCard = document.createElement("div");
+  gridCard.className = "card";
+  gridCard.innerHTML = `<h3>Grid as a role</h3>${cubes.length ? `<div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">
+      <label>Cube <select id="sec-cube">${cubes.map((c) => `<option>${esc(c.name)}</option>`).join("")}</select></label>
+      <label>Rows <select id="sec-rows"></select></label><label>Columns <select id="sec-cols"></select></label></div><div id="sec-grid" style="margin-top:10px;overflow:auto"></div>`
+    : `<p class="muted" style="margin:0">This model has no cubes.</p>`}`;
+  pane.insertBefore(gridCard, pane.lastElementChild);
+  const levelName = ["no access", "read only", "write"];
+  // An axis: the top level and, while there is room, the level under each total.
+  const axisOf = async (dim, room) => {
+    const out = [];
+    for (const e of (await rpc(srv, "dimension_children", {model: p.model, dimension: dim, limit: room})).elements || []) {
+      out.push({name: e.name, depth: 0});
+      if (e.children && out.length + e.children <= room) {
+        for (const k of (await rpc(srv, "dimension_children", {model: p.model, dimension: dim, parent: e.name, limit: room})).elements || []) out.push({name: k.name, depth: 1});
+      }
+      if (out.length >= room) break;
+    }
+    return out.slice(0, room);
+  };
+  const dimsOf = () => ((cubes.find((c) => c.name === sel("sec-cube").value) || {}).dimensions || []).map((x) => typeof x === "string" ? x : x.name);
+  const pickAxes = () => {
+    const ds = dimsOf(), cur = sel("sec-dim").value;
+    const rows = ds.includes(cur) ? cur : ds[0], cols = ds.find((x) => x !== rows) || "";
+    sel("sec-rows").innerHTML = ds.map((x) => `<option${x === rows ? " selected" : ""}>${esc(x)}</option>`).join("");
+    sel("sec-cols").innerHTML = ds.map((x) => `<option${x === cols ? " selected" : ""}>${esc(x)}</option>`).join("");
+  };
+  const grid = async () => {
+    const out = sel("sec-grid"), role = sel("sec-role").value, cube = sel("sec-cube").value, rd = sel("sec-rows").value, cd = sel("sec-cols").value;
+    if (!out) return;
+    if (!rd || !cd || rd === cd) { out.innerHTML = `<p class="muted" style="margin:0">Pick two different dimensions for the rows and columns.</p>`; return; }
+    out.innerHTML = `<p class="muted">Working it out…</p>`;
+    try {
+      const [rows, cols] = await Promise.all([axisOf(rd, 60), axisOf(cd, 24)]);
+      const g = await rpc(srv, "rights_grid", {model: p.model, cube, role, rows: {dimension: rd, elements: rows.map((x) => x.name)}, columns: {dimension: cd, elements: cols.map((x) => x.name)}});
+      if (sel("sec-grid") !== out) return;
+      const depth = Object.fromEntries(rows.map((x) => [x.name, x.depth])), cdepth = Object.fromEntries(cols.map((x) => [x.name, x.depth]));
+      const fixed = Object.entries(g.slice || {});
+      out.innerHTML = `<p class="muted" style="font-size:12px;margin:0 0 6px"><span class="rkey" style="margin-left:0;background:color-mix(in srgb, var(--accent) 45%, var(--card))"></span>write
+          <span class="rkey" style="background:color-mix(in srgb, var(--muted) 30%, var(--card))"></span>read only
+          <span class="rkey" style="background:color-mix(in srgb, var(--error) 22%, var(--card))"></span>no access${fixed.length ? ` · at ${esc(fixed.map(([k, v]) => `${k}: ${v}`).join(", "))}` : ""}</p>
+        <table class="rgrid"><tr><th></th>${g.columns.elements.map((c) => `<th style="${cdepth[c] ? "font-weight:400" : ""}">${esc(c)}</th>`).join("")}</tr>${g.rows.elements.map((r, i) =>
+          `<tr><th style="padding-left:${8 + 14 * (depth[r] || 0)}px;${depth[r] ? "font-weight:400" : ""}">${esc(r)}</th>${g.levels[i].map((lv, j) =>
+            `<td class="c l${lv}" title="${esc(role)}: ${levelName[lv]} on ${esc(r)}, ${esc(g.columns.elements[j])}"></td>`).join("")}</tr>`).join("")}</table>
+        <p class="muted" style="font-size:12px">${esc(role)}'s right on each cell, as the server gives it to that role's calls: its grants in every dimension, its rights rules and its right on the cube. The top level of each dimension and the level under it (up to 60 rows and 24 columns); the other dimensions at the element named above.</p>`;
+    } catch (e) { if (sel("sec-grid") === out) out.innerHTML = fail(e); }
+  };
+  if (sel("sec-cube")) {
+    pickAxes();
+    sel("sec-cube").onchange = () => { pickAxes(); grid(); };
+    sel("sec-rows").onchange = grid; sel("sec-cols").onchange = grid;
+  }
+  sel("sec-role").onchange = () => { view(); grid(); }; sel("sec-dim").onchange = view;
+  view();
+  grid();
+}
+// ----- Map (roadmap 0.2 item 6): every model on this server, and how the numbers flow between them --
+// Read only, drawn from the live models each time: a model is an island, its cubes are blocks on it
+// (a block's height is its number of rules), a link is a track running the way the numbers flow. A
+// model's square grows with the memory it holds, on a compressed scale. Only what the describe
+// calls return is drawn, so a caller sees only the models and links it may read.
+// A colour per model, the same in every light theme: none in the green family the themes recolour.
+const MAP_HUES = {dark: ["#6ea8ff", "#ff8f70", "#f2c14e", "#b79cff", "#3fd0d4", "#f58ac0", "#d1a77c", "#d8dbe0"], light: ["#2f6fe0", "#d9532c", "#c08a00", "#7a55d6", "#0f8f96", "#c93d86", "#8a5a2b", "#6b6f75"], grey: ["#3a3a3a", "#6c6c6c", "#8a8a8a", "#555555", "#7b7b7b", "#999999", "#616161", "#a6a6a6"]};
+const mapState = {sel: null, scene: null, key: "", side: store.get("mapSide", true)}; // side: the details panel shown
+const mapMix = (a, b, t) => "#" + [1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t).toString(16).padStart(2, "0")).join("");
+const mapBytes = (b) => b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : b >= 1e6 ? (b >= 1e7 ? Math.round(b / 1e6) : (b / 1e6).toFixed(1)) + " MB" : Math.round(b / 1e3) + " KB";
+function mapTheme() {
+  const css = getComputedStyle(document.documentElement), v = (n, d) => { const x = css.getPropertyValue(n).trim(); return /^#[0-9a-f]{6}$/i.test(x) ? x : d; };
+  const name = document.documentElement.dataset.theme || "green", dark = name === "dark";
+  // The page's own theme colours (ui.css); the fallbacks are greys, only for a variable not set.
+  return {name, dark, grey: name === "monochrome", ground: v("--ground", "#f8f8f8"), card: v("--card", "#ffffff"), ink: v("--ink", "#212121"), muted: v("--muted", "#5e5e5e"), line: v("--line", "#e4e4e4"),
+          soft: v("--soft", "#f3f3f3"), deep: v("--deep", "#484848"), accent: v("--accent", "#8e8e8e"), pale: v("--pale", "#f4f4f4"), cut: dark ? v("--bar", "#111111") : "#ffffff",
+          onAccent: v("--on-accent", "#111111"), ribop: dark ? 0.24 : 0.3, gridop: dark ? 0.09 : 0.1};
+}
+// What each model holds, from describe_model and memory_info.
+async function mapData(srv) {
+  const info = await rpc(srv, "server_info");
+  const listed = (info.models || []).filter((m) => !m.status || m.status === "ready" || m.status === "open");
+  const [ds, mem] = await Promise.all([Promise.all(listed.map((m) => described(srv.id, m.name).catch(() => null))), rpc(srv, "memory_info", {}).catch(() => null)]);
+  const bytes = {}, D = {};
+  ((mem || {}).models || []).forEach((m) => { bytes[m.model] = m.total_bytes; });
+  listed.forEach((m, i) => {
+    const d = ds[i];
+    if (!d) return;
+    const cubes = d.cubes.filter((c) => c.kind === "model").map((c) => ({n: c.name, d: c.description || "", rules: (c.rules || []).map((r) => {
+      const n = (r.match(/^\s*rule\s+(\S+)/) || [])[1] || "";
+      return {n, d: (c.rule_descriptions || {})[n] || "", t: r, r: cubeRefs(r)};
+    })}));
+    const links = d.cubes.filter((c) => c.kind === "link" && c.of).map((c) => { const [from, cube] = String(c.of).split("::"); return {n: c.name, m: from, c: cube || ""}; });
+    D[m.name] = {d: (m.description || d.description || "").trim(), cubes, links};
+  });
+  return {D, bytes, ids: Object.keys(D)};
+}
+const mapMany = (n, w) => fmtNum(n) + " " + w + (n === 1 ? "" : "s");
+const mapRuleCount = (D, m) => D[m].cubes.reduce((a, c) => a + c.rules.length, 0);
+const mapLinkRules = (D, m, names) => D[m].cubes.flatMap((c) => c.rules.filter((r) => r.r.some((x) => names.includes(x))));
+// Inside one model (roadmap 0.2 item 8): its cubes as the islands, each a single block, with the
+// models it reads and feeds around them. A track is a rule reading another cube, a link bringing a
+// model's numbers in, or another model's link reading a cube out. kind says what each island is.
+function mapInside({D}, model) {
+  const M = D[model], out = {}, kind = {}, ids = [], open = {};
+  if (!M) return {D: out, bytes: {}, ids, inside: {model, kind, open}};
+  const cubes = new Set(M.cubes.map((c) => c.n)), linkOf = Object.fromEntries(M.links.map((l) => [l.n, l]));
+  const add = (id, v, k, to) => { if (!out[id]) { out[id] = v; kind[id] = k; open[id] = to; ids.push(id); } return out[id]; };
+  const other = (m) => { const id = cubes.has(m) ? m + " (model)" : m; return D[m] ? add(id, {d: D[m].d, cubes: D[m].cubes, links: []}, "model", `model|@|${m}`) && id : null; };
+  M.cubes.forEach((c) => add(c.n, {d: c.d, cubes: [c], links: []}, "cube", `cube|@|${model}|${c.n}`));
+  M.cubes.forEach((c) => {
+    const reads = [...new Set(c.rules.flatMap((r) => r.r))];
+    reads.forEach((y) => {
+      if (cubes.has(y) && y !== c.n) out[c.n].links.push({n: y, m: y, c: y, rule: true});
+      else if (linkOf[y]) { const from = other(linkOf[y].m); out[c.n].links.push({n: y, m: from || linkOf[y].m, c: linkOf[y].c}); }
+    });
+  });
+  Object.keys(D).filter((m) => m !== model).forEach((m) => D[m].links.filter((l) => l.m === model && cubes.has(l.c)).forEach((l) => {
+    const id = other(m);
+    out[id].links.push({n: l.n, m: l.c, c: l.c});
+  }));
+  return {D: out, bytes: {}, ids, inside: {model, kind, open}};
+}
+function mapGraph({D, bytes, ids}) {
+  const nodes = {}, edges = [], least = Math.min(...ids.map((m) => bytes[m] || Infinity));
+  ids.forEach((m) => {
+    const b = bytes[m];
+    nodes[m] = {name: m, m, layers: D[m].cubes.length ? D[m].cubes.map((c) => Math.min(c.rules.length, 60)) : [0], unit: 4.2, bytes: b,
+                w: b && isFinite(least) ? 96 + 30 * Math.log10(b / least) : 96, sub: mapMany(mapRuleCount(D, m), "rule") + (b ? ", " + mapBytes(b) : "")};
+  });
+  ids.forEach((b) => [...new Set(D[b].links.map((l) => l.m))].filter((a) => D[a] && a !== b).forEach((a) => {
+    const ls = D[b].links.filter((l) => l.m === a);
+    const rules = mapLinkRules(D, b, ls.map((l) => l.n)), rule = ls.every((l) => l.rule); // rule: cube to cube, inside a model
+    edges.push({a, b, n: rule ? rules.length : ls.length, name: rule ? mapMany(rules.length, "rule") : mapMany(ls.length, "link"), links: ls, rules, rule});
+  }));
+  return {nodes, edges};
+}
+// Places everything from the links alone. Loops are allowed: the lightest links run backwards.
+function mapLayout({nodes, edges}) {
+  const ids = Object.keys(nodes), linked = ids.filter((i) => edges.some((e) => e.a === i || e.b === i)), alone = ids.filter((i) => !linked.includes(i));
+  const bal = (i) => edges.reduce((s, e) => s + (e.a === i ? e.n : 0) - (e.b === i ? e.n : 0), 0);
+  let order = [...linked].sort((a, b) => bal(b) - bal(a));
+  const cost = (o) => edges.reduce((s, e) => s + (o.indexOf(e.a) > o.indexOf(e.b) ? e.n : 0), 0);
+  for (let pass = 0; pass < 6; pass++) linked.forEach((i) => { const rest = order.filter((x) => x !== i); let best = order, c = cost(order); for (let k = 0; k <= rest.length; k++) { const t = [...rest.slice(0, k), i, ...rest.slice(k)], q = cost(t); if (q < c) { c = q; best = t; } } order = best; });
+  const fwd = edges.filter((e) => order.indexOf(e.a) < order.indexOf(e.b)), rank = {}, row = {};
+  order.forEach((i) => { rank[i] = Math.max(-1, ...fwd.filter((e) => e.b === i).map((e) => rank[e.a])) + 1; });
+  order.forEach((i) => { const o = fwd.filter((e) => e.a === i); if (o.length && !fwd.some((e) => e.b === i)) rank[i] = Math.min(...o.map((e) => rank[e.b])) - 1; });
+  const ranks = []; linked.forEach((i) => (ranks[rank[i]] = ranks[rank[i]] || []).push(i));
+  for (let r = 0; r < ranks.length; r++) ranks[r] = ranks[r] || [];
+  let cols = ranks.length, rows = Math.max(0, ...ranks.map((r) => r.length));
+  ranks.forEach((r) => r.forEach((i, k) => { row[i] = k + (rows - r.length) / 2; }));
+  const sets = (n, from = 0) => n === 0 ? [[]] : Array.from({length: Math.max(0, rows - from - n + 1)}, (_, k) => from + k).flatMap((k) => sets(n - 1, k + 1).map((t) => [k, ...t]));
+  for (let s = 0; s < 12; s++) (s % 2 ? [...ranks].reverse() : ranks).forEach((r) => {
+    if (!r.length || r.length > 8) return; // past eight a column keeps its order (the sets grow fast)
+    const w = Object.fromEntries(r.map((i) => { const n = edges.flatMap((e) => e.a === i ? [row[e.b]] : e.b === i ? [row[e.a]] : []); return [i, n.reduce((a, b) => a + b, 0) / n.length]; }));
+    const o = [...r].sort((a, b) => w[a] - w[b]); let best = null, c = Infinity;
+    sets(o.length).forEach((t) => { const q = t.reduce((a, k, j) => a + (k - w[o[j]]) ** 2, 0); if (q < c) { c = q; best = t; } });
+    if (best) o.forEach((i, j) => { row[i] = best[j]; });
+  });
+  if (!cols) cols = Math.ceil(Math.sqrt(alone.length));
+  const free = () => { const f = []; for (let k = rows - 1; k >= 0; k--) for (let r = cols - 1; r >= 0; r--) if (!linked.some((i) => rank[i] === r && row[i] === k)) f.push([r, k]); return f; };
+  while (free().length < alone.length) { if (rows > cols + 1) cols++; else rows++; }
+  const spots = free(); alone.forEach((i, k) => { [rank[i], row[i]] = spots[k]; });
+  ids.forEach((i) => { nodes[i].side = Math.ceil(Math.sqrt(nodes[i].layers.length)); });
+  const ws = ids.map((i) => nodes[i].w).sort((a, b) => b - a), wide = (ws[0] + (ws[1] || ws[0])) / 2, PX = wide + 210, PY = wide + 280, X = (r) => (r - (cols - 1) / 2) * PX, Y = (k) => (k - (rows - 1) / 2) * PY;
+  ids.forEach((i) => { nodes[i].x = X(rank[i]); nodes[i].y = Y(row[i]); });
+  const track = {}, slot = (g, id) => { const t = track[g] = track[g] || []; if (!t.includes(id)) t.push(id); };
+  const plan = edges.map((e, n) => {
+    const l = {...e, id: "e" + n, back: rank[e.b] <= rank[e.a], skip: rank[e.b] - rank[e.a] > 1};
+    if (l.back) { l.k1 = row[e.a] + 0.5; l.k2 = row[e.b] + 0.5; slot("y" + l.k1, "b" + e.a); if (l.k1 !== l.k2) { slot("x" + rank[e.b], "b" + e.a); slot("y" + l.k2, "b" + e.a); } }
+    else { slot("x" + rank[e.a], e.a); if (l.skip) { l.k1 = Array.from({length: rows + 1}, (_, k) => k - 0.5).sort((p, q) => Math.abs(p - row[e.a]) + Math.abs(p - row[e.b]) - Math.abs(q - row[e.a]) - Math.abs(q - row[e.b]))[0]; slot("y" + l.k1, e.a); slot("x" + (rank[e.b] - 1), e.a); } }
+    return l;
+  });
+  const at = (g, id, base, span) => { const t = track[g]; return base + (t.length > 1 ? (t.indexOf(id) / (t.length - 1) - 0.5) * span : 0); };
+  const gx = (r, id) => at("x" + r, id, X(r) + PX / 2 - 12, 46), gy = (k, id) => at("y" + k, id, Y(k), 40);
+  plan.forEach((l) => {
+    const A = nodes[l.a], B = nodes[l.b]; let pts;
+    if (l.back) {
+      const id = "b" + l.a, ax = A.x - A.w * 0.2, bx = B.x + B.w * 0.2, y1 = gy(l.k1, id);
+      pts = [[ax, A.y + A.w / 2], [ax, y1]];
+      if (l.k1 !== l.k2) { const g = gx(rank[l.b], id), y2 = gy(l.k2, id); pts.push([g, y1], [g, y2], [bx, y2]); } else pts.push([bx, y1]);
+      pts.push([bx, B.y + B.w / 2]);
+    } else {
+      const into = plan.filter((q) => q.b === l.b && !q.back).sort((p, q) => row[p.a] - row[q.a]), py = B.y + (into.indexOf(l) - (into.length - 1) / 2) * Math.min(30, B.w * 0.8 / into.length), g = gx(rank[l.a], l.a);
+      pts = [[A.x + A.w / 2, A.y], [g, A.y]];
+      if (l.skip) { const y = gy(l.k1, l.a), h = gx(rank[l.b] - 1, l.a); pts.push([g, y], [h, y], [h, py]); } else pts.push([g, py]);
+      pts.push([B.x - B.w / 2, py]);
+    }
+    l.pts = pts.filter((q, i) => !i || Math.hypot(q[0] - pts[i - 1][0], q[1] - pts[i - 1][1]) > 1);
+  });
+  // Each label takes the first free spot along its own track, clear of names, islands and other labels.
+  // Sizes in layout units: K is units per pixel, as mapView scales the map; a name's box follows its text.
+  const flat = (x, y) => [(x - y) * 0.866, (x + y) * 0.5], fl = ids.flatMap((i) => { const n = nodes[i], r = n.w / 2; return [flat(n.x - r, n.y + r), flat(n.x + r, n.y - r), flat(n.x - r, n.y - r), flat(n.x + r, n.y + r)]; });
+  const K = Math.max(0.85, (Math.max(...fl.map((q) => q[0])) - Math.min(...fl.map((q) => q[0]))) / 1010, (Math.max(...fl.map((q) => q[1])) - Math.min(...fl.map((q) => q[1]))) / 690);
+  const names = ids.map((i) => { const n = nodes[i], q = flat(n.x + n.w / 2, n.y + n.w / 2); return [q[0], q[1] + 14 + 24 * K, (Math.max(String(n.name).length * 4.6, 52) + 14) * K, 23 * K]; }), taken = [];
+  const towers = ids.map((i) => { const n = nodes[i], q = flat(n.x, n.y), h = 14 + (Math.max(...n.layers) + 1) * n.unit; return [q[0], q[1] - h / 2, n.w * 0.5, n.w * 0.3 + h / 2]; });
+  plan.forEach((l) => {
+    const one = plan.filter((q) => q.a === l.a && !!q.back === !!l.back).length === 1, segs = l.pts.slice(1).map((v, i) => [l.pts[i], v]), use = one ? segs : [...segs].reverse();
+    let best = l.pts[0], low = Infinity;
+    use.forEach(([u, v], i) => [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.12, 0.88].forEach((f, j) => {
+      const p = [u[0] + (v[0] - u[0]) * f, u[1] + (v[1] - u[1]) * f], q = flat(...p), over = (o) => Math.max(0, o[2] + 40 * K - Math.abs(q[0] - o[0])) * Math.max(0, o[3] + 17 * K - Math.abs(q[1] - o[1]));
+      const c = names.reduce((a, o) => a + over(o), 0) * 30 + taken.reduce((a, o) => a + over(o), 0) * 6 + towers.reduce((a, o) => a + over(o), 0) + i * 120 + j * 12;
+      if (c < low) { low = c; best = p; }
+    }));
+    l.at = best; taken.push([...flat(...best), 40 * K, 17 * K]);
+  });
+  return {nodes, links: plan};
+}
+async function drawMap(srv, inside) { // inside: a model's name, for the map inside it
+  const pane = $("#pane");
+  pane.innerHTML = `<p class="muted">Reading the models…</p>`;
+  let data;
+  try { data = await mapData(srv); if (inside) data = mapInside(data, inside); } catch (e) { if ($("#pane") === pane) pane.innerHTML = `<div class="card">${fail(e)}</div>`; return; }
+  if ($("#pane") !== pane) return;
+  if (!data.ids.length) { pane.innerHTML = `<div class="card"><p class="muted" style="margin:0">${inside ? "This model has no cubes yet." : "This server holds no models yet."}</p></div>`; return; }
+  const key = JSON.stringify([inside || "", data.ids, data.ids.map((m) => [data.D[m].cubes.map((c) => c.rules.length), data.D[m].links.map((l) => l.m + l.n)]), data.ids.map((m) => Math.round(Math.log10(data.bytes[m] || 1) * 4))]);
+  if (mapState.key !== key) { mapState.key = key; mapState.scene = mapLayout(mapGraph(data)); if (mapState.sel && !mapState.scene.nodes[mapState.sel] && !mapState.scene.links.some((l) => l.id === mapState.sel)) mapState.sel = null; }
+  const paint = () => { if ($("#pane") === pane) pane.innerHTML = mapView(srv, data, mapState.scene, mapState.sel, mapTheme()); };
+  // The colours are read from the theme when drawn: draw again when the theme changes, here, in
+  // another window, or with the system's light or dark setting; stop once the map is gone.
+  mapState.watch?.();
+  const dark = matchMedia("(prefers-color-scheme: dark)"), again = () => { if ($("#pane") === pane && pane.querySelector(".mapstage")) paint(); else mapState.watch?.(); };
+  const seen = new MutationObserver(again); seen.observe(document.documentElement, {attributes: true, attributeFilter: ["data-theme", "class"]});
+  dark.addEventListener("change", again);
+  mapState.watch = () => { seen.disconnect(); dark.removeEventListener("change", again); mapState.watch = null; };
+  pane.onclick = (ev) => {
+    const t = ev.target.closest("[data-pick]");
+    if (t) { mapState.sel = t.dataset.pick || null; if (mapState.sel) mapState.side = true; paint(); return; } // a selection opens the details
+    const side = ev.target.closest("[data-side]");
+    if (side) { mapState.side = side.dataset.side === "show"; store.set("mapSide", mapState.side); paint(); return; }
+    if (ev.target.closest("[data-mapmax]")) { state.maximised = !state.maximised; document.body.classList.toggle("maxed", state.maximised); showTreeButton(); paint(); return; } // as the data grid's Maximise
+    const o = ev.target.closest("[data-open]");
+    if (o) go(o.dataset.open.includes("|") ? o.dataset.open.replace("|@|", `|${srv.id}|`) : `model|${srv.id}|${o.dataset.open}`);
+  };
+  paint();
+}
+function mapView(srv, {D, bytes, ids, inside}, S, sel, T) {
+  const hue = (m) => (T.grey ? MAP_HUES.grey : T.dark ? MAP_HUES.dark : MAP_HUES.light)[ids.indexOf(m) % 8], col = (id) => hue(S.nodes[id].m), BG = T.ground, ns = Object.values(S.nodes);
+  const raw = (x, y, z = 0) => [(x - y) * 0.866, (x + y) * 0.5 - z], tall = (n) => 14 + (Math.max(...n.layers) + 1) * n.unit;
+  const pt = [...ns.flatMap((n) => { const r = n.w / 2; return [raw(n.x - r, n.y + r), raw(n.x + r, n.y - r), raw(n.x - r, n.y - r, n.layers.length === 1 ? tall(n) - r * 0.6 : tall(n) * 0.7), [raw(n.x + r, n.y + r)[0], raw(n.x + r, n.y + r)[1] + 74]]; }), ...S.links.flatMap((l) => l.pts.map((q) => raw(q[0], q[1])))];
+  const x0 = Math.min(...pt.map((q) => q[0])), x1 = Math.max(...pt.map((q) => q[0])), y0 = Math.min(...pt.map((q) => q[1])), y1 = Math.max(...pt.map((q) => q[1]));
+  // The frame is the islands' own extent plus room for labels: no empty margin to shrink them into.
+  // k: layout units per pixel at full size. Least width: 0.85 of full size, so labels keep clear of each other.
+  const k = Math.max(0.85, (x1 - x0) / 1010, (y1 - y0) / 690), W = x1 - x0 + 150 * k, H = y1 - y0 + 130 * k, ox = 75 * k - x0, oy = 45 * k - y0, least = 0.85 * W / k;
+  const P = (x, y, z = 0) => { const q = raw(x, y, z); return [q[0] + ox, q[1] + oy]; };
+  const s2 = (a) => a.map((n) => n.toFixed(1)).join(" "), poly = (...p) => "M" + p.map(s2).join("L") + "Z", line = (a, b) => "M" + s2(a) + "L" + s2(b);
+  const link = S.links.find((l) => l.id === sel), node = S.nodes[sel], near = new Set([sel]);
+  if (link) { near.add(link.a); near.add(link.b); } else S.links.forEach((l) => { if (l.a === sel || l.b === sel) { near.add(l.id); near.add(l.a); near.add(l.b); } });
+  const lit = (id) => !sel || near.has(id);
+  const svg = [];
+  const box = (cx, cy, z, w, h, c, id, slab, layers) => {
+    const r = w / 2, a = cx - r, b = cx + r, d = cy - r, e = cy + r, t = z + h, ls = [], on = sel === id;
+    if (!slab) {
+      for (let i = 1; i < 3; i++) { const q = w * i / 3; ls.push(line(P(a + q, d, t), P(a + q, e, t)), line(P(a, d + q, t), P(b, d + q, t))); }
+      for (let i = 1; i <= layers; i++) { const q = z + h * i / (layers + 1); ls.push("M" + s2(P(a, e, q)) + "L" + s2(P(b, e, q)) + "L" + s2(P(b, d, q))); }
+    }
+    let q = slab ? {ct: mapMix(BG, c, T.dark ? 0.2 : 0.14), cr: mapMix(BG, c, 0.42), cl: mapMix(BG, c, 0.3), ce: c, ew: (on ? 4 : 1.5) * k}
+      : T.dark ? {ct: mapMix(c, "#ffffff", 0.12), cr: mapMix(BG, c, 0.66), cl: mapMix(BG, c, 0.42), ce: mapMix(c, "#ffffff", 0.55), ew: 1.2} : {ct: mapMix(c, "#ffffff", 0.34), cr: c, cl: mapMix(c, "#000000", 0.24), ce: mapMix(c, "#ffffff", 0.6), ew: 1.2};
+    if (!lit(id)) q = {ct: mapMix(BG, q.ct, 0.22), cr: mapMix(BG, q.cr, 0.22), cl: mapMix(BG, q.cl, 0.22), ce: mapMix(BG, q.ce, 0.3), ew: q.ew};
+    const pick = `data-pick="${esc(id)}" class="mapface"`;
+    svg.push(`<g><path ${pick} d="${poly(P(a, e, z), P(b, e, z), P(b, e, t), P(a, e, t))}" fill="${q.cl}"/><path ${pick} d="${poly(P(b, e, z), P(b, d, z), P(b, d, t), P(b, e, t))}" fill="${q.cr}"/><path ${pick} d="${poly(P(a, d, t), P(b, d, t), P(b, e, t), P(a, e, t))}" fill="${q.ct}"/>`
+      + (ls.length ? `<path d="${ls.join("")}" fill="none" stroke="${T.cut}" stroke-opacity="0.45" stroke-width="1.3" pointer-events="none"/>` : "")
+      + `<path d="${poly(P(a, d, t), P(b, d, t), P(b, e, t), P(a, e, t))}" fill="none" stroke="${q.ce}" stroke-width="${q.ew}" stroke-linejoin="round" pointer-events="none"/></g>`);
+  };
+  let grid = ""; const G = 600 + Math.max(...ns.map((n) => Math.abs(n.x) + Math.abs(n.y) + n.w));
+  for (let g = -G; g <= G; g += 60 * k) grid += line(P(g, -G), P(g, G)) + line(P(-G, g), P(G, g));
+  svg.push(`<path d="${grid}" fill="none" stroke="${T.accent}" stroke-opacity="${T.gridop}" stroke-width="1"/>`);
+  S.links.forEach((l) => {
+    const p = l.pts, n = p.length, c = col(l.a), tip = p[n - 1], pre = p[n - 2], len = Math.hypot(tip[0] - pre[0], tip[1] - pre[1]) || 1, u = [(tip[0] - pre[0]) / len, (tip[1] - pre[1]) / len], v = [-u[1], u[0]], end = [tip[0] - u[0] * 22, tip[1] - u[1] * 22];
+    let d = "M" + s2(P(...p[0]));
+    for (let i = 1; i < n - 1; i++) {
+      const m = p[i], q = p[i - 1], r = i === n - 2 ? end : p[i + 1], dq = Math.hypot(q[0] - m[0], q[1] - m[1]), dr = Math.hypot(r[0] - m[0], r[1] - m[1]), R = Math.min(24, dq / 2, dr / 2), to = (a, b) => P(m[0] + (a[0] - m[0]) / b * R, m[1] + (a[1] - m[1]) / b * R);
+      d += "L" + s2(to(q, dq)) + "Q" + s2(P(...m)) + " " + s2(to(r, dr));
+    }
+    d += "L" + s2(P(...end));
+    const w = (a, s) => P(tip[0] - u[0] * a + v[0] * s, tip[1] - u[1] * a + v[1] * s), g = Math.min(26, 11 + l.n * 1.6), hot = T.dark ? mapMix(c, "#ffffff", 0.3) : mapMix(c, "#000000", 0.15);
+    svg.push(`<g opacity="${lit(l.id) ? 1 : 0.13}" pointer-events="none"><path d="${d}" fill="none" stroke="${c}" stroke-opacity="${T.ribop}" stroke-width="${g}" stroke-linejoin="round"/><path class="mapflow" d="${d}" fill="none" stroke="${hot}" stroke-width="5" stroke-linecap="round" stroke-dasharray="0.1 13.9"/><path d="${poly(w(2, 0), w(28, 15), w(28, -15))}" fill="${hot}"/></g>`);
+  });
+  Object.entries(S.nodes).sort((a, b) => a[1].x + a[1].y - b[1].x - b[1].y).forEach(([id, n]) => {
+    // A model stands on a stepped base, a cube (inside a model) on a flat one, so the two read apart at a glance.
+    const model = !inside || inside.kind[id] === "model", top = model ? 0.8 * n.w : n.w, z0 = model ? 18 : 14;
+    if (model) { box(n.x, n.y, 0, n.w, 9, col(id), id, true, 0); box(n.x, n.y, 9, top, 9, col(id), id, true, 0); }
+    else box(n.x, n.y, 0, n.w, 14, col(id), id, true, 0);
+    const s = n.side, cell = Math.min(50, (top - 14) / s), w = Math.min(34, cell - 6), hs = [...n.layers].sort((a, b) => b - a);
+    const at = hs.map((_, i) => [i % s, Math.floor(i / s)]).sort((a, b) => a[0] + a[1] - b[0] - b[1]);
+    hs.map((h, i) => [h, ...at[i]]).forEach(([h, i, j]) => box(n.x + (i - (s - 1) / 2) * cell, n.y + (j - (Math.ceil(hs.length / s) - 1) / 2) * cell, z0, w, (h + 1) * n.unit, col(id), id, false, h));
+  });
+  const pos = ([x, y]) => `left:${(x / W * 100).toFixed(2)}%;top:${(y / H * 100).toFixed(2)}%`;
+  const strong = (c) => T.dark ? c : mapMix(c, "#000000", 0.32), onC = T.dark ? T.onAccent : "#ffffff";
+  const tags = Object.entries(S.nodes).map(([id, n]) => { const q = P(n.x + n.w / 2, n.y + n.w / 2), on = sel === id;
+    return `<button class="maptag" data-pick="${esc(id)}" aria-pressed="${on}" style="${pos([q[0], q[1] + 14 + 24 * k])};opacity:${lit(id) ? 1 : 0.6};background:${on ? strong(col(id)) : BG + "cc"};color:${on ? onC : T.ink}"><b>${esc(n.name.replace(/ \(model\)$/, ""))}</b><span>${esc((inside && inside.kind[id] === "model" ? "model, " : "") + n.sub)}</span></button>`; }).join("");
+  const pills = S.links.filter((l) => S.links.length < 12 || near.has(l.id)).map((l) => { const on = sel === l.id, c = strong(col(l.a));
+    return `<button class="mappill" data-pick="${esc(l.id)}" aria-pressed="${on}" style="${pos(P(...l.at))};opacity:${lit(l.id) ? 1 : 0.5}"><span style="border-color:${c};background:${on ? c : T.card};color:${on ? onC : T.ink}">${esc(l.name)}</span></button>`; }).join("");
+
+  // The side panel: the selection, or the server as a whole.
+  const item = (name, via, m, pick, open) => `<button class="mapitem" ${open ? `data-open="${esc(open)}"` : `data-pick="${esc(pick ?? "")}"`}><span><i style="background:${hue(m)}"></i>${esc(name)}</span><span class="muted">${esc(via)}</span></button>`;
+  const nodeItem = (id, via) => item(S.nodes[id].name, via, S.nodes[id].m, id);
+  const list = (title, items) => items.length ? `<div><h3 class="maph3">${esc(title)}</h3>${items.join("")}</div>` : "";
+  const ruleCards = (title, rows) => rows.length ? `<div><h3 style="margin:0 0 8px;font-size:15px">${esc(title)}</h3><div class="maprules" tabindex="0" role="region" aria-label="${esc(title)}">${rows.map((r) => `<div class="maprule"><div><b class="code">${esc(r.n)}</b><span class="muted">${esc(r.f || "")}</span></div>${r.d ? `<div>${esc(r.d)}</div>` : ""}${r.t ? `<div class="code">${highlight(r.t)}</div>` : ""}</div>`).join("")}</div></div>` : "";
+  const total = ids.reduce((a, m) => a + mapRuleCount(D, m), 0), cubes = ids.reduce((a, m) => a + D[m].cubes.length, 0), nl = S.links.reduce((a, l) => a + l.n, 0);
+  let panel;
+  if (link) {
+    const A = S.nodes[link.a].name, B = S.nodes[link.b].name, c = strong(col(link.a));
+    panel = link.rule ? `<p class="mapkind" style="color:${c}">${esc(A)} → ${esc(B)}</p><h2 class="maph2">${esc(link.name)}</h2><p>Rules in ${esc(B)} that read ${esc(A)}.</p>`
+      + ruleCards("Rules", link.rules.map((r) => ({n: r.n || "rule", d: r.d, t: r.t})))
+      : `<p class="mapkind" style="color:${c}">${esc(A)} → ${esc(B)}</p><h2 class="maph2">${esc(link.name)}</h2><p>Read through ${esc(mapMany(link.links.length, "link"))}, used by ${esc(mapMany(link.rules.length, "rule"))} in ${esc(B)}.</p>`
+      + ruleCards(link.rules.length ? "Rules, then the links they read" : "The links", [...link.rules.map((r) => ({n: r.n || "rule", d: r.d, t: r.t})), ...link.links.map((l) => ({n: l.n, f: "From " + l.m + ", " + l.c}))]);
+  } else if (node) {
+    const reads = S.links.filter((l) => l.b === sel).map((l) => nodeItem(l.a, l.name)), fed = S.links.filter((l) => l.a === sel).map((l) => nodeItem(l.b, l.name));
+    const from = D[sel].links.filter((l) => !D[l.m]).length;
+    const cube = inside && inside.kind[sel] === "cube", what = cube ? "cube" : "model", name = cube ? node.name : node.name.replace(/ \(model\)$/, "");
+    panel = `<p class="mapkind" style="color:${strong(col(sel))}">${cube ? `Cube in ${esc(inside.model)}` : inside ? "Model" : `Model${node.bytes ? ", " + esc(mapBytes(node.bytes)) + " in memory" : ""}`}</p><h2 class="maph2">${esc(name)}</h2>`
+      + `<p>${D[sel].d ? esc(D[sel].d) : `<span class="muted">No purpose written yet: an agent gives a ${what} its description with set_metadata.</span>`}</p>`
+      + `<button class="btn" data-open="${esc(inside ? inside.open[sel] : sel)}" style="min-height:44px">Open ${esc(name)}</button>`
+      + list("Reads from", reads) + list("Read by", fed)
+      + (from ? `<p class="muted" style="font-size:13px">${esc(mapMany(from, "link"))} from a model not on this map.</p>` : "")
+      + (cube ? ruleCards("Rules", D[sel].cubes[0].rules.map((r) => ({n: r.n || "rule", d: r.d, t: r.t}))) || `<p class="muted">Inputs only: no rule calculates this cube.</p>`
+         : list("Cubes", [...D[sel].cubes].sort((a, b) => b.rules.length - a.rules.length).map((q) => item(q.n, q.rules.length ? mapMany(q.rules.length, "rule") : "Inputs only", sel, null, inside ? `cube|@|${name}|${q.n}` : sel))));
+  } else if (inside) {
+    const mine = ids.filter((m) => inside.kind[m] === "cube"), around = ids.filter((m) => inside.kind[m] === "model");
+    const top = [...mine].sort((a, b) => mapRuleCount(D, b) - mapRuleCount(D, a)).slice(0, 3).map((m) => nodeItem(m, mapMany(mapRuleCount(D, m), "rule")));
+    const outside = mine.reduce((a, m) => a + D[m].links.filter((l) => !D[l.m]).length, 0);
+    panel = `<p class="mapkind">Inside ${esc(inside.model)}</p><h2 class="maph2">${esc(mapMany(mine.length, "cube"))}, ${esc(mapMany(nl, "track"))}</h2><p>Select a cube to see its rules, what it reads and what reads it.</p>`
+      + list("Most rules", top)
+      + list("Inputs only", mine.filter((m) => !mapRuleCount(D, m)).map((m) => nodeItem(m, "No rules")))
+      + list("Models around it", around.map((m) => nodeItem(m, [S.links.some((l) => l.a === m) ? "Feeds it" : "", S.links.some((l) => l.b === m) ? "Reads it" : ""].filter(Boolean).join(", "))))
+      + (outside ? `<p class="muted" style="font-size:13px">${esc(mapMany(outside, "link"))} from a model not on this map.</p>` : "");
+  } else {
+    const both = S.links.filter((l) => l.back && S.links.some((q) => q.a === l.b && q.b === l.a)), used = (m) => D[m].cubes.flatMap((c) => c.rules.flatMap((r) => r.r));
+    const top = (by, via) => [...ids].sort((a, b) => by(b) - by(a)).slice(0, 3).map((m) => nodeItem(m, via(m)));
+    panel = `<p class="mapkind">This server</p><h2 class="maph2">${esc(mapMany(cubes, "cube"))}, ${esc(mapMany(nl, "link"))}</h2><p>Select a model to see its purpose, what feeds it and what depends on it.</p>`
+      + (Object.keys(bytes).length ? list("Most memory", top((m) => bytes[m] || 0, (m) => bytes[m] ? mapBytes(bytes[m]) : "")) : "")
+      + list("Most rules", top((m) => mapRuleCount(D, m), (m) => mapMany(mapRuleCount(D, m), "rule")))
+      + list("Feed each other", both.map((l) => item(S.nodes[l.b].name + " and " + S.nodes[l.a].name, "Both ways", S.nodes[l.a].m, l.id)))
+      + list("Not linked to any model", ids.filter((m) => !S.links.some((l) => l.a === m || l.b === m)).map((m) => nodeItem(m, "On its own")))
+      + list("Linked, but no rule reads it", ids.flatMap((m) => D[m].links.filter((l) => !used(m).includes(l.n)).map((l) => item(l.n, "in " + m, D[l.m] ? l.m : m, m))));
+  }
+  const words = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve"];
+  const most = ids.filter((m) => bytes[m]).sort((a, b) => bytes[b] - bytes[a]), ratio = most.length > 1 ? bytes[most[0]] / bytes[most[most.length - 1]] : 0;
+  return `<div class="mapwrap"><section class="mapmain">
+      <div class="maphead"><div><h2 class="maptitle">${inside ? `${esc(inside.model)}: ${esc(mapMany(ids.filter((m) => inside.kind[m] === "cube").length, "cube"))}, ${esc(mapMany(ids.filter((m) => inside.kind[m] === "cube").reduce((a, m) => a + mapRuleCount(D, m), 0), "rule"))}`
+          : `${esc(words[ids.length] || fmtNum(ids.length))} model${ids.length === 1 ? "" : "s"}, ${esc(mapMany(total, "rule"))}`}</h2>
+        <p class="muted" style="margin:4px 0 0">${inside ? "Each cube is an island, taller with more rules; the models it reads and feeds stand around it. Tracks run the way the numbers flow."
+          : "Wider square, more memory. Taller cube, more rules. Tracks run the way the numbers flow."}</p></div>
+        <div class="mapbtns">${sel ? `<button class="btn2" data-pick="" style="min-height:44px">Show everything</button>` : ""}<button class="mapfold" data-mapmax="1" aria-pressed="${!!state.maximised}" aria-label="${state.maximised ? "Exit full view" : "Maximise"}" title="${state.maximised ? "Exit full view" : "Maximise"}">${state.maximised ? `<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16.5 8.5h-5v-5M11.5 8.5L17 3M3.5 11.5h5v5M8.5 11.5L3 17"/></svg>` : `<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3h5v5M17 3l-5.5 5.5M8 17H3v-5M3 17l5.5-5.5"/></svg>`}</button>${mapState.side ? "" : `<button class="mapfold" data-side="show" aria-expanded="false" aria-label="Show details" title="Show details">«</button>`}</div></div>
+      <div class="mapscroll"><div class="mapstage" style="aspect-ratio:${W.toFixed(0)} / ${H.toFixed(0)};width:min(100%, max(${least.toFixed(0)}px, calc((100vh - var(--maphead, 290px)) * ${(W / H).toFixed(3)})));min-width:${least.toFixed(0)}px;background:radial-gradient(ellipse 50% 48% at 50% 50%, ${T.pale} 0%, ${BG} 100%)">
+        <svg aria-hidden="true" viewBox="0 0 ${W.toFixed(1)} ${H.toFixed(1)}">${svg.join("")}</svg>${tags}${pills}</div></div>
+      <p class="muted" style="font-size:12px;margin:8px 0 0">${inside ? `A model stands on a stepped base, a cube on a flat one. A track between two cubes is a rule reading another cube; a track to or from a model is a link. Each layer of a cube is one rule; a flat cube holds inputs only. Drawn from the live models: names, rules and links, no values.` : `Each stepped base is a model, and each tower on it one of its cubes. A square's size is the memory the model holds now, on a compressed scale${ratio > 10 ? ` (${esc(most[0])} holds about ${fmtNum(Math.round(ratio))} times ${esc(most[most.length - 1])})` : ""}. Each layer of a cube is one rule; a flat cube holds inputs only. Drawn from the live models: names, rules and links, no values.`}</p>
+    </section>${mapState.side
+      ? `<aside class="mapside"><div class="mapsidehead"><span>Details</span><button class="mapfold" data-side="hide" aria-expanded="true" aria-label="Hide details" title="Hide details">»</button></div><div aria-live="polite" class="mapsidebody">${panel}</div></aside>`
+      : ""}</div>`;
 }
 // ----- Activity (docs/activity-design.md): who changed what, by model, cube and dimension -------
 // Commits newest first, paged, with filters; a row opens to its structure changes and, per cube,
@@ -1743,7 +2200,7 @@ function drawData(d, p, c) {
       <span class="legend"><span><span class="sw"></span>input</span><span><span class="sw" style="background:var(--rule)"></span>rule</span><span><b>bold</b> total</span><span>right-click a value for its properties</span></span></div>
     <div class="gridwrap"><div class="gridbox pvbox" id="pv-box">${held("pv-box", "padding:12px")}</div><div class="rowedge hidden" id="pv-edge" title="Drag to make the row headings wider or narrower; double-click to fit them again" role="separator" aria-orientation="vertical" aria-label="Row heading width"></div></div><div id="pv-pages" class="row" style="margin-top:8px"></div>`;
   $("#pv-export").onclick = (ev) => exportView(ev.target);
-  $("#pv-max").onclick = () => { state.maximised = !state.maximised; document.body.classList.toggle("maxed", state.maximised); drawData(d, p, c); };
+  $("#pv-max").onclick = () => { state.maximised = !state.maximised; document.body.classList.toggle("maxed", state.maximised); showTreeButton(); drawData(d, p, c); };
   $("#pv-suppress").onchange = () => { pv.suppress = $("#pv-suppress").checked; pv.page = 0; savePivot(pv); grid(); };
   const pane = $("#pane");
 
@@ -1800,7 +2257,7 @@ function drawData(d, p, c) {
   const read = async (pairs) => {
     for (let i = 0; i < pairs.length; i += 500) {
       const chunk = pairs.slice(i, i + 500);
-      const r = await rpc(srv, "read_grid", {model: p.model, cube: c.name, cells: chunk.map(([r, col]) => cellOf(r, col))});
+      const r = await rpc(srv, "read_grid", {model: p.model, cube: c.name, cells: chunk.map(([r, col]) => cellOf(r, col)), locale: gridLocale()});
       r.cells.forEach((x, k) => values.set(chunk[k][2], x));
     }
   };
@@ -1944,7 +2401,7 @@ function drawData(d, p, c) {
         html += `<tr data-rk="${esc(keyOf(row.r))}">${row.r.map((x, k) => {
           const same = k < row.r.length - 1 && prev[k] && prev.slice(0, k + 1).every((y, j) => y.name === row.r[j].name);
           return `<th style="padding-left:${8 + x.depth * 18}px" title="${esc(nameOf(x))}"${x.children ? ` class="tot"` : ""}>${same ? "" : `${caret(x) || `<span class="expsp"></span>`}${esc(nameOf(x))}${wbadge(x.weight)}`}</th>`;
-        }).join("")}${(colsT.length ? colIdx : [0]).map((ci) => [row.vals[ci], ci]).map(([v, ci]) => `<td class="${v ? v.kind : ""}" data-ri="${row.ri}" data-ci="${ci}">${v && v.value !== null ? esc(typeof v.value === "number" ? v.value.toPrecision(6) : v.value) : ""}</td>`).join("")}</tr>`;
+        }).join("")}${(colsT.length ? colIdx : [0]).map((ci) => [row.vals[ci], ci]).map(([v, ci]) => `<td class="${v ? v.kind : ""}" data-ri="${row.ri}" data-ci="${ci}"${v && v.text != null && v.text !== String(v.value) ? ` title="${esc(String(v.value))}"` : ""}>${v && v.value !== null ? esc(v.text != null ? v.text : typeof v.value === "number" ? v.value.toPrecision(6) : v.value) : ""}</td>`).join("")}</tr>`;
         prev = row.r;
       }
       html += `</tbody></table>${page.length ? "" : `<p class="muted" style="padding:12px;margin:0">No ${pv.suppress ? "rows with values" : "rows"} here.</p>`}`;
@@ -2212,6 +2669,9 @@ function picker(o) {
   let nz = !!o.check && !!o.zeros, hidden = 0;
   let open = {}, extra = {};           // browse: opened totals, and how many of a parent's children are shown
   const chosen = new Set(o.chosen || []);
+  // Rows and columns (the user, Dec 29): what is on the grid shows at the top, untick to take one
+  // off; Add returns it with the new ticks, Keep only returns just the ticks of this visit.
+  const onGrid = [...chosen], fresh = new Set();
   let shown = [], found = 0, note = "";
   // Show: element names, or an attribute's values (names stay searchable and are shown small)
   const attrs = (dim.attributes || []).map((a) => a.name);
@@ -2235,10 +2695,10 @@ function picker(o) {
         <button class="ib" data-order="tree" title="Hierarchy order" aria-label="Hierarchy order">⇟</button><button class="ib" data-order="az" title="Name, A to Z" aria-label="Name, A to Z">A↓</button><span class="sep"></span>
         <button class="ib" data-w="subsets" title="Subsets" aria-label="Subsets">⊂ Subsets</button>${o.check ? `<span class="sep"></span><button class="ib" data-w="nz" title="Only elements with values in this view (zero suppression); click again to show every element" aria-label="Only elements with values" aria-pressed="${nz}">≠0</button>` : ""}${attrs.length ? `<span class="sep"></span><select class="ib" data-w="show" title="Show element names or an attribute" aria-label="Show" style="max-width:130px">
           <option value="">names</option>${attrs.map((a) => `<option value="${esc(a)}"${a === show ? " selected" : ""}>${esc(a)}</option>`).join("")}</select>` : ""}</div>
-      <div data-w="recent"></div><div data-w="subset"></div></div>
+      <div data-w="recent"></div><div data-w="subset"></div><div data-w="grid"></div></div>
     <div class="wbody" data-w="list" style="padding:2px 10px" role="listbox"></div>
     <div class="row" style="padding:6px 10px;border-top:1px solid var(--g-eef4f0);font-size:12px;color:var(--muted)"><span data-w="foot"></span></div>
-    ${o.multi ? `<div class="row" style="padding:0 10px 8px"><button class="btn2" data-w="all" style="min-height:30px;padding:2px 10px">All shown</button><button class="btn2" data-w="none" style="min-height:30px;padding:2px 10px">None</button><button class="btn2 hidden" data-w="matches" style="min-height:30px;padding:2px 10px"></button><span style="flex:1"></span><button class="btn" data-w="done" style="min-height:32px;padding:3px 12px">Done</button></div>` : ""}`;
+    ${o.multi ? `<div class="row" style="padding:0 10px 8px"><button class="btn2" data-w="all" style="min-height:30px;padding:2px 10px">All shown</button><button class="btn2" data-w="none" style="min-height:30px;padding:2px 10px">None</button><button class="btn2 hidden" data-w="matches" style="min-height:30px;padding:2px 10px"></button><span style="flex:1"></span><button class="btn2" data-w="keep" style="min-height:32px;padding:3px 12px" title="Only the elements you ticked now go on the grid">Keep only</button><button class="btn" data-w="done" style="min-height:32px;padding:3px 12px" title="What is on the grid, with the elements you ticked now">Add</button></div>` : ""}`;
   $("#layer").appendChild(win);
   movable(win, $(".wbar", win));
   const $w = (n) => $(`[data-w=${n}]`, win);
@@ -2316,6 +2776,12 @@ function picker(o) {
     $w("subsets").classList.toggle("on", mode === "subsets" || !!subset);
     const recent = o.multi ? [] : store.get(recentKey, []).filter((x) => x !== o.current).slice(0, 5);
     $w("recent").innerHTML = recent.length && mode !== "subsets" ? `<div class="row" style="gap:4px;font-size:12px;margin-bottom:4px"><span class="muted">Recent</span>${recent.map((x) => `<button class="rchip" data-pickname="${esc(x)}">${esc(x)}</button>`).join("")}</div>` : "";
+    if (o.multi) {
+      const still = onGrid.filter((n) => chosen.has(n)), few = still.slice(0, 12);
+      $w("grid").innerHTML = still.length && mode !== "subsets" && !subset ? `<div class="row" style="gap:4px;font-size:12px;margin-bottom:4px;flex-wrap:wrap"><span class="muted">On the grid (${fmtNum(still.length)})</span>`
+        + few.map((n) => `<button class="rchip" data-ungrid="${esc(n)}" title="Take ${esc(n)} off the grid" aria-label="Take ${esc(n)} off the grid">☑ ${esc(label(n) ?? n)}</button>`).join("")
+        + (still.length > few.length ? `<span class="muted">and ${fmtNum(still.length - few.length)} more</span>` : "") + `</div>` : "";
+    }
     $w("subset").innerHTML = subset && mode !== "subsets" ? `<div class="row" style="gap:6px;font-size:12px;margin-bottom:4px"><span class="tag">⊂ ${esc(subset)}</span><span class="muted">${o.multi ? "its elements are on the grid" : "you pick from it"}</span><button class="rchip" data-w="clearsub">clear</button></div>` : "";
     listEl.innerHTML = shown.map((x, i) => x.more !== undefined
       ? `<div style="padding-left:${8 + x.depth * 16}px"><button class="crumb" data-more="${esc(x.more)}">show ${Math.min(x.left, 100)} more of ${fmtNum(x.left)}</button></div>`
@@ -2326,7 +2792,7 @@ function picker(o) {
     if (o.check) { $w("nz").classList.toggle("on", nz); $w("nz").setAttribute("aria-pressed", String(nz)); }
     $w("foot").textContent = (note || (found > shown.filter((x) => !x.more).length ? `Showing ${shown.filter((x) => !x.more).length} of ${fmtNum(found)}: keep typing to narrow.` : `${fmtNum(found)} shown.`))
       + (hidden ? ` ${fmtNum(hidden)} without values hidden (≠0 shows them).` : "")
-      + (o.multi ? ` ${fmtNum(chosen.size)} chosen.` : " ↑↓ move, Enter picks, Esc closes.");
+      + (o.multi ? ` ${fmtNum(chosen.size)} chosen${fresh.size ? `, ${fmtNum(fresh.size)} ticked now` : ""}.` : " ↑↓ move, Enter picks, Esc closes.");
     if (o.multi) {
       const m = $w("matches");
       m.classList.toggle("hidden", !q || found < 2);
@@ -2343,7 +2809,7 @@ function picker(o) {
     $w("subsets").classList.add("on");
   };
   const choose = (name) => {
-    if (o.multi) { chosen.has(name) ? chosen.delete(name) : chosen.add(name); return draw(); }
+    if (o.multi) { if (chosen.has(name)) { chosen.delete(name); fresh.delete(name); } else { chosen.add(name); fresh.add(name); } return draw(); }
     store.set(recentKey, [o.current, ...store.get(recentKey, []).filter((x) => x !== name && x !== o.current)].filter(Boolean).slice(0, 6));
     win.remove();
     o.onPick(name);
@@ -2360,6 +2826,8 @@ function picker(o) {
     if (od) { order = od.dataset.order; return load(); }
     if (mo) { extra[mo.dataset.more] = (extra[mo.dataset.more] || 50) + 100; return load(); }
     if (sb) { subset = sb.dataset.subset || null; mode = "elements"; o.onSubset && o.onSubset(subset); if (o.multi && subset !== null) { win.remove(); return; } return load(); }
+    const ug = ev.target.closest("[data-ungrid]");
+    if (ug) { chosen.delete(ug.dataset.ungrid); return draw(); }
     if (!w) return;
     const what = w.dataset.w;
     if (what === "close") { win.remove(); o.onClose && o.onClose(); }
@@ -2367,16 +2835,20 @@ function picker(o) {
     else if (what === "subsets") { mode = mode === "subsets" ? "elements" : "subsets"; load(); }
     else if (what === "nz") { nz = !nz; hi = 0; load(); }
     else if (what === "clearsub") { subset = null; o.onSubset && o.onSubset(null); if (o.multi) { win.remove(); return; } load(); }
-    else if (what === "all") { shown.forEach((x) => x.name && chosen.add(x.name)); draw(); }
-    else if (what === "none") { chosen.clear(); draw(); }
+    else if (what === "all") { shown.forEach((x) => { if (x.name && !chosen.has(x.name)) { chosen.add(x.name); fresh.add(x.name); } }); draw(); }
+    else if (what === "none") { chosen.clear(); fresh.clear(); draw(); }
     else if (what === "matches") {
       const r = await api("search_elements", {dimension: dim.name, query: q, limit: 100});
-      for (const m of r.matches || []) if (level !== "leaves" || !m.children) chosen.add(m.element);
+      for (const m of r.matches || []) if ((level !== "leaves" || !m.children) && !chosen.has(m.element)) { chosen.add(m.element); fresh.add(m.element); }
       draw();
     } else if (what === "done") {
       if (!chosen.size) { $w("foot").textContent = "Choose at least one element."; return; }
       win.remove();
       o.onApply([...chosen]);
+    } else if (what === "keep") {
+      if (!fresh.size) { $w("foot").textContent = "Tick the elements to keep first: Keep only puts just those on the grid."; return; }
+      win.remove();
+      o.onApply([...chosen].filter((n) => fresh.has(n)));
     }
   });
   const sel = $w("show");
@@ -2396,6 +2868,23 @@ function picker(o) {
   // Opening on the current title element: open the path to it, so it shows (not just its top total)
   let reveal = null;
   (async () => {
+    if (o.multi && !subset && onGrid.length) {
+      // open the paths to the first few on the grid, so they show inside their totals
+      try {
+        for (const name of onGrid.slice(0, 5)) {
+          const chain = [];
+          let cur = name;
+          for (let i = 0; i < 30; i++) {
+            const r = await api("search_elements", {dimension: dim.name, query: cur, limit: 20});
+            const h = (r.matches || []).find((m) => m.element === cur);
+            const up = h && h.parents && h.parents[0];
+            if (!up || chain.includes(up)) break;
+            chain.push(up); cur = up;
+          }
+          chain.forEach((x) => { open[x] = true; });
+        }
+      } catch (e) { /* the list at the top still shows them */ }
+    }
     if (!o.multi && o.current && !subset) {
       try {
         const chain = [];
@@ -2489,7 +2978,9 @@ function cellWindow(p, cube, cell, x, y, anchor) {
     $("[data-w=back]", win).hidden = !trail.length;
     traceTo(!trail.length);
     body.innerHTML = `<p class="muted">Reading…</p>`; note.textContent = "";
-    rpc(srv, "explain_cell", {model: here.model, cube: here.cube, cell: here.cell, trace: true}).then((e) => { last = e; draw(); }, (err) => { body.innerHTML = fail(err); });
+    // The value as its format shows it in this person's locale (read_grid), the exact one beside it.
+    const shown = rpc(srv, "read_grid", {model: here.model, cube: here.cube, cells: [here.cell], locale: gridLocale()}).then((g) => g.cells[0].text, () => null);
+    Promise.all([rpc(srv, "explain_cell", {model: here.model, cube: here.cube, cell: here.cell, trace: true}), shown]).then(([e, text]) => { last = {...e, text}; draw(); }, (err) => { body.innerHTML = fail(err); });
   };
   const ref = (o) => esc(JSON.stringify(o));
   const draw = () => {
@@ -2503,7 +2994,7 @@ function cellWindow(p, cube, cell, x, y, anchor) {
     const from = (f) => f ? `<div class="from">⤷ from <b>${esc(f.model)} › ${esc(f.cube)}</b>${f.cells.map((x) => `<div>${link(f.model, f.cube, x.cell, esc(Object.entries(x.cell).map(([k, v]) => `${k} ${v}`).join(", ")))} = <b>${esc(x.value)}</b></div>`).join("")}${f.more ? `<div class="muted">and ${esc(f.more)} more</div>` : ""}</div>` : "";
     let html = `<table class="props"><tr><th>Cube</th><td><b>${esc(here.cube)}</b> <span class="muted">(${esc(serverName(srv))} › ${esc(here.model)})</span></td></tr>
       <tr><th>Cell</th><td>${Object.entries(e.cell).map(([k, v]) => `<div>${esc(k)}: <b>${esc(v)}</b> <span class="etype" data-etype="${esc(k)}"></span></div>`).join("")}</td></tr>
-      <tr><th>Value</th><td><b style="font-size:16px">${esc(e.value ?? "empty")}</b></td></tr><tr><th>Kind</th><td>${kind}</td></tr><tr><th>Rule target</th><td>${area}</td></tr>
+      <tr><th>Value</th><td><b style="font-size:16px">${esc(e.text ?? e.value ?? "empty")}</b>${e.text != null && e.text !== String(e.value) ? ` <span class="muted" title="The exact value, as stored and as agents read it">exactly ${esc(e.value)}</span>` : ""}</td></tr><tr><th>Kind</th><td>${kind}</td></tr><tr><th>Rule target</th><td>${area}</td></tr>
       <tr><th>Type</th><td>${esc(e.type)}</td></tr><tr><th>Writable</th><td>${writable}</td></tr>
       <tr><th>Last change</th><td>${lastChange ? `version ${esc(lastChange.version)}${lastChange.sandbox ? ` from sandbox ${esc(lastChange.sandbox)}` : ""}: ${esc(lastChange.old ?? "empty")} → ${esc(lastChange.new ?? "empty")}` : "none recorded"}</td></tr>
       <tr><th>Security</th><td class="muted">everyone (comes with logins)</td></tr></table><h4>Why it has this value</h4>`;
@@ -3020,6 +3511,8 @@ function menu(x, y, title, items) {
   m.style.top = Math.min(y, innerHeight - 40 * items.length - 40) + "px";
   m.innerHTML = `<div class="mhead">${esc(title)}</div>` + items.map(([label, , note], i) => `<button class="mi" role="menuitem" data-i="${i}"${items[i][1] ? "" : " disabled"}>${esc(label)}${note ? ` <span class="tag soon">${esc(note)}</span>` : ""}</button>`).join("");
   $("#layer").appendChild(m);
+  const over = m.getBoundingClientRect().right - (innerWidth - 8);  // a wide menu stays on screen
+  if (over > 0) m.style.left = Math.max(8, parseFloat(m.style.left) - over) + "px";
   m.onclick = (ev) => { const b = ev.target.closest("[data-i]"); if (b && items[b.dataset.i][1]) { m.remove(); items[b.dataset.i][1](); } };
 }
 document.addEventListener("mousedown", (ev) => { if (!ev.target.closest(".menu")) document.querySelectorAll(".menu").forEach((m) => m.remove()); });
@@ -3119,7 +3612,19 @@ document.addEventListener("keydown", (ev) => {
   else if (ev.key === "Escape") { closeModal(); closeWindows(); }
 });
 $("#open-palette").onclick = palette;
-$("#toggle-tree").onclick = () => { state.treeHidden = !state.treeHidden; store.set("treeHidden", state.treeHidden); $("#toggle-tree").title = state.treeHidden ? "Show the sidebar" : "Hide the sidebar"; renderTree(); };
+// The sidebar button (Dec 25): a panel with a chevron saying what a click does, ‹ hides, › shows.
+function showTreeButton() {
+  const hid = state.treeHidden || state.maximised, b = $("#toggle-tree"), label = hid ? "Show the sidebar" : "Hide the sidebar";
+  b.title = label; b.setAttribute("aria-label", label); b.setAttribute("aria-expanded", String(!hid));
+  b.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M9 4v16"></path><path d="${hid ? "M13.5 9.5 16 12l-2.5 2.5" : "M16 9.5 13.5 12l2.5 2.5"}"></path></svg>`;
+}
+// Full view hides the sidebar: the button leaves full view and shows it (the user, Dec 29).
+const leaveFullView = () => { if (!state.maximised) return false; state.maximised = false; document.body.classList.remove("maxed"); return true; };
+$("#toggle-tree").onclick = () => {
+  if (leaveFullView()) { state.treeHidden = false; store.set("treeHidden", false); showTreeButton(); renderTree(); renderMain(); return; }
+  state.treeHidden = !state.treeHidden; store.set("treeHidden", state.treeHidden); showTreeButton(); renderTree();
+};
+showTreeButton();
 
 // ----- refresh and the "changed" banner ---------------------------------------------------------
 function refresh(sid) {
@@ -3132,6 +3637,29 @@ function refresh(sid) {
   });
 }
 $("#refresh").onclick = () => { for (const pv of Object.values(pivots)) pv.sort = null; refresh(); syncTheme(); };
+// ----- locale (display formats): each person's own, kept in this browser, over the server's ------
+// default (locale.rs, chosen in Niisa Control). It decides how values, date attribute values and
+// times show here; what agents read and what is exported stay exact.
+// LOCALE_NAMES, serverLocale, myLocale and shownLocale are at the top (store).
+function showLocale() { /* the header menu names the locale when it opens */ }
+async function syncLocale() {
+  const was = shownLocale();
+  try { const r = await fetch("/locale"); if (r.ok) serverLocale = (await r.json()).locale; } catch (e) { /* the server is away: keep the locale shown */ }
+  showLocale();
+  if (shownLocale() !== was) renderMain();
+}
+function localeMenu(x, y) {
+  const mine = myLocale();
+  const pick = (l) => { store.set("locale", l); renderMain(); };
+  menu(x, y, "Numbers and dates", [
+    [`${mine ? "\u2003" : "✓ "}Server default (${localeName(serverLocale)})`, () => pick(null)],
+    ...Object.entries(LOCALE_NAMES).map(([l, n]) => [`${mine === l ? "✓ " : "\u2003"}${n}`, () => pick(l)]),
+    [`${mine === NO_FORMATS ? "✓ " : "\u2003"}None (exact values)`, () => pick(NO_FORMATS)]]);
+}
+addEventListener("focus", syncLocale);
+showLocale();
+syncLocale();
+
 // ----- colour theme (theme.rs): one choice for this computer, shared with Niisa Control ---------
 const THEMES = ["green", "blue", "purple", "orange", "monochrome", "dark"];
 const themeName = (t) => t[0].toUpperCase() + t.slice(1);
@@ -3139,15 +3667,26 @@ function showTheme(t) { if (THEMES.includes(t)) document.documentElement.dataset
 async function syncTheme() {
   try { const r = await fetch("/theme"); if (r.ok) showTheme((await r.json()).theme); } catch (e) { /* the server is away: keep the colours shown */ }
 }
-$("#theme").onclick = () => {
-  const r = $("#theme").getBoundingClientRect(), now = document.documentElement.dataset.theme || "green";
-  menu(r.left, r.bottom + 4, "Colour theme", THEMES.map((t) => [`${t === now ? "✓ " : "\u2003"}${themeName(t)}`, async () => {
+function themeMenu(x, y) {
+  const now = document.documentElement.dataset.theme || "green";
+  menu(x, y, "Colour theme", THEMES.map((t) => [`${t === now ? "✓ " : "\u2003"}${themeName(t)}`, async () => {
     showTheme(t);
     try {
       const a = await fetch("/theme", {method: "POST", headers: {"Content-Type": "application/json", "X-Niisa-Token": servers[0].token || ""}, body: JSON.stringify({theme: t})});
       if (!a.ok) throw new Error((await a.json().catch(() => ({}))).error || `answered ${a.status}`);
     } catch (e) { showTheme(now); toast(`The theme was not saved: ${esc(e.message)}`, true); }
   }]));
+}
+// The header's menu (Dec 25: the buttons gave the live line too little room): docs, the colour
+// theme, numbers and dates, and how this page was opened. Each choice opens where the menu was.
+$("#more").onclick = () => {
+  const r = $("#more").getBoundingClientRect(), x = r.right - 240, y = r.bottom + 4;
+  const theme = themeName(document.documentElement.dataset.theme || "green");
+  menu(x, y, "Niisa Explorer", [
+    ["Docs ↗", () => window.open("https://www.niisa.io/docs/", "_blank", "noopener")],
+    [`Colour theme: ${theme} ›`, () => themeMenu(x, y)],
+    [`Numbers and dates: ${localeName(shownLocale())}${myLocale() ? "" : " (server default)"} ›`, () => localeMenu(x, y)],
+    ["🔒 Opened by link: anyone with the link can use this page", null]]);
 };
 // A change made in Niisa Control shows when this window is next looked at.
 addEventListener("focus", syncTheme);

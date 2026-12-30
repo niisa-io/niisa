@@ -765,16 +765,75 @@ pub fn changes_model(structure: &[Value], from: u64) -> bool {
 /// is compiled with the ledger before it, as its commit was, and its names extend the ledger, so
 /// every id is the one the log and history use. None: no committed operations after source.json.
 pub fn current_structure(dir: &Path, structure: &[Value]) -> Result<Option<(Value, Value)>, String> {
+    current_structure_with(dir, structure, false)
+}
+
+/// The replay's result kept for the next start (Dec 26, roadmap item 3): a restart replays only
+/// the structure versions committed after it. It counts only for the same source.json,
+/// model.json and starting version, and the same operations through its version; otherwise, or
+/// damaged, it is not used. Not in files.json: nothing is lost without it.
+pub const STRUCTURE_CACHE: &str = "structure.cache.json";
+
+fn structure_key(source: &[u8], model: &[u8], from: u64) -> String {
+    format!("{from}-{:08x}-{:08x}", crate::integrity::crc(source), crate::integrity::crc(model))
+}
+
+fn ops_crc(pending: &[&Value]) -> String {
+    format!("{:08x}", crate::integrity::crc(serde_json::to_string(pending).unwrap().as_bytes()))
+}
+
+/// current_structure; `save`: the caller opens the model to serve it, and keeps the result for the
+/// next start.
+pub fn current_structure_with(dir: &Path, structure: &[Value], save: bool) -> Result<Option<(Value, Value)>, String> {
     let from = structure_from(dir);
     if !changes_model(structure, from) {
         return Ok(None);
     }
-    let read = |name: &str| -> Result<Value, String> {
-        crate::integrity::read_json(&dir.join(name))
-    };
-    let mut doc = read("source.json")?;
-    let mut ledger = crate::compile::ledger::ledger_of(&read("model.json")?);
+    let raw = |name: &str| -> Result<Vec<u8>, String> { crate::integrity::read(&dir.join(name)) };
+    let (source, model_bytes) = (raw("source.json")?, raw("model.json")?);
+    let parse = |name: &str, b: &[u8]| -> Result<Value, String> { serde_json::from_slice(b).map_err(|e| format!("{}: {e}", dir.join(name).display())) };
     let pending: Vec<&Value> = structure.iter().map(|item| &item[0]).filter(|h| h["version"].as_u64().unwrap_or(0) > from).collect();
+    let key = structure_key(&source, &model_bytes, from);
+    let off = std::env::var("NIISA_NO_STRUCTURE_CACHE").is_ok_and(|v| v == "1");
+    // the cache: through which version, and how many pending items that covers
+    let kept = if off { None } else {
+        crate::integrity::read_json(&dir.join(STRUCTURE_CACHE)).ok().and_then(|c| {
+            let through = c["through"].as_u64()?;
+            let n = pending.iter().take_while(|h| h["version"].as_u64().unwrap_or(0) <= through).count();
+            (c["format"] == 1 && c["key"] == key.as_str() && n > 0 && c["ops"] == ops_crc(&pending[..n]).as_str())
+                .then(|| (c["doc"].clone(), c["ledger"].clone(), through, n))
+        })
+    };
+    let check = std::env::var("NIISA_CHECK_STRUCTURE_CACHE").is_ok_and(|v| v == "1");
+    let (mut doc, mut ledger, mut i, was) = match kept {
+        Some((d, l, through, n)) if !check => (d, l, n, through),
+        other => {
+            let full = (parse("source.json", &source)?, crate::compile::ledger::ledger_of(&parse("model.json", &model_bytes)?), 0, 0);
+            if let Some((d, l, _, n)) = other {
+                // NIISA_CHECK_STRUCTURE_CACHE=1: the cache must equal the replay to its version
+                let (rd, rl) = replay(dir, full.0.clone(), full.1.clone(), &pending[..n])?;
+                assert!(rd == d && rl == l, "NIISA_CHECK_STRUCTURE_CACHE: the kept structure differs from the replay");
+            }
+            full
+        }
+    };
+    let rest = &pending[i..];
+    if !rest.is_empty() {
+        (doc, ledger) = replay(dir, doc, ledger, rest)?;
+        i = pending.len();
+    }
+    let through = pending.last().and_then(|h| h["version"].as_u64()).unwrap_or(0);
+    if save && !off && through > was && i == pending.len() {
+        let c = json!({"format": 1, "key": key, "through": through, "ops": ops_crc(&pending), "doc": doc, "ledger": ledger});
+        if let Err(e) = crate::integrity::write_json(&dir.join(STRUCTURE_CACHE), serde_json::to_vec(&c).unwrap()) {
+            eprintln!("niisa: the structure replay was not kept for the next start: {e}");
+        }
+    }
+    Ok(Some((doc, ledger)))
+}
+
+/// Structure versions applied to a document and ledger in order (current_structure).
+fn replay(dir: &Path, mut doc: Value, mut ledger: Value, pending: &[&Value]) -> Result<(Value, Value), String> {
     let mut i = 0;
     while i < pending.len() {
         let version = pending[i]["version"].as_u64();
@@ -796,7 +855,7 @@ pub fn current_structure(dir: &Path, structure: &[Value]) -> Result<Option<(Valu
             ledger = crate::compile::ledger::ledger_of(&crate::compile::export_model(&model));
         }
     }
-    Ok(Some((doc, ledger)))
+    Ok((doc, ledger))
 }
 
 /// The compiled model a directory's commits stand on (8a.3), when committed structure operations
@@ -819,8 +878,8 @@ pub struct Current {
     pub doc: Value,
 }
 
-pub fn current_parts(dir: &Path, structure: &[Value]) -> Result<Option<Current>, String> {
-    let Some((doc, ledger)) = current_structure(dir, structure)? else { return Ok(None) };
+pub fn current_parts(dir: &Path, structure: &[Value], save: bool) -> Result<Option<Current>, String> {
+    let Some((doc, ledger)) = current_structure_with(dir, structure, save)? else { return Ok(None) };
     let compiled = crate::compile::parse_model_with(&doc, Some(&ledger))
         .map_err(|e| format!("{}: the model with its committed structure changes no longer compiles: {}", dir.display(), e.problem))?;
     let model = crate::compile::runtime_model(&compiled, &crate::compile::export_cubes(&compiled))?;
@@ -831,8 +890,14 @@ pub fn current_parts(dir: &Path, structure: &[Value]) -> Result<Option<Current>,
 /// The engine model of a directory as its commits left it (see current_parts), with the meta
 /// and document when committed structure changes made them.
 pub fn load_current(dir: &Path) -> Result<(Model, Option<(crate::meta::Meta, Value)>), String> {
+    load_current_with(dir, false)
+}
+
+/// load_current; `save`: a server opening the model to write keeps the structure replay for the
+/// next start (current_structure_with).
+pub fn load_current_with(dir: &Path, save: bool) -> Result<(Model, Option<(crate::meta::Meta, Value)>), String> {
     let recovered = recover_with(dir, false)?;
-    let (mut model, rest) = match current_parts(dir, &recovered.doc.structure)? {
+    let (mut model, rest) = match current_parts(dir, &recovered.doc.structure, save)? {
         Some(c) => (c.model, Some((c.meta, c.doc))),
         None => (Model::load(&dir.join("model.json"))?, None),
     };
@@ -1069,7 +1134,7 @@ pub fn merge_into_text(dir: &Path, model: &Model, ci: usize, changes: &[(Vec<u32
 /// Fold the log into the data files and state.json, then empty the log. The caller holds the
 /// directory's lock.
 pub fn checkpoint_dir(dir: &Path, model: &Model) -> Result<Value, String> {
-    checkpoint_with(dir, model, None)
+    checkpoint_with(dir, model, None, &|| false)
 }
 
 /// What a running server holds that a checkpoint needs: its history since the last checkpoint
@@ -1178,7 +1243,29 @@ fn prune_files(dir: &Path, files: &[String], asides: &[u64]) -> u64 {
 /// log as JSON (at 175,000 products 6.7 of a checkpoint's 7.7 s, and gigabytes at full size).
 /// The same files as checkpoint_dir; NIISA_CHECKPOINT_VERIFY=1 works both out and compares them.
 pub fn checkpoint_from(dir: &Path, model: &Model, held: Held) -> Result<Value, String> {
-    checkpoint_with(dir, model, Some(held))
+    checkpoint_with(dir, model, Some(held), &|| false)
+}
+
+/// A checkpoint that gave way to a write (the user, Dec 29: checkpoints give way to writes). Not
+/// a failure: nothing it wrote is named by state.json (the next checkpoint's `segments::tidy`
+/// removes its segments), the log still holds every commit, and it is made again at the next
+/// quiet moment.
+pub const GAVE_WAY: &str = "gave way to a write";
+
+/// As `checkpoint_from`; `give_way` is asked between its steps up to its history files, and when
+/// it says so the checkpoint stops there with `GAVE_WAY`. From the history files on it finishes.
+pub fn checkpoint_giving_way(dir: &Path, model: &Model, held: Held, give_way: &dyn Fn() -> bool) -> Result<Value, String> {
+    if std::env::var("NIISA_TEST_SLOW_CHECKPOINT").is_ok() {
+        // tests: a checkpoint that takes 1.5 s, and gives way during it as it would between steps
+        for _ in 0..30 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            if give_way() {
+                crate::log::event(crate::log::Level::Debug, "checkpoint_gave_way", json!({"after_seconds": "test pause"}));
+                return Err(GAVE_WAY.to_string());
+            }
+        }
+    }
+    checkpoint_with(dir, model, Some(held), give_way)
 }
 
 /// History entries as JSON, per cube and coordinate in order (for the comparison).
@@ -1223,8 +1310,15 @@ fn sorted_overrides(o: &Overrides) -> Value {
     json!([nums, texts])
 }
 
-fn checkpoint_with(dir: &Path, model: &Model, held: Option<Held>) -> Result<Value, String> {
+fn checkpoint_with(dir: &Path, model: &Model, held: Option<Held>, give_way: &dyn Fn() -> bool) -> Result<Value, String> {
     let start = std::time::Instant::now();
+    let yielded = || -> Result<(), String> {
+        if give_way() {
+            crate::log::event(crate::log::Level::Debug, "checkpoint_gave_way", json!({"after_seconds": start.elapsed().as_secs_f64()}));
+            return Err(GAVE_WAY.to_string());
+        }
+        Ok(())
+    };
     // Seconds since the start at the end of each phase, reported (as load_data's load_phases).
     let mut phases: Vec<(&str, f64)> = Vec::new();
     let mark = |name: &'static str, phases: &mut Vec<(&str, f64)>| phases.push((name, start.elapsed().as_secs_f64()));
@@ -1233,16 +1327,19 @@ fn checkpoint_with(dir: &Path, model: &Model, held: Option<Held>) -> Result<Valu
         Some(_) => recover_light(dir, true, true)?,
     };
     mark("recovered", &mut phases);
+    yielded()?;
     let (cells, text) = match &held {
         None => overrides(dir, model, &rec.records)?,
         Some(h) => overrides_from(model, &rec.records, h.history, h.loads, rec.state_version)?,
     };
     mark("overrides", &mut phases);
+    yielded()?;
     // History per cube: the state's (and the log's, read in full) or the server's, typed.
     let by_cube = match &held {
         None => history_by_cube_doc(&rec.doc)?,
         Some(h) => history_by_cube_held(h.history),
     };
+    mark("history_list", &mut phases);
     if held.is_some() && std::env::var("NIISA_CHECKPOINT_VERIFY").is_ok_and(|v| v == "1") {
         // A difference stops the server (exit 97), so no test can pass over it.
         let fail = |e: String| -> ! {
@@ -1272,6 +1369,7 @@ fn checkpoint_with(dir: &Path, model: &Model, held: Option<Held>) -> Result<Valu
     // checkpoint, numbered by this version, rather than a rewrite of its whole file
     // (segments.rs); now and then a cube's segments fold into its base.
     let seq = rec.doc.version;
+    yielded()?;
     crate::segments::tidy(dir)?; // a checkpoint that stopped before state.json left these
     let mut cubes = Vec::new();
     let mut folded = Vec::new();
@@ -1288,6 +1386,7 @@ fn checkpoint_with(dir: &Path, model: &Model, held: Option<Held>) -> Result<Valu
         if list.is_empty() {
             continue;
         }
+        yielded()?;
         let nd = model.ndims(ci);
         let packer = Packer::new(&(0..nd).map(|p| model.dim(ci, p).n()).collect::<Vec<_>>());
         let changes: Vec<(u128, i64)> = list.iter().map(|(c, v)| (u128::pack(&packer, c), *v)).collect();
@@ -1298,6 +1397,7 @@ fn checkpoint_with(dir: &Path, model: &Model, held: Option<Held>) -> Result<Valu
         crash_point("checkpoint-bin");
     }
     mark("cubes", &mut phases);
+    yielded()?; // the last place to give way: from the history files on, it finishes
     sync_dir(dir)?;
     // History to disk (Nov 27): the commits' history goes into one file per cube, written and
     // synced before state.json names it; state.json keeps none. A model whose state.json still
@@ -1473,6 +1573,12 @@ impl Persist {
         self.bytes >= self.threshold
     }
 
+    /// The log has grown to four times its checkpoint size: a checkpoint no longer gives way
+    /// (a server that never goes quiet still checkpoints).
+    pub fn overdue(&self) -> bool {
+        self.bytes >= self.threshold.saturating_mul(4)
+    }
+
     /// A checkpoint written beside other calls (Api::checkpoint_beside): the log starts its count again.
     pub fn checkpoint_done(&mut self) {
         self.bytes = 0;
@@ -1527,12 +1633,12 @@ pub(crate) fn v_from(v: &Value) -> Result<Option<V>, String> {
     }
 }
 
-fn pattern_json(p: &Pattern) -> Value {
+pub(crate) fn pattern_json(p: &Pattern) -> Value {
     json!({"shares": p.shares.iter().map(|(c, d)| json!([c, dec_json(d)])).collect::<Vec<_>>(),
            "version": p.version, "method": p.method, "op_id": p.op_id, "shape_from": p.shape_from})
 }
 
-fn pattern_from(v: &Value) -> Result<Pattern, String> {
+pub(crate) fn pattern_from(v: &Value) -> Result<Pattern, String> {
     let shares = v["shares"]
         .as_array()
         .ok_or("bad pattern in the log")?
@@ -1590,15 +1696,25 @@ impl<K: Key> Api<K> {
     /// The wanted checkpoint's files, written from the committed state with the model held only
     /// shared (other writers held out by the caller, so neither the state nor the log moves:
     /// nothing on the shared path appends to the log). None: no checkpoint wanted.
-    pub fn checkpoint_beside(&self) -> Option<(PathBuf, Result<Value, String>)> {
+    /// `give_way` (Dec 29): asked between its steps; a checkpoint whose log is overdue does not ask.
+    pub fn checkpoint_beside(&self, give_way: &dyn Fn() -> bool) -> Option<(PathBuf, Result<Value, String>)> {
         let p = self.persist.as_ref().filter(|_| self.checkpoint_wanted)?;
         crash_point("checkpoint-beside");
-        slow_checkpoint_for_tests();
-        Some((p.dir().to_path_buf(), checkpoint_from(p.dir(), &self.engine.model, Held { history: &self.history, loads: &self.loads, keep_after: self.keep_after() })))
+        let overdue = p.overdue();
+        let ask = || !overdue && give_way();
+        Some((p.dir().to_path_buf(), checkpoint_giving_way(p.dir(), &self.engine.model, Held { history: &self.history, loads: &self.loads, keep_after: self.keep_after() }, &ask)))
+    }
+
+    /// Whether a checkpoint is wanted (made due by a commit, not yet made).
+    pub fn checkpoint_pending(&self) -> bool {
+        self.checkpoint_wanted && self.persist.is_some()
     }
 
     /// With the model held alone: take in a checkpoint's history files and start the log's count again.
     pub fn checkpoint_adopt(&mut self, dir: &Path, r: Result<Value, String>) {
+        if r.as_ref().is_err_and(|e| e == GAVE_WAY) {
+            return; // still wanted: made at the next quiet moment
+        }
         self.checkpoint_wanted = false;
         if r.is_ok() {
             if let Some(p) = self.persist.as_mut() {

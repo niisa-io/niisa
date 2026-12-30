@@ -34,6 +34,14 @@ pub const TOKEN_DAYS: u64 = 90;
 pub const TOKEN_META: &str = "niisa/token";
 /// The admin tools: offered only to a server admin of a server with an access store.
 pub const ADMIN_TOOLS: [&str; 6] = ["list_access", "create_principal", "create_token", "revoke_token", "grant", "revoke"];
+/// Offered when access control is off, to see that and to turn it on (the user, Dec 29).
+pub const OFF_TOOLS: [&str; 2] = ["list_access", "create_principal"];
+pub const OFF_NOTE: &str = "Access control is off on this server: it has no access store, so every session has every right, on every model.";
+pub const OFF_INSTRUCTIONS: &str = "Access control is off on this server (no access store): every session has every right. Turn it on only when the person running the server asks (guide topic rights says how). ";
+
+pub fn off_suggestion(by: &str) -> String {
+    format!("To turn it on, call create_principal with turn_on: true: you ({by}) become server admin first, then a principal the store does not hold may do nothing, on every model of this server. Ask the person running the server first; they can also run niisa access on, or press Turn on in the Explorer's Access tab.")
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Right {
@@ -232,6 +240,13 @@ impl Store {
                  models: None, ceiling: Right::Admin }
     }
 
+    /// What one role may do (the Explorer's view as a role): its grants alone.
+    pub fn role_rights(self: &Arc<Self>, role: &str) -> Rights {
+        let admin = same(role, SERVER_ADMIN);
+        Rights { all: admin, server_admin: admin, principal: String::new(), token: None, roles: vec![role.to_string()], store: Some(self.clone()),
+                 models: None, ceiling: Right::Admin }
+    }
+
     /// What a session holding `token` may do: its principal's rights, cut to the token's models and ceiling.
     pub fn token_rights(self: &Arc<Self>, token: &Token) -> Rights {
         let mut r = self.rights(&token.principal);
@@ -249,6 +264,21 @@ impl Store {
     }
 
     // ---- Changes, shared by the command line and the admin tools: what changed, or the problem ----
+
+    /// `name` holds server-admin (added, as a person, when the store does not hold it).
+    pub fn keep_admin(&mut self, name: &str) -> Result<(), String> {
+        let key = self.principals.keys().find(|k| same(k, name)).cloned();
+        match key {
+            Some(k) => {
+                let roles = &mut self.principals.get_mut(&k).unwrap().1;
+                if !roles.iter().any(|r| r == SERVER_ADMIN) {
+                    roles.push(SERVER_ADMIN.into());
+                }
+                Ok(())
+            }
+            None => self.set_principal(name, Some(vec![SERVER_ADMIN.into()]), Some("person")).map(|_| ()),
+        }
+    }
 
     pub fn set_principal(&mut self, name: &str, roles: Option<Vec<String>>, kind: Option<&str>) -> Result<Value, String> {
         if let Some(p) = crate::sessions::principal_problem(name) {
@@ -390,6 +420,12 @@ impl Rights {
         r.min(self.ceiling)
     }
 
+    /// The roles whose element grants limit what this caller sees (security step 1c), or None: a
+    /// server admin, the Explorer, or a server without an access store sees everything.
+    pub fn element_roles(&self) -> Option<Vec<String>> {
+        (!self.all && !self.server_admin).then(|| self.roles.clone())
+    }
+
     /// The right on the model as a whole (the highest of the caller's roles).
     pub fn model(&self, model: &str) -> Right {
         if self.all {
@@ -434,6 +470,17 @@ impl Rights {
             self.grants().filter(|g| normalise(&g.model) == normalise(model)).map(|g| g.right).max().unwrap_or(Right::None)
         };
         self.cut(model, r)
+    }
+
+    /// The roles that count in a model's element and cell rights, each with the cubes (of
+    /// `cubes`) it cannot read (access.py roles_in). A role with no right anywhere in the model is
+    /// left out: it has no grants there, so counted it would be limited nowhere and open every
+    /// element.
+    pub fn roles_in(&self, model: &str, cubes: &[String]) -> Vec<(String, Vec<String>)> {
+        self.roles.iter().filter_map(|role| {
+            let one = Rights { roles: vec![role.clone()], ..self.clone() };
+            (one.anywhere(model) >= Right::Read).then(|| (role.clone(), cubes.iter().filter(|c| !one.sees_cube(model, c)).cloned().collect()))
+        }).collect()
     }
 
     /// Whether the model is listed at all.
@@ -654,16 +701,45 @@ pub fn save(folder: &Path, before: &Store, after: &Store, by: &str, what: Value)
     // Only its owner reads it (it holds token hashes and who may do what).
     use std::os::unix::fs::PermissionsExt;
     let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    for f in [store_path(folder), log_path(folder)] {
+        let _ = std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600));
+    }
     Ok(())
 }
 
 /// One change to the store, made and saved, logged as by `by`: what changed.
+///
+/// The first change, the one that makes the store and so turns access control on, keeps `by` (the
+/// person running the server, or the session's principal) as server admin, so that turning it on
+/// never locks out whoever did it (the user, Dec 29). The answer says so in turned_on.
 pub fn change(folder: &Path, by: &str, op: impl FnOnce(&mut Store) -> Result<Value, String>) -> Result<Value, String> {
     let before = load_for_change(folder)?;
+    let first = !store_path(folder).exists();
     let mut after = before.clone();
-    let what = op(&mut after)?;
+    let mut what = op(&mut after)?;
+    if first {
+        after.keep_admin(by)?;
+        if let Some(o) = what.as_object_mut() {
+            o.insert("turned_on".into(), json!({"server_admin": by,
+                "note": format!("Access control is now on for every model of this server: {by} is server admin, and a principal the store does not hold may do nothing.")}));
+        }
+    }
     save(folder, &before, &after, by, what.clone())?;
     Ok(what)
+}
+
+/// Whether access control is off: a models folder with no store (and none lost), so nothing is checked.
+pub fn is_off(folder: &Path) -> bool {
+    !store_path(folder).exists() && lost(folder).is_none()
+}
+
+/// Turn access control on (the user, Dec 29: `niisa access on`, the Explorer's and Niisa Control's
+/// button, create_principal with turn_on): a store holding `admin` as server admin.
+pub fn turn_on(folder: &Path, admin: &str) -> Result<Value, String> {
+    if store_path(folder).exists() {
+        return Err(format!("Access control is already on: {} exists.", store_path(folder).display()));
+    }
+    change(folder, admin, |st| st.set_principal(admin, None, Some("person")))
 }
 
 /// A file only its owner can read (a token).

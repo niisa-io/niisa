@@ -18,6 +18,8 @@
 
 mod about;
 mod access;
+mod checkpointer;
+mod report;
 mod guide;
 mod http;
 mod append;
@@ -39,6 +41,8 @@ mod explain;
 mod functions;
 mod export;
 mod export_tool;
+mod formats;
+mod locale;
 mod hll;
 mod hub;
 mod integrity;
@@ -52,6 +56,7 @@ mod memory;
 mod socket;
 mod startup;
 mod theme;
+mod rights;
 mod ui;
 mod log;
 mod meta;
@@ -60,6 +65,7 @@ mod num;
 mod opening;
 mod package;
 mod persist;
+mod sandbox_files;
 mod procs;
 mod renames;
 mod resources;
@@ -126,6 +132,14 @@ fn main() {
         return;
     }
     // Milestone 10 step 2: the access store (access.rs).
+    // 0.2 item 10: a ready-to-file issue from the running server (control.rs report)
+    if args.get(1).map(String::as_str) == Some("report") {
+        match control::report(&args) {
+            Ok(text) => print!("{text}"),
+            Err(e) => fail(&e),
+        }
+        return;
+    }
     if matches!(args.get(1).map(String::as_str), Some("access" | "principal" | "grant" | "revoke" | "token")) {
         match access_command(&args) {
             Ok(v) => println!("{}", serde_json::to_string_pretty(&v).unwrap()),
@@ -367,7 +381,7 @@ fn main() {
     }
 }
 
-const COMMANDS: &[&str] = &["start", "stop", "restart", "status", "control", "check", "repair", "compile", "model", "init", "mcp-config", "upgrade", "serve", "ui", "connect", "load", "dump", "export", "checkpoint", "info", "audit", "verify", "bench", "check-patterns", "apply-ops", "functions", "access", "principal", "grant", "revoke", "token"];
+const COMMANDS: &[&str] = &["start", "stop", "restart", "status", "control", "check", "repair", "compile", "model", "init", "mcp-config", "upgrade", "serve", "ui", "connect", "load", "dump", "export", "checkpoint", "info", "audit", "verify", "bench", "check-patterns", "apply-ops", "functions", "access", "principal", "grant", "revoke", "token", "report"];
 
 const USAGE: &str = "\
 niisa: an in-memory planning engine for AI agents.
@@ -480,6 +494,17 @@ Usage:
       --open opens it in the browser. Stop it with Ctrl-C. Only one process
       may hold a model: to see a model an agent is using, start its server
       with --ui instead.
+  niisa report [MODEL] --summary TEXT [--call FILE.json] [--include-elements] [--include-values] [--models FOLDER]
+      A ready-to-file issue from the running server: the version, the model's
+      shape, the call (FILE: JSON with tool, arguments, answer) and the server's
+      latest warnings; element names only as the call names them. Printed, and
+      saved in FOLDER/reports/. It sends nothing.
+  niisa access on [--admin NAME] [--models FOLDER]
+      Turn access control on: an access store with NAME (default: you) as
+      server admin. Then add the others with niisa principal and niisa grant.
+  niisa access off [--models FOLDER]
+      Turn it off: the store and its log are moved aside, kept, and every
+      session has every right again.
   niisa access [--models FOLDER]
       The models folder's access store (FOLDER/access/access.json): principals
       with their roles, and grants (role, model, cube, right). With no store,
@@ -567,7 +592,7 @@ fn access_command(args: &[String]) -> Result<Value, String> {
     let mut pos = Vec::new();
     let mut i = 2;
     while i < args.len() {
-        if matches!(args[i].as_str(), "--models" | "--role" | "--kind" | "--principal" | "--expires" | "--ceiling" | "--file" | "--only-models") {
+        if matches!(args[i].as_str(), "--models" | "--role" | "--kind" | "--principal" | "--expires" | "--ceiling" | "--file" | "--only-models" | "--admin") {
             i += 2;
         } else if args[i].starts_with("--") {
             i += 1;
@@ -582,6 +607,24 @@ fn access_command(args: &[String]) -> Result<Value, String> {
         None => (t.to_string(), None),
     };
     let what = match args[1].as_str() {
+        // The user, Dec 29: one command to turn access control on (you as server admin first), and off.
+        "access" if pos.first().map(String::as_str) == Some("on") => {
+            let admin = opt("--admin").unwrap_or_else(|| by.clone());
+            let what = access::turn_on(&folder, &admin)?;
+            return Ok(json!({"done": what, "access": access::load_for_change(&folder)?.shown(&access::last_used(&folder)),
+                             "note": format!("Access control is on: {admin} is server admin. Agents that connect as another principal may do nothing until you add them (niisa principal NAME --role ROLE, niisa grant ROLE MODEL RIGHT). A running server applies it on its next call; niisa access off turns it off again.")}));
+        }
+        "access" if pos.first().map(String::as_str) == Some("off") => {
+            let dir = folder.join("access");
+            if !dir.exists() {
+                return Err("Access control is already off: this folder has no access store.".into());
+            }
+            let aside = folder.join(format!("access.off-{}", crate::log::now_iso().replace([':', '.'], "-")));
+            std::fs::rename(&dir, &aside).map_err(|e| format!("{}: {e}", dir.display()))?;
+            return Ok(json!({"done": {"op": "access_off", "kept": aside.display().to_string()},
+                             "note": format!("Access control is off: every session has every right, on every model of this folder. The store and its log are kept in {}; move it back to access to turn it on as it was.", aside.display())}));
+        }
+        "access" if !pos.is_empty() => return Err("usage: niisa access [on [--admin NAME] | off]".into()),
         "access" => {
             let store = access::load_for_change(&folder)?;
             return Ok(json!({"store": access::store_path(&folder).display().to_string(), "exists": access::store_path(&folder).exists(),
@@ -739,6 +782,7 @@ fn serve(args: &[String], dir: &Path) {
         return;
     }
     let shared = std::sync::Arc::new(parking_lot::RwLock::new(hub));
+    checkpointer::start(shared.clone());
     if let Some(models) = first {
         opening::start(shared.clone(), dir.to_path_buf(), models, say_ready);
     }
@@ -853,12 +897,18 @@ fn serve(args: &[String], dir: &Path) {
 /// A model's server from its engine directory, with the cell keys its cubes need. A durable one
 /// locks the directory and replays its commits.
 pub(crate) fn open_model(dir: &Path, durable: bool) -> Result<hub::Slot, String> {
+    startup::opening(dir, || open_model_timed(dir, durable))
+}
+
+fn open_model_timed(dir: &Path, durable: bool) -> Result<hub::Slot, String> {
+    let mut lap = startup::Lap::start();
     if durable {
         persist::finish_rename(dir)?;
     }
     persist::whole(dir)?;
     // compiled once: the engine model, and with committed structure changes the meta and document
-    let (model, current) = persist::load_current(dir)?;
+    let (model, current) = persist::load_current_with(dir, durable)?;
+    lap.phase("structure");
     let bits = model
         .cubes
         .iter()
@@ -874,13 +924,16 @@ pub(crate) fn open_model(dir: &Path, durable: bool) -> Result<hub::Slot, String>
 
 fn open<K: Key>(dir: &Path, model: Model, current: Option<(meta::Meta, Value)>, durable: bool) -> Result<server::Server<K>, String> {
     let t = Instant::now();
+    let mut lap = startup::Lap::start();
     // A durable server locks the directory before reading it, so no other writer interleaves.
     let lock = if durable { Some(persist::lock(dir)?) } else { None };
     let recovered = persist::recover(dir)?;
     let (changes, text_changes) = persist::overrides(dir, &model, &recovered.records)?;
     let read_log_secs = t.elapsed().as_secs_f64();
+    lap.phase("commit log");
     // Its rules are worked out once it has its text cells (feed_base_texts, below).
     let engine: Engine<K> = Engine::load_waiting(Some(dir), model, &changes)?;
+    lap.phase("cells");
     // The model as committed structure changes left it (8a.3), compiled once (open_model), or as
     // compiled. With committed structure changes, the compiled meta's subsets are replaced by
     // api.json's, so restoring the logged subset operations onto them gives the pools in the order
@@ -913,6 +966,7 @@ fn open<K: Key>(dir: &Path, model: Model, current: Option<(meta::Meta, Value)>, 
     if let Some(r) = rule_subsets {
         api.rule_subsets = r;
     }
+    lap.phase("metadata");
     api.text = text::TextStore::load(dir, &names, &api.engine.model.reshapes.clone())?;
     api.set_aside = crate::write::read_aside(dir)?; // Dec 7: what removes dropped, for a revert or restore
     for (ci, list) in text_changes.iter().enumerate() {
@@ -920,16 +974,25 @@ fn open<K: Key>(dir: &Path, model: Model, current: Option<(meta::Meta, Value)>, 
             api.text.set_base(ci, k, v.as_deref().map(text::intern));
         }
     }
+    lap.phase("text cells");
     api.refresh_all_aliases();
+    lap.phase("aliases");
     // The text cells rules read (4b.3a), into the engine.
     api.feed_base_texts()?;
+    lap = startup::Lap::start(); // its phases are recorded inside (feed_base_texts, Engine::build)
     // The model document, which structure changes (8a) are checked against.
     api.source = match current_doc {
         Some(doc) => Some(doc),
         None => integrity::read_json(&dir.join("source.json")).ok()
             .map(|d| persist::current_document(&d, &recovered.doc.structure, persist::structure_from(dir))),
     };
+    lap.phase("model document");
     api.restore(&recovered.doc, dir)?;
+    lap.phase("history");
+    if lock.is_some() {
+        api.restore_sandboxes(dir); // durable sandboxes (docs/durable-sandboxes.md), before any checkpoint
+        lap.phase("sandboxes");
+    }
     match lock {
         Some(lock) => {
             let mut p = persist::Persist::open(dir, &recovered, lock)?;
@@ -944,14 +1007,16 @@ fn open<K: Key>(dir: &Path, model: Model, current: Option<(meta::Meta, Value)>, 
             eprintln!("{}", json!({"recovery": recovery}));
             log::event(log::Level::Info, "recovery", recovery);
             if p.due() || api.history_due() {
-                let r = p.checkpoint(&api.engine.model, persist::Held { history: &api.history, loads: &api.loads, keep_after: u64::MAX });
+                let r = p.checkpoint(&api.engine.model, persist::Held { history: &api.history, loads: &api.loads, keep_after: api.keep_after() });
                 api.adopt_history(dir, &r);
                 persist::log_checkpoint(r);
             }
             api.persist = Some(p);
+            api.save_sandboxes(); // the restored sandboxes' files, written again whole
             // Sandbox numbers reserved ahead now, so the first plain create_sandbox can open beside
             // other calls instead of waiting to take the model alone (docs/create-sandbox-alongside.md).
             api.absorb_fresh();
+            lap.phase("log opened, checkpoint if due");
         }
         None => eprintln!("--memory-only: commits are not saved"),
     }

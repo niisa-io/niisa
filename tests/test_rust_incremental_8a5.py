@@ -68,6 +68,8 @@ def test_incremental_keeps_and_recalculates(binary, tmp_path):
                 reused["none" if m.group(1) == "0" else "some"] += 1
                 continue
             m = re.match(r"derive: (\d+)/(\d+) rules dirty", line)
+            if not m:
+                continue  # the other derive lines (a delete's or a put back's path, say)
             dirty, n = int(m.group(1)), int(m.group(2))
             counts["none" if dirty == 0 else "all" if dirty == n else "some"] += 1
     assert counts["none"] >= 5 and counts["some"] >= 5, counts

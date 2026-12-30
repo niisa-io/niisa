@@ -51,12 +51,22 @@ def panic_midway(binary, engine, durable):  # noqa: F811
     body, err = c.raw("commit_sandbox", {"sandbox": "first"})
     assert err and body["error"] == "InternalError" and "NIISA_TEST_PANIC_MIDWAY" in body["problem"], body
     [note] = body["models_reopened"]
-    assert note["sandboxes_lost"] == ["other"], note  # "first" went with its failed commit
     # The commit had written 777 into the base and logged nothing: it is not served.
     assert c.value() == before
-    assert c.ok("describe_model", {}).get("sandboxes", []) == [], "the open sandboxes went with the model"
-    _, err = c.raw("read_cells", {"sandbox": "other", "cube": "Finance", "cells": [CELL]})
-    assert err
+    if durable:
+        # Durable sandboxes (docs/durable-sandboxes.md): both come back from their files as their
+        # last answered calls left them; "first", whose commit failed, still holds 777.
+        assert note["sandboxes_lost"] == [], note
+        assert float(c.value("first")) == 777
+        _, err = c.raw("read_cells", {"sandbox": "other", "cube": "Finance", "cells": [CELL]})
+        assert not err
+        c.ok("discard_sandbox", {"sandbox": "first"})
+        c.ok("discard_sandbox", {"sandbox": "other"})
+    else:
+        assert note["sandboxes_lost"] == ["other"], note  # "first" went with its failed commit
+        assert c.ok("describe_model", {}).get("sandboxes", []) == [], "the open sandboxes went with the model"
+        _, err = c.raw("read_cells", {"sandbox": "other", "cube": "Finance", "cells": [CELL]})
+        assert err
     s.close()
     return before
 
@@ -88,8 +98,9 @@ def test_a_panic_before_any_change_also_reopens_and_the_server_goes_on(binary, t
     c.ok("create_sandbox", {"name": "sb1"})
     body, err = c.raw("write_cells", {"sandbox": "sb1", "cube": "Finance", "cells": [{"cell": CELL, "value": 1}]})
     assert err and body["error"] == "InternalError", body
-    assert body["models_reopened"][0]["sandboxes_lost"] == ["sb1"], body
-    assert c.value() == before
+    # sb1 comes back from its file as before the call (docs/durable-sandboxes.md)
+    assert body["models_reopened"][0]["sandboxes_lost"] == [], body
+    assert c.value() == before and c.value("sb1") == before
     c.ok("create_sandbox", {"name": "sb2"})
     c.ok("commit_sandbox", {"sandbox": "sb2"})
     s.close()

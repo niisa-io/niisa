@@ -86,6 +86,55 @@ fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     args.windows(2).find(|w| w[0] == name).map(|w| w[1].as_str())
 }
 
+/// `niisa report [MODEL] --summary TEXT [--call FILE] [--include-elements] [--include-values]
+/// [--models FOLDER]` (0.2 item 10): report_issue on the running server, as the person running it
+/// (so with the log's latest warnings). Prints the issue; it is saved in FOLDER/reports/ too.
+pub fn report(args: &[String]) -> Result<String, String> {
+    let folder = match flag(args, "--models") {
+        Some(f) => PathBuf::from(f),
+        None => crate::setup::default_folder()?,
+    };
+    let summary = flag(args, "--summary").ok_or("usage: niisa report [MODEL] --summary TEXT [--call FILE.json] [--include-elements] [--include-values] [--models FOLDER]")?;
+    let mut a = json!({"summary": summary});
+    let mut i = 2;
+    while i < args.len() {
+        if matches!(args[i].as_str(), "--models" | "--summary" | "--call") {
+            i += 2;
+            continue;
+        }
+        if !args[i].starts_with("--") && a.get("model").is_none() {
+            a["model"] = json!(args[i]);
+        }
+        i += 1;
+    }
+    if let Some(f) = flag(args, "--call") {
+        let text = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
+        a["call"] = serde_json::from_str(&text).map_err(|e| format!("{f} is not JSON: {e}"))?;
+    } else {
+        a["last_error"] = json!(false);
+    }
+    for (f, k) in [("--include-elements", "include_elements"), ("--include-values", "include_values")] {
+        if args.iter().any(|x| x == f) {
+            a[k] = json!(true);
+        }
+    }
+    let socket = folder.join("niisa.sock");
+    let v = ask(&socket, "report_issue", a, Duration::from_secs(60))
+        .ok_or_else(|| format!("No niisa server answers on {}: start it (niisa start), then run niisa report again.", socket.display()))?;
+    if let Some(p) = v["problem"].as_str() {
+        return Err(format!("{p} {}", v["suggestion"].as_str().unwrap_or("")).trim().to_string());
+    }
+    let mut out = format!("# {}
+
+{}", v["title"].as_str().unwrap_or(""), v["body"].as_str().unwrap_or(""));
+    if let Some(f) = v["file"].as_str() {
+        out.push_str(&format!("
+(Saved to {f}. Nothing was sent.)
+"));
+    }
+    Ok(out)
+}
+
 /// One request to the server on its socket, with a deadline: the answer's JSON, or None.
 fn ask(socket: &Path, tool: &str, arguments: Value, wait: Duration) -> Option<Value> {
     let mut s = UnixStream::connect(socket).ok()?;

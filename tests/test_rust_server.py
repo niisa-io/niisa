@@ -75,7 +75,7 @@ def same(a, b, path="$"):
             b = {k: v for k, v in b.items() if k not in ("license", "source", "commit")}
         assert list(a) == list(b), (path, list(a), list(b))
         for k in a:
-            if k == "text" and isinstance(a[k], str):
+            if k == "text" and isinstance(a[k], str) and set(a) == {"type", "text"}:  # an MCP content item, not a cell's display text
                 same(json.loads(a[k]), json.loads(b[k]), f"{path}.text")
             else:
                 same(a[k], b[k], f"{path}.{k}")
@@ -444,6 +444,13 @@ def test_read_tools_match_reference_with_text(binary, tmp_path, seed, graph):
         ("explain_cell", {"cube": "Finance", "cell": comment}), ("explain_cell", {"cube": "Finance", "cell": {**comment, "Entity": "Group"}}),
         ("drill_through", {"cube": "Finance", "cell": {**comment, "Department": "All Departments", "Entity": "Group"}}),
         ("describe_model", {}), ("search_elements", {"query": "Comment"}),
+        # paging (Dec 29, for the REST API's table): offset, total_rows and next_offset
+        ("read_slice", {"cube": "Finance", "rows": {"dimension": "Account", "leaves": True}, "include_empty": True, "limit": 2}),
+        ("read_slice", {"cube": "Finance", "rows": {"dimension": "Account", "leaves": True}, "include_empty": True, "limit": 2, "offset": 2}),
+        ("read_slice", {"cube": "Finance", "rows": {"dimension": "Account", "leaves": True}, "include_empty": True, "limit": 3, "offset": 1,
+                        "columns": rows}),
+        ("read_slice", {"cube": "Finance", "rows": {"dimension": "Account", "leaves": True}, "include_empty": True, "offset": 999}),
+        ("read_slice", {"cube": "Finance", "rows": {"dimension": "Account", "leaves": True}, "top": 3, "offset": 1, "limit": 1}),
     ], guard=False)
 
 

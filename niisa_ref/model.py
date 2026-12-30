@@ -25,6 +25,7 @@ from decimal import ROUND_FLOOR, Decimal, InvalidOperation
 from fractions import Fraction
 
 from .errors import DataError, ModelError, closest
+from .formats import FORMAT_OPTIONS, FORMAT_SUGGESTION, format_problem
 
 Coord = Tuple[int, ...]
 Weight = "int | Fraction"  # exact; an int whenever the weight is whole
@@ -144,6 +145,7 @@ class Element:
     description: str = ""
     unit: Optional[str] = None
     numeric_type: Optional[NumericType] = None
+    format: Optional[str] = None  # display format (docs/display-formats.md); None: the cube's, then the type's
     aliases: List[str] = field(default_factory=list)
     attributes: Dict[str, object] = field(default_factory=dict)
     hierarchy: Optional[str] = None  # consolidated elements: the first hierarchy that lists them
@@ -362,6 +364,8 @@ class Dimension:
         element.unit = meta.get("unit", element.unit)  # type: ignore[assignment]
         if "type" in meta:
             element.numeric_type = NumericType.parse(str(meta["type"]))
+        if meta.get("format") is not None:
+            element.format = checked_format(meta["format"], f"Element '{element.name}' in '{self.name}'")
         element.attributes.update(meta.get("attributes", {}))  # type: ignore[arg-type]
         for alias in meta.get("aliases", []):  # type: ignore[union-attr]
             key = normalise(str(alias))
@@ -577,12 +581,23 @@ CUBE_KINDS = ("model", "attribute", "system", "input")
 ATTRIBUTE_KINDS = ("alias", "text", "numeric", "date")
 
 
+def checked_format(value: object, whose: str) -> str:
+    """A display format from a model document, checked: the format language of docs/display-formats.md."""
+    if not isinstance(value, str):
+        raise ModelError(f"{whose} has format {value!r}, but a format is text.", FORMAT_OPTIONS, FORMAT_SUGGESTION)
+    problem = format_problem(value)
+    if problem:
+        raise ModelError(f"{whose}: {problem}", FORMAT_OPTIONS, FORMAT_SUGGESTION)
+    return value
+
+
 class Cube:
     def __init__(self, name: str, dims: List[Dimension], description: str = "",
                  type_dimensions: Optional[List[str]] = None, rules_text: Optional[List[str]] = None,
                  default_type: Optional[str] = None, kind: str = "model", of: Optional[str] = None,
                  rule_descriptions: Optional[List[Optional[str]]] = None, order: Optional[Sequence[str]] = None,
-                 added_at: Optional[Mapping[str, str]] = None, removed_at: Optional[Mapping[str, str]] = None) -> None:
+                 added_at: Optional[Mapping[str, str]] = None, removed_at: Optional[Mapping[str, str]] = None,
+                 default_format: Optional[str] = None) -> None:
         self.name = name
         # model: a planning cube. attribute: the attributes of dimension `of`, generated from its
         # declaration (every element, total or leaf, is a cell there; nothing consolidates).
@@ -600,6 +615,8 @@ class Cube:
             raise ModelError(f"Cube '{name}' has default type {self.default_type}, but a cube's default type must be fixed.",
                              ["fixed(0)", "fixed(2)", "fixed(6)"],
                              "Give the cube a fixed default such as fixed(6), and type ratio elements float individually.")
+        # The format of cells no type-dimension element formats (docs/display-formats.md).
+        self.default_format = None if default_format is None else checked_format(default_format, f"Cube '{name}'")
         self.rules_text = list(rules_text or [])
         self.rule_descriptions = list(rule_descriptions or [None] * len(self.rules_text))
         self.rules: list = []  # compiled by Model.compile_rules
@@ -690,6 +707,15 @@ class Cube:
         name = self.dims[1].elements[aid].name
         found = self.dims[0].attribute_defs.get(name)
         return None if found is None else found[0]
+
+    def cell_format(self, coord: Coord) -> Optional[str]:
+        """The format a cell takes (docs/display-formats.md): the first type dimension's element at
+        the cell that declares one, else the cube's default_format; None: the type's default."""
+        for pos in self.type_dimensions:
+            fmt = self.dims[pos].elements[coord[pos]].format
+            if fmt is not None:
+                return fmt
+        return self.default_format
 
     def cell_type(self, coord: Coord) -> NumericType:
         for pos in self.type_dimensions:
@@ -878,11 +904,11 @@ DECIMALS = (".", ",")  # the decimal separators load_data reads
 # refused, and element attributes must be declared.
 FORMATS = (0, 1)
 CURRENT_FORMAT = 1
-DOC_KEYS = ("format", "name", "description", "settings", "dimensions", "cubes", "links")
+DOC_KEYS = ("format", "name", "description", "settings", "dimensions", "cubes", "links", "rights")
 DIMENSION_KEYS = ("name", "description", "hierarchies", "consolidations", "elements", "attributes", "default", "display_alias", "closed_through", "subsets",
-                  "deleted_elements", "deleted")
-ELEMENT_KEYS = ("description", "unit", "type", "aliases", "attributes")
-CUBE_KEYS = ("name", "description", "kind", "dimensions", "type_dimensions", "rules", "default_type", "deleted", "order", "added_at", "removed_at")
+                  "deleted_elements", "deleted", "grants")
+ELEMENT_KEYS = ("description", "unit", "type", "format", "aliases", "attributes")
+CUBE_KEYS = ("name", "description", "kind", "dimensions", "type_dimensions", "rules", "default_type", "default_format", "deleted", "order", "added_at", "removed_at")
 RULE_KEYS = ("rule", "description")
 FORMAT_0_WARNING = ('model.json has no "format", so it is read as format 0, the syntax before format 1. '
                     'Run niisa upgrade MODEL_DIR to rewrite it as format 1 (docs/model-format.md).')
@@ -969,6 +995,8 @@ class Model:
         self.description = description
         self.dimensions = dimensions
         self.cubes = cubes
+        self.grants: Dict[str, List[dict]] = {}  # security step 1a: each dimension's checked grants (grants.py)
+        self.rights_rules: list = []  # security step 4a: the compiled rights rules (rights_rules.py)
         # Attribute values from the model document, per attribute cube: the starting inputs of
         # those cubes, unless the data given to an engine already holds the cube.
         self.attribute_data: Dict[str, Dict[Coord, object]] = {}
@@ -1102,7 +1130,7 @@ class Model:
             cubes[spec["name"]] = Cube(spec["name"], cube_dims, spec.get("description", ""),
                                        spec.get("type_dimensions"), texts, spec.get("default_type"),
                                        rule_descriptions=descriptions, order=spec.get("order"), added_at=spec.get("added_at"),
-                                       removed_at=spec.get("removed_at"))
+                                       removed_at=spec.get("removed_at"), default_format=spec.get("default_format"))
             cubes[spec["name"]].deleted = bool(spec.get("deleted"))
         from .links import parse_links  # local import avoids a cycle
         links = {}
@@ -1133,7 +1161,15 @@ class Model:
         specs = {normalise(spec["name"]): spec.get("subsets") for spec in doc.get("dimensions", [])}  # type: ignore[union-attr]
         for dim in dims.values():  # attribute dimensions too: every dimension has standard subsets
             define_subsets(model, dim, specs.get(normalise(dim.name)))
+        from .grants import check_grants  # security step 1a: after the subsets, which grants can name
+
+        grant_specs = {normalise(spec["name"]): spec.get("grants") for spec in doc.get("dimensions", [])}  # type: ignore[union-attr]
+        model.grants = {dim.name: check_grants(model, dim, grant_specs.get(normalise(dim.name))) for dim in dims.values()}
+        model.grants = {k: v for k, v in model.grants.items() if v}
         model.compile_rules()  # after the subsets: a format 1 rule's target can name one
+        from .rights_rules import check_rights_rules  # security step 4a: compiled as rules of their cubes
+
+        model.rights_rules = check_rights_rules(model, doc.get("rights"))
         model.source = copy.deepcopy(dict(doc))  # the document, which structure changes (8a) edit
         return model
 

@@ -344,7 +344,22 @@ fn read_any(path: &Path) -> Result<(Vec<(Vec<u32>, Option<String>)>, u64), Strin
     if !path.exists() {
         return Ok((Vec::new(), 0));
     }
-    let doc = crate::integrity::read_json(path)?;
+    let bytes = crate::integrity::read(path)?;
+    // Dec 26: read straight into cells (no tree of values first); anything it refuses goes
+    // the old way, for the same message.
+    #[derive(serde::Deserialize)]
+    struct Doc {
+        format: u64,
+        #[serde(default)]
+        through: u64,
+        cells: Vec<(Vec<u32>, Option<String>)>,
+    }
+    if let Ok(d) = serde_json::from_slice::<Doc>(&bytes) {
+        if d.format == 1 {
+            return Ok((d.cells, d.through));
+        }
+    }
+    let doc: Value = serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     if doc.get("format").and_then(Value::as_u64) != Some(1) {
         return Err(format!("{}: unknown text file format", path.display()));
     }
@@ -359,6 +374,36 @@ fn read_any(path: &Path) -> Result<(Vec<(Vec<u32>, Option<String>)>, u64), Strin
         out.push((coord, v));
     }
     Ok((out, doc.get("through").and_then(Value::as_u64).unwrap_or(0)))
+}
+
+/// How many cells a text file holds, and its `through`, without reading the texts.
+fn count_any(path: &Path) -> Result<(usize, u64), String> {
+    if !path.exists() {
+        return Ok((0, 0));
+    }
+    #[derive(serde::Deserialize)]
+    struct Doc {
+        #[serde(default)]
+        through: u64,
+        cells: Vec<serde::de::IgnoredAny>,
+    }
+    match serde_json::from_slice::<Doc>(&crate::integrity::read(path)?) {
+        Ok(d) => Ok((d.cells.len(), d.through)),
+        Err(_) => read_any(path).map(|(c, t)| (c.len(), t)),
+    }
+}
+
+/// A text file's bytes (unsealed): `{"format":1,"through":N,"cells":[[coord,text or null],...]}`,
+/// the same bytes as building it from json! values, without building them.
+fn encode<'a>(through: Option<u64>, cells: impl Iterator<Item = (&'a [u32], Option<&'a str>)>) -> Vec<u8> {
+    #[derive(serde::Serialize)]
+    struct Doc<'a> {
+        format: u32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        through: Option<u64>,
+        cells: Vec<(&'a [u32], Option<&'a str>)>,
+    }
+    serde_json::to_vec(&Doc { format: 1, through, cells: cells.collect() }).unwrap()
 }
 
 /// The newest segment a base holds (0 without one).
@@ -398,14 +443,18 @@ pub fn read_cube(dir: &Path, stem: &str, upto: u64, shape: Shape) -> Result<(BTr
 /// Write a cube's `<Cube>.text` over its text segments up to `through`, then delete them. With
 /// no cells and no segments the file is removed.
 pub fn write_base(dir: &Path, stem: &str, cells: &BTreeMap<Vec<u32>, String>, through: u64, shape: Shape) -> Result<(), String> {
+    write_base_from(dir, stem, cells.iter().map(|(k, s)| (k.as_slice(), s.as_str())), cells.is_empty(), through, shape)
+}
+
+fn write_base_from<'a>(dir: &Path, stem: &str, cells: impl Iterator<Item = (&'a [u32], &'a str)>, empty: bool, through: u64, shape: Shape) -> Result<(), String> {
     let path = dir.join(format!("{stem}.text"));
     // Dec 6: a base has the cube's shape now; its `through` says which (load::shape_through)
     let through = shape.0.iter().filter(|r| r.cube == shape.1).map(|r| r.version).fold(through, u64::max);
-    if through == 0 {
-        write_file(&path, cells)?;
+    if through == 0 && empty {
+        write_file(&path, &BTreeMap::new())?;
     } else {
-        let doc = json!({"format": 1, "through": through, "cells": cells.iter().filter(|(_, s)| !s.is_empty()).map(|(k, s)| json!([k, s])).collect::<Vec<_>>()});
-        crate::integrity::write_json(&path, serde_json::to_vec(&doc).unwrap())?;
+        let cells = cells.filter(|(_, s)| !s.is_empty()).map(|(k, s)| (k, Some(s)));
+        crate::integrity::write_json(&path, encode((through != 0).then_some(through), cells))?;
     }
     crate::segments::drop_through(dir, stem, "text", through)
 }
@@ -413,25 +462,67 @@ pub fn write_base(dir: &Path, stem: &str, cells: &BTreeMap<Vec<u32>, String>, th
 /// A checkpoint's text changes for one cube (later changes win; None clears) as segment `seq`,
 /// folded into the base past `MAX_SEGMENTS` segments or a quarter of the base's cells.
 pub fn write_segment(dir: &Path, stem: &str, seq: u64, changes: &[(Vec<u32>, Option<String>)], shape: Shape) -> Result<bool, String> {
+    write_segment_with(dir, stem, seq, changes, shape, old_segments())
+}
+
+fn write_segment_with(dir: &Path, stem: &str, seq: u64, changes: &[(Vec<u32>, Option<String>)], shape: Shape, old: bool) -> Result<bool, String> {
     let mut last: BTreeMap<&Vec<u32>, &Option<String>> = BTreeMap::new();
     for (k, v) in changes {
         last.insert(k, v);
     }
     // An empty text is a cleared cell (as merge_into_text).
-    let doc = json!({"format": 1, "cells": last.iter().map(|(k, v)| json!([k, v.as_deref().filter(|s| !s.is_empty())])).collect::<Vec<_>>()});
-    crate::segments::write(dir, stem, seq, "text", &crate::integrity::seal_json(serde_json::to_vec(&doc).unwrap()))?;
-    let (base, through) = read_any(&dir.join(format!("{stem}.text")))?;
-    let segs = crate::segments::list(dir, stem, "text", through, seq)?;
-    let mut seg_cells = 0;
-    for (_, p) in &segs {
-        seg_cells += read_any(p)?.0.len();
+    fn text<'a>(v: &&'a Option<String>) -> Option<&'a str> {
+        v.as_deref().filter(|s| !s.is_empty())
     }
-    if segs.len() > crate::segments::MAX_SEGMENTS || seg_cells * 4 > base.len() {
-        let (cells, through) = read_cube(dir, stem, seq, shape)?;
-        write_base(dir, stem, &cells, through, shape)?;
+    if old {
+        let doc = json!({"format": 1, "cells": last.iter().map(|(k, v)| json!([k, text(v)])).collect::<Vec<_>>()});
+        crate::segments::write(dir, stem, seq, "text", &crate::integrity::seal_json(serde_json::to_vec(&doc).unwrap()))?;
+        let (base, through) = read_any(&dir.join(format!("{stem}.text")))?;
+        let segs = crate::segments::list(dir, stem, "text", through, seq)?;
+        let mut seg_cells = 0;
+        for (_, p) in &segs {
+            seg_cells += read_any(p)?.0.len();
+        }
+        if segs.len() > crate::segments::MAX_SEGMENTS || seg_cells * 4 > base.len() {
+            let (cells, through) = read_cube(dir, stem, seq, shape)?;
+            write_base(dir, stem, &cells, through, shape)?;
+            return Ok(true);
+        }
+        return Ok(false);
+    }
+    // Dec 26: whether this segment folds is decided first, from counts alone, so a fold writes
+    // the base once and no segment (it wrote the segment, read it back, then wrote the base).
+    let (base, through) = count_any(&dir.join(format!("{stem}.text")))?;
+    let segs = crate::segments::list(dir, stem, "text", through, seq.saturating_sub(1))?;
+    let mut seg_cells = last.len();
+    for (_, p) in &segs {
+        seg_cells += count_any(p)?.0;
+    }
+    if segs.len() + 1 > crate::segments::MAX_SEGMENTS || seg_cells * 4 > base {
+        if base == 0 && segs.is_empty() {
+            // nothing on disk to merge with: the changes are the base
+            let cells = last.iter().filter_map(|(k, v)| text(v).map(|s| (k.as_slice(), s)));
+            write_base_from(dir, stem, cells, false, seq, shape)?;
+        } else {
+            let (mut cells, _) = read_cube(dir, stem, seq.saturating_sub(1), shape)?;
+            for (k, v) in &last {
+                match text(v) {
+                    Some(s) => cells.insert((*k).clone(), s.to_string()),
+                    None => cells.remove(*k),
+                };
+            }
+            write_base(dir, stem, &cells, seq, shape)?;
+        }
         return Ok(true);
     }
+    crate::segments::write(dir, stem, seq, "text", &crate::integrity::seal_json(encode(None, last.iter().map(|(k, v)| (k.as_slice(), text(v))))))?;
     Ok(false)
+}
+
+/// NIISA_OLD_TEXT_SEGMENTS=1: a checkpoint writes each text segment, reads it back to decide
+/// on a fold, then writes the base (before Dec 26).
+fn old_segments() -> bool {
+    std::env::var("NIISA_OLD_TEXT_SEGMENTS").is_ok_and(|v| v == "1")
 }
 
 /// Write a cube's text cells (sorted by coordinate; empty strings are dropped) atomically.
@@ -447,8 +538,7 @@ pub fn write_file(path: &Path, cells: &BTreeMap<Vec<u32>, String>) -> Result<(),
             Err(e) => Err(format!("{}: {e}", path.display())),
         };
     }
-    let doc = json!({"format": 1, "cells": cells.iter().filter(|(_, s)| !s.is_empty()).map(|(k, s)| json!([k, s])).collect::<Vec<_>>()});
-    crate::integrity::write_json(path, serde_json::to_vec(&doc).unwrap())
+    crate::integrity::write_json(path, encode(None, cells.iter().filter(|(_, s)| !s.is_empty()).map(|(k, s)| (k.as_slice(), Some(s.as_str())))))
 }
 
 #[cfg(test)]
@@ -479,6 +569,51 @@ mod tests {
         assert_eq!(t.cells(Some(7), 0), vec![]);
         t.drop_overlay(7);
         assert_eq!(t.cells(None, 0).len(), 2);
+    }
+
+    #[test]
+    fn encoding_matches_the_value_tree() {
+        let cells: Vec<(Vec<u32>, Option<String>)> = vec![(vec![0, 5], Some("é \"q\"\n".into())), (vec![2, 1], None), (vec![3, 3], Some(String::new()))];
+        for through in [None, Some(7)] {
+            let mut doc = json!({"format": 1});
+            if let Some(t) = through {
+                doc["through"] = json!(t);
+            }
+            doc["cells"] = json!(cells.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>());
+            assert_eq!(encode(through, cells.iter().map(|(k, v)| (k.as_slice(), v.as_deref()))), serde_json::to_vec(&doc).unwrap());
+        }
+    }
+
+    #[test]
+    fn segments_fold_as_before() {
+        // The same checkpoints, written the old way and the new: the same cells at every step,
+        // the same base bytes, and the same segments left.
+        let root = std::env::temp_dir().join(format!("niisa-textseg-{}", std::process::id()));
+        let (a, b) = (root.join("old"), root.join("new"));
+        for d in [&a, &b] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let shape: Shape = (&Vec::new(), 0);
+        let mut seed = 12345u64;
+        let mut next = |n: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        for seq in 1..=40u64 {
+            let n = if seq % 9 == 1 { 400 } else { 1 + next(30) };
+            let changes: Vec<(Vec<u32>, Option<String>)> = (0..n).map(|_| {
+                let v = match next(5) { 0 => None, 1 => Some(String::new()), _ => Some(format!("t{}", next(1000))) };
+                (vec![next(20) as u32, next(30) as u32], v)
+            }).collect();
+            let fa = write_segment_with(&a, "C", seq, &changes, shape, true).unwrap();
+            let fb = write_segment_with(&b, "C", seq, &changes, shape, false).unwrap();
+            assert_eq!(fa, fb, "fold at {seq}");
+            assert_eq!(read_cube(&a, "C", seq, shape).unwrap(), read_cube(&b, "C", seq, shape).unwrap(), "cells at {seq}");
+            assert_eq!(std::fs::read(a.join("C.text")).ok(), std::fs::read(b.join("C.text")).ok(), "base at {seq}");
+            let names = |d: &Path| crate::segments::list(d, "C", "text", 0, u64::MAX).unwrap().into_iter().map(|x| x.0).collect::<Vec<_>>();
+            assert_eq!(names(&a), names(&b), "segments at {seq}");
+        }
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]

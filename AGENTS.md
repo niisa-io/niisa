@@ -15,8 +15,9 @@ niisa is in early development. This file describes what exists today.
 Getting connected: `niisa init` sets up `~/.local/niisa/models` with the sample model Hockey Stick, and `niisa mcp-config CLIENT` adds niisa to Claude Desktop, Claude Code or Cursor, running `niisa connect --start FOLDER` per session so every session shares one server. Over the network, or from a client that takes a URL, the server answers MCP over HTTP (`--http`) with a bearer token per agent; each agent's commits carry its principal, and it sees only the models and cubes it is granted ([running.md](docs/running.md#mcp-over-http), [access.md](docs/access.md)). The limits that matter while you work: open sandboxes are lost on a server restart (commit what you want to keep), history reaches back 90 days, and each call has a work budget (300 s by default); the full list is in the README's [Limits today](README.md#limits-today).
 
 1. **MCP** (the interface for planning): `niisa serve DIR` runs an MCP server on stdio for one model. `DIR` is the engine directory `niisa compile` writes (see Build a model). `niisa serve FOLDER --models` serves every model in a models folder (each a folder holding `engine/`), and agents create more there with `create_model`.
-2. **Command line**: `niisa` commands set up, compile, load, check, dump and serve models (`niisa --help`).
-3. **Niisa Explorer, for people** (read-only): `niisa serve ... --ui 8765` also serves a browser view of the same models on 127.0.0.1:8765, and `niisa ui DIR [--models] [--open]` serves it alone. It prints a link carrying an access token (`--ui-url-file PATH` writes it to a file). Give the person that link when they want to see the model: cubes and rules, dimension outlines, a pivot grid with drill-down, and explain on any cell. It runs only read tools, so it is safe beside your work. See [docs/ui.md](docs/ui.md).
+2. **REST API**, for scripts and tools that do not speak MCP: with `--http`, every tool answers at `POST /v1/tools/{tool}` (arguments as the JSON body, the tool's answer back), with an OpenAPI description at `GET /v1/openapi.json`, the same tokens and rights, and a one-file Python client in `clients/python/` ([rest-api.md](docs/rest-api.md)).
+3. **Command line**: `niisa` commands set up, compile, load, check, dump and serve models (`niisa --help`).
+4. **Niisa Explorer, for people** (read-only): `niisa serve ... --ui 8765` also serves a browser view of the same models on 127.0.0.1:8765, and `niisa ui DIR [--models] [--open]` serves it alone. It prints a link carrying an access token (`--ui-url-file PATH` writes it to a file). Give the person that link when they want to see the model: cubes and rules, dimension outlines, a pivot grid with drill-down, and explain on any cell. It runs only read tools, so it is safe beside your work. See [docs/ui.md](docs/ui.md).
 
 ### Tools
 
@@ -46,6 +47,9 @@ Getting connected: `niisa init` sets up `~/.local/niisa/models` with the sample 
 | `load_cube` | Add a new cube and load its data from files in the import folder whose columns name existing dimensions and a value column (as a cube export writes it): checked against the new cube first (`dry_run`), then the cube and its data are committed (two versions); `description`, `default_type`, `round`, `decimal`, `skip_refused`. |
 | `export` | Export from the committed model as CSV text (up to 10,000 rows) or a file in the import folder: a cube's inputs (`rule_values: true` adds rule results), a dimension (`element,parent,weight,type`, the shape `load_dimension` reads), a dimension's attribute values, or a cube's rules. |
 | `save_subset` | Create, replace or delete a named subset of a dimension in a sandbox (with `owner` and `scope`); commit makes it part of the model. |
+| `save_grant` | Give a role a right (none, read or write) on an element or shared subset of a dimension, or take it away, in a sandbox; a caller cannot name or search for elements its roles may not read; describe_model and reads are not cut by them in this version. |
+| `save_rights` | Give a role a rights rule on a cube or a slice of it, or take it away, in a sandbox: one line of the rule language whose result is "none", "read" or "write", such as a status cube that locks a month; describe_model lists each rule and the dimensions it varies over. |
+| `check_rights` | Model admins: each role's right on a dimension's elements as its grants work out, with the grant that decides each; in the base or a sandbox. |
 | `save_rule` | Add, replace, move or delete a cube's rule in a sandbox; refused if a rule would calculate a cell holding an input. Reads in the sandbox use the new rules; commit makes them part of the model. |
 | `set_metadata` | Change descriptions, an element's unit, add aliases, or change the model's settings, in a sandbox. |
 | `add_elements` | Add elements in a sandbox: outline lines under an existing total, a new hierarchy, or standalone leaves. Only additions. |
@@ -69,6 +73,7 @@ Getting connected: `niisa init` sets up `~/.local/niisa/models` with the sample 
 | `drill_through` | List the input leaves under a cell, largest first. |
 | `batch` | Make several of the calls above in one, in order (up to 25); stops at the first refused call. |
 | `server_log` | Read the server's log, newest first: why a call was slow or refused, a model that could not be opened, how the server started (`startup: true`). Filters by level, kind, model, tool, time and words (`text`); call arguments are left out. |
+| `report_issue` | When niisa does something wrong or confusing, write an issue ready to file: your `summary`, the version, the model's shape and rules, and the call and answer (by default your last refused call). Element names only where the call named them; `include_elements` and `include_values` add more, only when the person agrees. Sends nothing; show it to the person. |
 | `activity` | Who changed what: a model's commits newest first, or only those that changed one cube or dimension, with who, the call, the sandbox, cells per cube and structure changes. Filters by who, tool, sandbox, time and words (`text`); `version` with `cube` gives that commit's cells, old and new. |
 | `list_access` | Server admins only (these six are offered only to a server admin, on a server with an access store, [access.md](docs/access.md)): principals and their roles, grants, and tokens (never the token itself). |
 | `create_principal` | Server admins: add or change a principal (an agent or person a session acts for) and its roles, or remove it with its tokens. |
@@ -200,6 +205,7 @@ engine/       The Rust engine and MCP server (crate and binary `niisa`)
 niisa_ref/    Python reference: model format, rule language, naive evaluator, data generator,
               export to the engine, and a reference MCP server that defines correct behaviour
 niisa_eval/   Agent evaluation: tasks, scoring and harness
+clients/      The REST API's Python client (one file, standard library only; Apache 2.0)
 tests/        pytest suite, including differential tests of the Rust server against niisa_ref
 benchmarks/   Latency and build benchmarks, with dated results
 scripts/      Development helpers
@@ -214,6 +220,7 @@ docs/         Reference and design documents (read these first)
 - **Determinism.** The same model and inputs must always produce identical outputs. No reliance on hash-map iteration order or wall-clock time in calculations.
 - **Public interfaces are contracts.** Changes to MCP tools or CLI output need a docs update and, before 1.0, a note in the changelog.
 - **Keep errors actionable.** New error paths need a stable error type, a clear problem and a suggestion.
+- **Design docs stay private.** A design, proposal, draft or plan goes in `PRIVATE` in `scripts/public_scan.py`, never in `scripts/public_files.txt`; public pages describe what niisa does and never link to one. The scan refuses a public doc that reads as a design.
 - **No enterprise code here.** Commercial-edition features do not go in this repository. If a change needs an extension point, add the extension point, not the feature.
 
 ### Licensing

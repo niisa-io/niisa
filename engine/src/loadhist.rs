@@ -26,6 +26,7 @@ use crate::api::{HistEntry, In, V};
 use crate::dec::Dec;
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
+use rayon::prelude::*;
 use serde_json::{json, Value};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -190,6 +191,59 @@ impl LoadWriter {
 }
 
 /// The checksum at the end of a file of `head` and `body` (integrity.rs).
+/// A load history's coordinates, entry ends and body, one cell at a time.
+fn encode(cells: &[(&[u32], Option<V>, Option<&In>)], nd: usize) -> (Vec<u32>, Vec<u64>, Vec<u8>) {
+    let mut coords = Vec::with_capacity(cells.len() * nd);
+    let mut ends = Vec::with_capacity(cells.len());
+    let mut body = Vec::new();
+    for &(coord, old, new) in cells {
+        coords.extend_from_slice(coord);
+        put_old(&mut body, old);
+        put_new(&mut body, new);
+        ends.push(body.len() as u64);
+    }
+    (coords, ends, body)
+}
+
+/// `encode` on every core (Dec 26, 0.2 item 2: 10M cells): parts encoded apart, then joined in
+/// order with each part's ends moved by the bytes before it, so the same three vectors.
+fn encode_par(cells: &[(&[u32], Option<V>, Option<&In>)], nd: usize) -> (Vec<u32>, Vec<u64>, Vec<u8>) {
+    let parts: Vec<(Vec<u8>, Vec<u64>)> = cells
+        .par_chunks(1 << 16)
+        .map(|part| {
+            let (mut body, mut ends) = (Vec::new(), Vec::with_capacity(part.len()));
+            for &(_, old, new) in part {
+                put_old(&mut body, old);
+                put_new(&mut body, new);
+                ends.push(body.len() as u64);
+            }
+            (body, ends)
+        })
+        .collect();
+    let mut body = Vec::with_capacity(parts.iter().map(|p| p.0.len()).sum());
+    let mut ends = Vec::with_capacity(cells.len());
+    for (b, e) in parts {
+        let off = body.len() as u64;
+        body.extend_from_slice(&b);
+        ends.extend(e.into_iter().map(|x| x + off));
+    }
+    let mut coords = vec![0u32; cells.len() * nd];
+    if nd > 0 {
+        coords.par_chunks_mut(nd).zip(cells.par_iter()).for_each(|(to, c)| to.copy_from_slice(c.0));
+    }
+    (coords, ends, body)
+}
+
+/// NIISA_PAR_HIST_MIN: cells from which a load's history is encoded on every core (tests).
+fn par_hist_min() -> usize {
+    std::env::var("NIISA_PAR_HIST_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(100_000)
+}
+
+/// NIISA_SERIAL_HIST=1: a load's history encoded one cell at a time, as before Dec 26.
+fn serial_hist() -> bool {
+    std::env::var("NIISA_SERIAL_HIST").is_ok_and(|v| v == "1")
+}
+
 fn seal_of(head: &[u8], body: &[u8]) -> [u8; crate::integrity::TRAILER] {
     let mut h = crc32fast::Hasher::new();
     h.update(head);
@@ -346,15 +400,7 @@ impl LoadHist {
     /// about 110 bytes a cell, beside the load's own).
     pub fn write_refs(dir: Option<&Path>, version: u64, sandbox: &str, op_id: &Value, cube: usize, nd: usize,
                       cells: &[(&[u32], Option<V>, Option<&In>)]) -> Result<(LoadHist, Value), String> {
-        let mut coords = Vec::with_capacity(cells.len() * nd);
-        let mut ends = Vec::with_capacity(cells.len());
-        let mut body = Vec::new();
-        for &(coord, old, new) in cells {
-            coords.extend_from_slice(coord);
-            put_old(&mut body, old);
-            put_new(&mut body, new);
-            ends.push(body.len() as u64);
-        }
+        let (coords, ends, body) = if cells.len() >= par_hist_min() && !serial_hist() { encode_par(cells, nd) } else { encode(cells, nd) };
         let n = cells.len();
         let mut desc = json!({"v": version, "cube": cube, "cells": n, "sandbox": sandbox, "op_id": op_id});
         let head_len = (MAGIC.len() + 12) as u64;
@@ -373,8 +419,17 @@ impl LoadHist {
                 head.extend_from_slice(MAGIC);
                 head.extend_from_slice(&(n as u64).to_le_bytes());
                 head.extend_from_slice(&(nd as u32).to_le_bytes());
-                coords.iter().for_each(|c| head.extend_from_slice(&c.to_le_bytes()));
-                ends.iter().for_each(|e| head.extend_from_slice(&e.to_le_bytes()));
+                if coords.len() >= par_hist_min() && !serial_hist() {
+                    // Dec 26: a big load's index bytes filled on every core, the same bytes.
+                    let at = head.len();
+                    head.resize(at + coords.len() * 4 + ends.len() * 8, 0);
+                    let (c_bytes, e_bytes) = head[at..].split_at_mut(coords.len() * 4);
+                    c_bytes.par_chunks_mut(4).zip(coords.par_iter()).for_each(|(b, c)| b.copy_from_slice(&c.to_le_bytes()));
+                    e_bytes.par_chunks_mut(8).zip(ends.par_iter()).for_each(|(b, e)| b.copy_from_slice(&e.to_le_bytes()));
+                } else {
+                    coords.iter().for_each(|c| head.extend_from_slice(&c.to_le_bytes()));
+                    ends.iter().for_each(|e| head.extend_from_slice(&e.to_le_bytes()));
+                }
                 let tmp = path.with_extension("load.tmp");
                 let mut f = std::io::BufWriter::new(std::fs::File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?);
                 f.write_all(&head).and_then(|_| f.write_all(&body)).and_then(|_| f.write_all(&seal_of(&head, &body))).map_err(|e| format!("{}: {e}", tmp.display()))?;
@@ -417,8 +472,18 @@ impl LoadHist {
     /// Write a cube's commit history at a checkpoint (`version`) to `dir/loads`, synced: every
     /// entry of `cells`, sorted here by coordinate, then version. Returns the log's description.
     pub fn write_history(dir: &Path, version: u64, cube: usize, nd: usize, cells: &mut [(Vec<u32>, HistEntry)]) -> Result<Value, String> {
-        cells.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.version.cmp(&b.1.version)));
+        // stable, as before: entries equal in coordinate and version keep their order
+        if cells.len() >= par_hist_min() && !serial_hist() {
+            cells.par_sort_by(|a, b| a.0.cmp(&b.0).then(a.1.version.cmp(&b.1.version)));
+        } else {
+            cells.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.version.cmp(&b.1.version)));
+        }
         let n = cells.len();
+        // Dec 26: an entry's sandbox and op id are nearly always the last entry's, so those are
+        // looked up only when they change (each was copied and its op id written out per entry).
+        // An op id holding objects or lists is always looked up: equal values can be written in
+        // a different order, and the table is keyed by the written form.
+        let mut last: Option<(&str, &Value, u32, u32)> = None;
         let (mut sandboxes, mut op_ids): (Vec<String>, Vec<Value>) = (Vec::new(), Vec::new());
         let (mut sb_at, mut op_at): (std::collections::HashMap<String, u32>, std::collections::HashMap<String, u32>) = Default::default();
         let mut head = Vec::with_capacity(HIST_MAGIC.len() + 12 + n * (nd * 4 + 25));
@@ -435,14 +500,25 @@ impl LoadHist {
             put_old(&mut body, e.old);
             put_new(&mut body, e.new.as_ref());
             ends.push(body.len() as u64);
-            let s = *sb_at.entry(e.sandbox.clone()).or_insert_with(|| {
-                sandboxes.push(e.sandbox.clone());
-                sandboxes.len() as u32 - 1
-            });
-            let o = *op_at.entry(e.op_id.to_string()).or_insert_with(|| {
-                op_ids.push(e.op_id.clone());
-                op_ids.len() as u32 - 1
-            });
+            let (s, o) = match last {
+                Some((ls, lo, s, o)) if ls == e.sandbox && !matches!(lo, Value::Object(_) | Value::Array(_)) && *lo == e.op_id => (s, o),
+                _ => {
+                    let s = match sb_at.get(&e.sandbox) {
+                        Some(s) => *s,
+                        None => {
+                            sandboxes.push(e.sandbox.clone());
+                            sb_at.insert(e.sandbox.clone(), sandboxes.len() as u32 - 1);
+                            sandboxes.len() as u32 - 1
+                        }
+                    };
+                    let o = *op_at.entry(e.op_id.to_string()).or_insert_with(|| {
+                        op_ids.push(e.op_id.clone());
+                        op_ids.len() as u32 - 1
+                    });
+                    (s, o)
+                }
+            };
+            last = Some((&e.sandbox, &e.op_id, s, o));
             per.extend_from_slice(&e.version.to_le_bytes());
             per.extend_from_slice(&s.to_le_bytes());
             per.extend_from_slice(&o.to_le_bytes());
@@ -877,6 +953,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn encoding_on_every_core_gives_the_same_bytes() {
+        let nd = 3;
+        let n = 200_003; // parts of 65,536 and a short last one
+        let texts: Vec<u32> = ["a", "said, then", ""].iter().map(|t| crate::text::intern(t)).collect();
+        let coords: Vec<Vec<u32>> = (0..n as u32).map(|i| vec![i, i % 12, i % 3]).collect();
+        let news: Vec<Option<In>> = (0..n).map(|i| match i % 4 {
+            0 => None,
+            1 => Some(In::Num(Dec::scaled(i as i128 * 7 - 300_000, 2))),
+            2 => Some(In::Text(texts[i % 3])),
+            _ => Some(In::Num(Dec::scaled(-(i as i128), 0))),
+        }).collect();
+        let olds: Vec<Option<V>> = (0..n).map(|i| match i % 5 {
+            0 => None,
+            1 => Some(V::Fixed(i as i128 * 13, 2)),
+            2 => Some(V::Float(i as f64 / 3.0)),
+            3 => Some(V::Text(texts[i % 3])),
+            _ => Some(V::Fixed(-(i as i128), 0)),
+        }).collect();
+        let cells: Vec<(&[u32], Option<V>, Option<&In>)> = (0..n).map(|i| (coords[i].as_slice(), olds[i], news[i].as_ref())).collect();
+        assert!(encode_par(&cells, nd) == encode(&cells, nd));
+        assert!(encode_par(&cells[..5], nd) == encode(&cells[..5], nd));
+        assert!(encode_par(&[], nd) == encode(&[], nd));
+    }
+
+    #[test]
     fn written_and_read_back() {
         let dir = std::env::temp_dir().join(format!("niisa-loadhist-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -990,6 +1091,28 @@ mod tests {
         assert_eq!(h.range(0, &[0, 99]).unwrap(), 99..100);
         assert_eq!(h.range(0, &[9, 400]).unwrap(), 400..401);
         assert_eq!(h.range(0, &[5, 4]).unwrap(), 100..100);
+
+        // Dec 26: sandboxes and op ids looked up only when they change. Runs of the same, a
+        // return to an earlier one, and objects equal in value but written in another order
+        // (each its own table entry, keyed by the written form) all read back as written.
+        let ops = [json!("a"), json!(7), json!(null), json!({"x": 1, "y": 2}), json!({"y": 2, "x": 1}), json!([1, {"b": 1, "a": 2}]), json!("a")];
+        let mut hist: Vec<(Vec<u32>, HistEntry)> = (0..300u32)
+            .map(|i| {
+                let k = (i / 5) as usize % ops.len();
+                (vec![i / 3, i % 3], HistEntry { version: 1 + (i % 4) as u64, sandbox: ["", "s1", "s2", ""][(i / 7) as usize % 4].into(), op_id: ops[k].clone(), old: None, new: None })
+            })
+            .collect();
+        let want: Vec<(Vec<u32>, u64, String, String)> = {
+            let mut w: Vec<_> = hist.iter().map(|(c, e)| (c.clone(), e.version, e.sandbox.clone(), e.op_id.to_string())).collect();
+            w.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+            w
+        };
+        let desc = LoadHist::write_history(&dir, 801, 0, 2, &mut hist).unwrap();
+        let h = LoadHist::open(&dir, &desc).unwrap();
+        for (i, (c, v, sb, op)) in want.iter().enumerate() {
+            let e = h.hist_entry(i).unwrap();
+            assert_eq!((h.coord(i).unwrap().as_ref(), e.version, &e.sandbox, e.op_id.to_string()), (Some(c), *v, sb, op.clone()), "entry {i}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

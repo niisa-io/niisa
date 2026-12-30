@@ -213,6 +213,10 @@ trait ModelInfo {
     fn name(&self) -> String;
     fn listing(&self) -> Value;
     fn open_sandboxes(&self) -> Vec<String>;
+    /// Api::rights_grid (the Explorer's grid shaded by a role's right).
+    fn rights_grid(&self, args: &Map<String, Value>) -> Result<Value, Value>;
+    /// The open sandboxes a restart would lose (Api::lost_on_restart).
+    fn lost_on_restart(&self) -> Vec<String>;
     /// Api::sandbox_details.
     fn sandbox_details(&self) -> Vec<Value>;
     /// A committed cube's input cells by name, in coordinate order, as write_cells takes them.
@@ -227,7 +231,9 @@ trait ModelInfo {
     fn write_model_dir(&self, out: &Path) -> Result<Vec<Value>, String>;
     fn version(&self) -> u64;
     /// Api::checkpoint_beside.
-    fn checkpoint_beside(&self) -> Option<(std::path::PathBuf, Result<Value, String>)>;
+    fn checkpoint_beside(&self, give_way: &dyn Fn() -> bool) -> Option<(std::path::PathBuf, Result<Value, String>)>;
+    /// Api::checkpoint_pending.
+    fn checkpoint_pending(&self) -> bool;
     /// The newest version that changed something (empty commits skipped): what a link fill depends on.
     fn content_version(&self) -> u64;
     /// The model's links (4b.5).
@@ -272,11 +278,11 @@ trait ModelInfo {
     /// and the last committed version that changed its structure.
     fn dim_info(&self, dim: &str) -> Result<Value, String>;
     /// read_cells for the Explorer's grid: each cell's value and kind (input, rule or total).
-    fn read_grid(&self, cube: &str, cells: &[Value]) -> Result<Value, String>;
+    fn read_grid(&self, cube: &str, cells: &[Value], locale: Option<&str>) -> Result<Value, String>;
     /// 8b.1: the renames a sandbox holds (its rename operations, without "was").
     fn sandbox_renames(&self, sandbox: &Value) -> Vec<Value>;
     /// The cubes a sandbox writes, whether it changes structure, and who opened it.
-    fn sandbox_reach(&self, sandbox: &str) -> Option<(Vec<String>, bool, Value)>;
+    fn sandbox_reach(&self, sandbox: &str) -> Option<(Vec<String>, Vec<Value>, Value)>;
     /// The model's cubes, by name.
     fn cube_names(&self) -> Vec<String>;
     /// The links as the model document declares them.
@@ -399,12 +405,25 @@ impl<K: Key> ModelInfo for Server<K> {
         v
     }
     fn listing(&self) -> Value {
-        let cubes = self.api.meta.cubes.iter().filter(|c| c.kind == "model" && !c.deleted).count();
+        let live = || self.api.meta.cubes.iter().filter(|c| !c.deleted);
+        let cubes = live().filter(|c| c.kind == "model").count();
+        let rules: usize = live().filter(|c| c.kind == "model").map(|c| c.rules.len()).sum();
+        // the links it reads, each (link cube, source model, source cube); listed() leaves out what the caller may not read
+        let links: Vec<Value> = live().filter(|c| c.kind == "link").filter_map(|c| {
+            let (m, cube) = c.of.as_deref()?.split_once("::")?;
+            Some(json!([c.name, m, cube]))
+        }).collect();
         json!({"name": self.api.meta.name, "description": self.api.meta.description, "version": self.api.version,
-               "cubes": cubes, "open_sandboxes": self.api.sandboxes.len()})
+               "cubes": cubes, "rules": rules, "links": links, "open_sandboxes": self.api.sandboxes.len()})
     }
     fn open_sandboxes(&self) -> Vec<String> {
         self.api.sandboxes.iter().map(|s| s.id.clone()).collect()
+    }
+    fn rights_grid(&self, args: &Map<String, Value>) -> Result<Value, Value> {
+        self.api.rights_grid(args).map_err(|e| e.to_json())
+    }
+    fn lost_on_restart(&self) -> Vec<String> {
+        self.api.sandboxes.iter().filter(|s| self.api.lost_on_restart(s)).map(|s| s.id.clone()).collect()
     }
     fn sandbox_details(&self) -> Vec<Value> {
         self.api.sandbox_details()
@@ -412,8 +431,11 @@ impl<K: Key> ModelInfo for Server<K> {
     fn version(&self) -> u64 {
         self.api.version
     }
-    fn checkpoint_beside(&self) -> Option<(std::path::PathBuf, Result<Value, String>)> {
-        self.api.checkpoint_beside()
+    fn checkpoint_beside(&self, give_way: &dyn Fn() -> bool) -> Option<(std::path::PathBuf, Result<Value, String>)> {
+        self.api.checkpoint_beside(give_way)
+    }
+    fn checkpoint_pending(&self) -> bool {
+        self.api.checkpoint_pending()
     }
     fn content_version(&self) -> u64 {
         let mut v = self.api.version;
@@ -471,7 +493,7 @@ impl<K: Key> ModelInfo for Server<K> {
     fn link_sources(&self, link: &crate::meta::LinkMeta, cell: &Value, rows: &[crate::links::Row]) -> Option<Value> {
         self.api.link_sources(link, cell, rows)
     }
-    fn read_grid(&self, cube: &str, cells: &[Value]) -> Result<Value, String> {
+    fn read_grid(&self, cube: &str, cells: &[Value], locale: Option<&str>) -> Result<Value, String> {
         let a = &self.api;
         let c = a.cube(&json!(cube)).map_err(|e| e.problem)?;
         let model = a.model();
@@ -485,13 +507,18 @@ impl<K: Key> ModelInfo for Server<K> {
                 // A rule that stets calculates the cell unless it stets there (then it is an input).
                 let calculated = model.winning(c, &k, leaf).is_some_and(|ri| !a.engine.stets(None, c, ri, &k, leaf));
                 let kind = if calculated { "rule" } else if leaf { "input" } else { "total" };
-                json!({"value": crate::api::out(values.next().unwrap()), "kind": kind})
+                let v = values.next().unwrap();
+                let mut cell = json!({"value": crate::api::out(v), "kind": kind});
+                if let Some(t) = locale.and_then(|l| a.display(c, &k, v, l)) {
+                    cell["text"] = json!(t);
+                }
+                cell
             }
             Err(e) => json!({"value": null, "kind": "error", "problem": e.problem}),
         }).collect();
         Ok(json!({"cells": out}))
     }
-    fn sandbox_reach(&self, sandbox: &str) -> Option<(Vec<String>, bool, Value)> {
+    fn sandbox_reach(&self, sandbox: &str) -> Option<(Vec<String>, Vec<Value>, Value)> {
         self.api.sandbox_reach(sandbox)
     }
     fn cube_names(&self) -> Vec<String> {
@@ -750,10 +777,13 @@ pub struct Opts {
     pub skip: Vec<String>,
 }
 
-/// The tools a safe-mode server answers: reads only (export as text, not to a file).
+/// Security step 5c: a link cube's definition, to a reader of its target alone.
+const LINK_HIDDEN: &str = "Filled by a link from a cube you cannot read; its definition is not shown.";
+
 /// What describe_model says of a safe-mode server.
 const SAFE_NOTE: &str = "every model is read only, links between models are not filled (link cubes show their last filled values, which may be older than their sources), and writes are refused until the server is restarted normally";
 
+/// The tools a safe-mode server answers: reads only (export as text, not to a file).
 const SAFE_TOOLS: [&str; 12] = ["guide", "describe_model", "search_elements", "list_functions", "read_slice", "read_cells", "explain_cell", "drill_through",
                                  "export", "batch", "server_log", "activity"];
 
@@ -1170,7 +1200,7 @@ impl Hub {
     /// before, such a commit was taken and the other model's links broke when it opened.)
     fn away_refusal(&self, i: usize, name: &str, args: &Map<String, Value>) -> Option<Value> {
         let structural = match name {
-            "commit_sandbox" => args.get("sandbox").and_then(Value::as_str).and_then(|s| self.models[i].0.with(|m| m.sandbox_reach(s))).is_some_and(|r| r.1),
+            "commit_sandbox" => args.get("sandbox").and_then(Value::as_str).and_then(|s| self.models[i].0.with(|m| m.sandbox_reach(s))).is_some_and(|r| !r.1.is_empty()),
             "batch" => args.get("calls").and_then(Value::as_array).is_some_and(|c| c.iter().any(|x| x["tool"] == "commit_sandbox")),
             _ => false,
         };
@@ -1298,7 +1328,13 @@ impl Hub {
             let r = fill_links_in(&mut Alone(self));
             self.log_fill(&r);
         }
-        checkpoints_in(&mut Alone(self));
+        if !crate::socket::checkpoint_before_answer() && crate::checkpointer::running() {
+            if self.checkpoint_pending() {
+                crate::checkpointer::wanted(); // its own thread makes it (Dec 29)
+            }
+        } else {
+            checkpoints_in(&mut Alone(self), &|| false);
+        }
     }
 
     /// Log links that could not be filled, once for as long as the problem is the same.
@@ -1376,8 +1412,26 @@ impl Hub {
 
     /// The models served, as listed, each with what is wrong with it now, if anything (`warnings`).
     fn listed(&self, rights: Option<&crate::access::Rights>) -> Vec<Value> {
+        let names: Vec<String> = self.models.iter().map(|(s, _)| s.with(|m| m.listing())["name"].as_str().unwrap_or_default().to_string()).collect();
         self.models.iter().enumerate().filter(|(_, (_, d))| !self.filling.contains(d)).map(|(i, (s, _))| {
             let mut v = s.with(|m| m.listing());
+            // The map in one call (roadmap 0.2 item 8): a link the caller may not read, or from a
+            // model or cube it may not read, is counted, never named.
+            let me = v["name"].as_str().unwrap_or_default().to_string();
+            let (mut shown, mut hidden) = (Vec::new(), 0u64);
+            for l in v["links"].as_array().cloned().unwrap_or_default() {
+                let (link, src, cube) = (l[0].as_str().unwrap_or_default(), l[1].as_str().unwrap_or_default(), l[2].as_str().unwrap_or_default());
+                let src = names.iter().find(|n| crate::meta::normalise(n) == crate::meta::normalise(src)).map_or(src.to_string(), Clone::clone);
+                if rights.is_none_or(|r| r.all || (r.sees_cube(&me, link) && r.sees_model(&src) && r.sees_cube(&src, cube))) {
+                    shown.push(json!({"link": link, "from_model": src, "from_cube": cube}));
+                } else {
+                    hidden += 1;
+                }
+            }
+            v["links"] = json!(shown);
+            if hidden > 0 {
+                v["links_not_shown"] = json!(hidden);
+            }
             let warnings = self.model_warnings(i, rights, true);
             if !warnings.is_empty() {
                 v["warnings"] = json!(warnings);
@@ -1390,6 +1444,46 @@ impl Hub {
     pub fn children(&self, model: Option<&Value>, dim: &str, parent: Option<&str>, names: Option<&[Value]>, offset: usize, limit: usize) -> Result<Value, Value> {
         let i = self.pick(model)?;
         self.models[i].0.with(|m| m.children(dim, parent, names, offset, limit)).map_err(|p| api_error(p, vec![], "Name a dimension and an element of it."))
+    }
+
+    /// The Explorer's grid shaded by one role's right: its element grants and rights rules in the
+    /// model, as give_roles passes them for that role's calls, capped by its right on the cube.
+    pub fn rights_grid(&self, args: &Value) -> Result<Value, Value> {
+        let i = self.pick(args.get("model"))?;
+        let role = args["role"].as_str().filter(|r| !r.trim().is_empty()).ok_or_else(|| api_error("Name a role.".into(), vec![], "Pick a role."))?.to_string();
+        let mut a = args.as_object().cloned().unwrap_or_default();
+        for k in ["model", "role", "cap", crate::rights::VIEWER_KEY, crate::rights::HIDDEN_KEY, crate::rights::ADMIN_KEY, crate::rights::PRINCIPAL_KEY] {
+            a.shift_remove(k);
+        }
+        let model = self.names()[i].clone();
+        let mut cap = 2;
+        if let Ok(Some(store)) = self.access.current() {
+            let one = store.role_rights(&role);
+            if one.element_roles().is_some() {
+                let cube = a.get("cube").and_then(Value::as_str).unwrap_or_default().to_string();
+                cap = match one.cube(&model, &cube) {
+                    crate::access::Right::None => 0,
+                    crate::access::Right::Read => 1,
+                    _ => 2,
+                };
+                let cubes = self.models[i].0.with(|m| m.cube_names());
+                let (roles, hidden): (Vec<String>, Vec<Vec<String>>) = one.roles_in(&model, &cubes).into_iter().unzip();
+                if roles.is_empty() {
+                    cap = 0; // no read on the model at all
+                }
+                a.insert(crate::rights::VIEWER_KEY.into(), json!([role]));
+                if hidden.iter().any(|h| !h.is_empty()) {
+                    a.insert(crate::rights::HIDDEN_KEY.into(), json!(hidden));
+                }
+                if one.model(&model) == crate::access::Right::Admin {
+                    a.insert(crate::rights::ADMIN_KEY.into(), json!(true));
+                }
+            }
+        } else {
+            a.insert(crate::rights::VIEWER_KEY.into(), json!([role])); // no access store: the grants alone
+        }
+        a.insert("cap".into(), json!(cap));
+        self.models[i].0.with(|m| m.rights_grid(&a))
     }
 
     /// filter_elements for the Explorer (ModelInfo::filter_elements).
@@ -1411,9 +1505,9 @@ impl Hub {
     }
 
     /// read_grid for the Explorer: values with their kind.
-    pub fn read_grid(&self, model: Option<&Value>, cube: &str, cells: &[Value]) -> Result<Value, Value> {
+    pub fn read_grid(&self, model: Option<&Value>, cube: &str, cells: &[Value], locale: Option<&str>) -> Result<Value, Value> {
         let i = self.pick(model)?;
-        self.models[i].0.with(|m| m.read_grid(cube, cells)).map_err(|p| api_error(p, vec![], "Name one of the model's cubes."))
+        self.models[i].0.with(|m| m.read_grid(cube, cells, locale)).map_err(|p| api_error(p, vec![], "Name one of the model's cubes."))
     }
 
     /// link_map for the Explorer: each source cell a link reads, the link cube cell it fills
@@ -1527,6 +1621,14 @@ impl Hub {
         self.models.iter().flat_map(|(s, _)| {
             let n = s.with(|m| m.name());
             s.with(|m| m.open_sandboxes()).into_iter().map(move |x| format!("{n}: {x}"))
+        }).collect()
+    }
+
+    /// Open sandboxes a restart would lose, as "model: id" (the others come back).
+    pub fn lost_list(&self) -> Vec<String> {
+        self.models.iter().flat_map(|(s, _)| {
+            let n = s.with(|m| m.name());
+            s.with(|m| m.lost_on_restart()).into_iter().map(move |x| format!("{n}: {x}"))
         }).collect()
     }
 
@@ -1973,6 +2075,11 @@ impl Hub {
 
     /// Whether a model must be opened again: a sandbox write on the shared path (Step E)
     /// panicked partway, so its sandbox may be half changed (Server::broken_shared).
+    /// A model has a checkpoint wanted (checkpointer.rs).
+    pub fn checkpoint_pending(&self) -> bool {
+        self.models.iter().any(|m| m.0.with(|m| m.checkpoint_pending()))
+    }
+
     pub fn any_broken(&self) -> bool {
         self.models.iter().any(|(s, _)| s.broken().is_some())
     }
@@ -1985,8 +2092,10 @@ impl Hub {
     }
 
     /// Crash-only writes (docs/roadmap.md, Dec 1): each model a panic may have left part changed
-    /// is dropped and opened again from its folder, as its last commit left it; its open
-    /// sandboxes are lost. Links are filled again from scratch. What was done, for the answer.
+    /// is dropped and opened again from its folder, as its last commit left it; on a durable
+    /// server its open sandboxes come back from their files as their last answered calls left
+    /// them, where they can (docs/durable-sandboxes.md). Links are filled again from scratch.
+    /// What was done, for the answer.
     fn reopen_broken(&mut self) -> Vec<Value> {
         let broken: Vec<(usize, String)> = self.models.iter().enumerate().filter_map(|(i, (s, _))| s.broken().map(|p| (i, p))).collect();
         if broken.is_empty() {
@@ -2014,8 +2123,9 @@ impl Hub {
                 self.unavailable.push(Unavailable { name: name.clone(), dir: dir.clone(), problem: format!("{cause}, so niisa is opening it again as its last commit left it"), skipped: false, opening: true });
                 crate::opening::set_opening(true);
                 let _ = opener.send(dir);
-                let note = json!({"model": name, "problem": problem, "sandboxes_lost": lost, "opening": true,
-                                  "note": format!("{cause}, so the model is being opened again from disk as its last commit left it; its open sandboxes were lost. The other models are served meanwhile.")});
+                let sandboxes = if self.durable { "its open sandboxes come back with it where their files allow" } else { "its open sandboxes were lost" };
+                let note = json!({"model": name, "problem": problem, "sandboxes_lost": if self.durable { json!([]) } else { json!(lost) }, "opening": true,
+                                  "note": format!("{cause}, so the model is being opened again from disk as its last commit left it; {sandboxes}. The other models are served meanwhile.")});
                 log::event(log::Level::Error, "model_reopening", note.clone());
                 out.push(note);
                 continue;
@@ -2025,10 +2135,15 @@ impl Hub {
             match opened {
                 Ok(slot) => {
                     let version = slot.with(|m| m.version());
+                    let back: Vec<Value> = slot.with(|m| m.sandbox_details()).into_iter()
+                        .map(|d| if d["name"].is_string() { d["name"].clone() } else { d["id"].clone() }).collect();
+                    let lost: Vec<Value> = lost.into_iter().filter(|l| !back.contains(l)).collect();
+                    note["sandboxes_lost"] = json!(lost);
                     self.models[i].0 = slot;
                     note["version"] = json!(version);
                     note["note"] = json!(if self.durable {
-                        format!("{cause}, so the model was opened again from disk as its last commit left it; its open sandboxes were lost.")
+                        let gone = if lost.is_empty() { String::new() } else { format!(" except {} (their base had moved on or they changed structure)", lost.iter().filter_map(|l| l.as_str()).collect::<Vec<_>>().join(", ")) };
+                        format!("{cause}, so the model was opened again from disk as its last commit left it, with its open sandboxes as their last answered calls left them{gone}.")
                     } else {
                         format!("{cause}, so the model was opened again from its folder (this server does not save commits: changes since it started were lost, with its open sandboxes).")
                     });
@@ -2064,6 +2179,9 @@ impl Hub {
                 let asked = &params["protocolVersion"];
                 let version = if versions.contains(asked) { asked.clone() } else { versions[0].clone() };
                 let mut instructions = self.spec["instructions"].as_str().unwrap_or_default().to_string();
+                if self.access_off() {
+                    instructions = format!("{}{instructions}", crate::access::OFF_INSTRUCTIONS);
+                }
                 if self.opts.safe {
                     instructions = format!("This server runs in safe mode: {SAFE_NOTE}. {instructions}");
                 }
@@ -2075,8 +2193,12 @@ impl Hub {
                 // The access tools only for a server admin of a server with an access store (they
                 // cost every other agent tokens to read).
                 let show = matches!(self.access.current(), Ok(Some(_))) && self.caller_rights().is_ok_and(|r| r.all);
+                let off = self.access_off();
                 let tools: Vec<Value> = self.spec["tools"].as_array().unwrap().iter()
-                    .filter(|t| show || !crate::access::ADMIN_TOOLS.contains(&t["name"].as_str().unwrap_or(""))).cloned().collect();
+                    .filter(|t| {
+                        let n = t["name"].as_str().unwrap_or("");
+                        show || !crate::access::ADMIN_TOOLS.contains(&n) || (off && crate::access::OFF_TOOLS.contains(&n))
+                    }).cloned().collect();
                 Ok(json!({"tools": tools}))
             }
             other => Err((-32601, format!("Method not found: {other}"))),
@@ -2255,6 +2377,16 @@ impl Hub {
                                      "valid_options": held, "suggestion": "Change those links (their pins) first, then delete it."}), true);
             }
         }
+        // 0.2 item 10 (the user, Dec 29): a ready-to-file issue, from what this caller may read
+        if name == "report_issue" {
+            if let Some(err) = crate::server::check_args(&self.spec, &name, &args) {
+                return answer(err, true);
+            }
+            return match self.report_issue(&rights, i, &args) {
+                Ok(v) => answer(v, false),
+                Err(v) => answer(v, true),
+            };
+        }
         // 8b.1: renames this commit makes, for the links of other models that read them
         let renames = if name == "commit_sandbox" && self.models.len() > 1 {
             let sb = args.get("sandbox").cloned().unwrap_or(Value::Null);
@@ -2262,6 +2394,7 @@ impl Hub {
         } else {
             Vec::new()
         };
+        self.give_roles(&rights, i, &mut args);
         let mut forwarded = message.clone();
         forwarded["params"]["arguments"] = Value::Object(args);
         let peered = matches!(name.as_str(), "commit_sandbox" | "load_dimension" | "load_cube" | "batch") && self.models.len() > 1;
@@ -2384,6 +2517,11 @@ impl Hub {
 
     /// The access store's tools (milestone 10 step 3), for server admins: list it, or change it
     /// as the command line does (access.rs), each change logged as made by the caller.
+    /// Access control is off for this session: a models folder with no access store, and no token.
+    fn access_off(&self) -> bool {
+        self.access.folder().is_some_and(crate::access::is_off) && crate::sessions::caller().0["token"].is_null()
+    }
+
     fn admin_tool(&self, rights: &crate::access::Rights, name: &str, args: &Map<String, Value>) -> Result<Value, Value> {
         use crate::access;
         let Some(folder) = self.access.folder().map(Path::to_path_buf) else {
@@ -2397,13 +2535,14 @@ impl Hub {
             let store = access::load_for_change(&folder).map_err(refused)?;
             let mut v = json!({"access": store.shown(&access::last_used(&folder))});
             if !access::store_path(&folder).exists() {
-                v["note"] = json!("This server has no access store, so nothing is checked.");
+                v["note"] = json!(access::OFF_NOTE);
+                v["turn_on"] = json!(access::off_suggestion(&rights.principal));
             }
             return Ok(v);
         }
-        if !access::store_path(&folder).exists() {
-            return Err(api_error("This server has no access store, so nothing is checked.".into(), vec![],
-                                 "Make one on the command line first (niisa init does, or niisa principal NAME --role server-admin)."));
+        if !access::store_path(&folder).exists() && !(name == "create_principal" && args.get("turn_on") == Some(&Value::Bool(true))) {
+            return Err(json!({"error": "AccessControlOff", "problem": access::OFF_NOTE, "valid_options": [],
+                              "suggestion": access::off_suggestion(&rights.principal)}));
         }
         let by = rights.principal.clone();
         if name == "create_token" {
@@ -2475,6 +2614,12 @@ impl Hub {
             Class::Read => Right::Read,
         };
         let needs = if reverts { Right::Admin } else { needs };
+        // step 5b: a right of maintain on the dimension lets a writer change its elements
+        let maintain = needs == Right::Admin && !reverts && rights.model(&model) < Right::Admin && rights.anywhere(&model) >= Right::Write
+            && crate::rights::maintain_dimension(tool, args).is_some_and(|d| self.maintains(rights, i, &d));
+        let needs = if maintain { Right::Write } else { needs };
+        // step 5d: a private subset is its owner's, saved with read on the model
+        let needs = if crate::rights::private_save(tool, args) { Right::Read } else { needs };
         let (has, on) = match (&cube, needs) {
             (_, Right::Admin) => (rights.model(&model), format!("model '{model}'")),
             (Some(c), _) => (rights.cube(&model, c), format!("cube '{c}' of model '{model}'")),
@@ -2498,7 +2643,7 @@ impl Hub {
             }
             if tool == "commit_sandbox" {
                 // Rights may have changed since the writes: checked again here.
-                if structure && !admin {
+                if !structure.is_empty() && !admin && !self.maintain_only(rights, i, &structure) {
                     return Some(Self::denied(rights, format!("The sandbox changes the structure of model '{model}', so committing it needs admin there")));
                 }
                 if let Some(c) = cubes.iter().find(|c| rights.cube(&model, c) < Right::Write) {
@@ -2510,6 +2655,108 @@ impl Hub {
         None
     }
 
+    /// mcp_server.py _maintains: whether one of the caller's roles has a right of maintain on the
+    /// dimension in the committed model (security step 5b).
+    fn maintains(&self, rights: &crate::access::Rights, i: usize, dimension: &str) -> bool {
+        let roles: Vec<String> = rights.roles_in(&self.names()[i], &[]).into_iter().map(|(r, _)| normalise(&r)).collect();
+        let Some(doc) = self.models[i].0.with(|m| m.base_doc()) else { return false };
+        doc["dimensions"].as_array().into_iter().flatten().filter(|d| d["name"].as_str().is_some_and(|n| normalise(n) == normalise(dimension)))
+            .flat_map(|d| d["grants"].as_array().cloned().unwrap_or_default())
+            .any(|g| g["role"].as_str().is_some_and(|r| roles.contains(&normalise(r))) && g["right"] == "maintain"
+                 && ["element", "subset", "attribute"].iter().all(|k| g.get(*k).is_none()))
+    }
+
+    /// mcp_server.py _maintain_only: whether every structure operation of a sandbox changes
+    /// elements of a dimension the caller maintains (step 5b).
+    fn maintain_only(&self, rights: &crate::access::Rights, i: usize, ops: &[Value]) -> bool {
+        let dim_of = |op: &Value| -> Option<String> {
+            let kind = op["op"].as_str().unwrap_or_default();
+            if matches!(kind, "add_elements" | "move_element" | "delete_element" | "restore_element")
+                || (matches!(kind, "rename" | "relink") && op["kind"] == "element") {
+                return op["dimension"].as_str().map(String::from);
+            }
+            let t = op["target"].as_object().filter(|_| kind == "set_metadata")?;
+            (t.len() == 2 && t.contains_key("dimension") && t.contains_key("element")).then(|| t["dimension"].as_str().map(String::from)).flatten()
+        };
+        !ops.is_empty() && ops.iter().all(|op| dim_of(op).is_some_and(|d| self.maintains(rights, i, &d)))
+    }
+
+    /// Security step 1c: the caller's roles, for the model to work out what it may see. A value a
+    /// client sent under that name is never passed on.
+    /// report_issue: the model's shape as this caller may see it, the call (given, or the session's
+    /// last refused one), the cells it touched when asked, and for server admins the log's latest
+    /// warnings and errors.
+    fn report_issue(&mut self, rights: &crate::access::Rights, i: usize, args: &Map<String, Value>) -> Result<Value, Value> {
+        let summary = args.get("summary").and_then(Value::as_str).filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| api_error("Say what happened in summary: what you asked, what you expected, what niisa did.".into(), vec![], "Pass summary, and call or last_error."))?;
+        let flag = |k: &str| crate::api::truthy(args.get(k));
+        let call = match args.get("call").filter(|c| c.is_object()) {
+            Some(c) => Some(c.clone()),
+            None if args.get("last_error") != Some(&Value::Bool(false)) => crate::report::last(),
+            None => None,
+        };
+        let mut dargs = Map::new();
+        dargs.insert("document".into(), json!(true));
+        self.give_roles(rights, i, &mut dargs);
+        let (described, err) = self.tool(i, "describe_model", Value::Object(dargs));
+        if err {
+            return Err(described);
+        }
+        let values = match (&call, flag("include_values")) {
+            (Some(c), true) => {
+                let cells = crate::report::cells_of(&c["arguments"]);
+                match c["arguments"]["cube"].as_str() {
+                    Some(cube) if !cells.is_empty() => {
+                        let mut r = Map::new();
+                        r.insert("cube".into(), json!(cube));
+                        r.insert("cells".into(), json!(cells));
+                        if let Some(sb) = c["arguments"].get("sandbox").filter(|s| !s.is_null()) {
+                            r.insert("sandbox".into(), sb.clone());
+                        }
+                        self.give_roles(rights, i, &mut r);
+                        Some(self.tool(i, "read_cells", Value::Object(r)).0)
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let model = self.names()[i].clone();
+        let log = rights.all.then(|| {
+            let mut q = Map::new();
+            q.insert("level".into(), json!("warn"));
+            q.insert("limit".into(), json!(20));
+            crate::log::read(&q)
+        });
+        let folder = crate::access::folder();
+        Ok(crate::report::build(crate::report::Parts {
+            model: &model, summary, title: args.get("title").and_then(Value::as_str).filter(|t| !t.is_empty()), call,
+            doc: &described["document"], include_elements: flag("include_elements"), values, log,
+        }, folder.as_deref()))
+    }
+
+    fn give_roles(&self, rights: &crate::access::Rights, i: usize, args: &mut Map<String, Value>) {
+        args.shift_remove(crate::rights::VIEWER_KEY);
+        args.shift_remove(crate::rights::ADMIN_KEY);
+        args.shift_remove(crate::rights::HIDDEN_KEY);
+        args.shift_remove(crate::rights::PRINCIPAL_KEY);
+        if rights.element_roles().is_some() {
+            // step 5d: whose private subsets it sees
+            args.insert(crate::rights::PRINCIPAL_KEY.into(), json!(rights.principal));
+            // only the roles with a right in this model, each with the cubes it cannot read
+            let cubes = self.models[i].0.with(|m| m.cube_names());
+            let (roles, hidden): (Vec<String>, Vec<Vec<String>>) = rights.roles_in(&self.names()[i], &cubes).into_iter().unzip();
+            args.insert(crate::rights::VIEWER_KEY.into(), json!(roles));
+            if hidden.iter().any(|h| !h.is_empty()) {
+                args.insert(crate::rights::HIDDEN_KEY.into(), json!(hidden));
+            }
+            // security step 4b: a model admin writes the cells rights rules read
+            if rights.model(&self.names()[i]) == crate::access::Right::Admin {
+                args.insert(crate::rights::ADMIN_KEY.into(), json!(true));
+            }
+        }
+    }
+
     /// Whether a model admin may call `tool` on a sandbox someone else opened: anything that
     /// reads it, checks it, commits it, discards it or copies it, not a write into it.
     fn admin_may_use(spec: &Value, tool: &str) -> bool {
@@ -2519,6 +2766,35 @@ impl Hub {
 
     /// What the caller may not see taken out of an answer: cubes it cannot read (describe_model,
     /// explain_cell's inputs, activity's cells), and sandboxes not its own unless it is model admin.
+    /// mcp_server.py _reads_link_source: whether the caller may read the cube link `link` of
+    /// model i reads (step 5c): rights on it, and some such role with no dimension of it hidden
+    /// by a right of none there.
+    fn reads_link_source(&self, rights: &crate::access::Rights, i: usize, link: &str) -> bool {
+        let key = |s: &str| normalise(s);
+        let Some(doc) = self.models[i].0.with(|m| m.base_doc()) else { return false };
+        let Some(found) = doc["links"].as_array().into_iter().flatten().find(|l| l["name"].as_str().is_some_and(|n| key(n) == key(link))) else { return false };
+        let (src_model, src_cube) = (found["model"].as_str().unwrap_or_default(), found["cube"].as_str().unwrap_or_default());
+        let names = self.names();
+        let Some(j) = names.iter().position(|n| key(n) == key(src_model)) else { return false };
+        let Some(src) = self.models[j].0.with(|m| m.base_doc()) else { return false };
+        let Some(cube) = src["cubes"].as_array().into_iter().flatten().find(|c| c["name"].as_str().is_some_and(|n| key(n) == key(src_cube))) else { return false };
+        let cname = cube["name"].as_str().unwrap_or_default();
+        if !rights.sees_cube(&names[j], cname) {
+            return false;
+        }
+        if rights.element_roles().is_none() {
+            return true;
+        }
+        let dims: Vec<String> = cube["dimensions"].as_array().into_iter().flatten().filter_map(|d| d.as_str().map(key)).collect();
+        let grants: Vec<Value> = src["dimensions"].as_array().into_iter().flatten()
+            .filter(|d| d["name"].as_str().is_some_and(|n| dims.contains(&key(n))))
+            .flat_map(|d| d["grants"].as_array().cloned().unwrap_or_default()).collect();
+        rights.roles_in(&names[j], &[cname.to_string()]).into_iter().filter(|(_, hidden)| hidden.is_empty()).any(|(role, _)| {
+            !grants.iter().any(|g| g["role"].as_str().is_some_and(|r| key(r) == key(&role)) && g["right"] == "none"
+                               && ["element", "subset", "attribute"].iter().all(|k| g.get(*k).is_none()))
+        })
+    }
+
     fn filter_answer(&self, rights: &crate::access::Rights, i: usize, tool: &str, r: &mut Option<Value>) {
         use crate::access::Right;
         if rights.all || !matches!(tool, "describe_model" | "explain_cell" | "activity") {
@@ -2536,6 +2812,12 @@ impl Hub {
         match tool {
             "describe_model" => {
                 keep_named(v.get_mut("cubes"));
+                for c in v.get_mut("cubes").and_then(Value::as_array_mut).into_iter().flatten() {
+                    // step 5c: a link's definition only to a reader of its source
+                    if c["link"].is_object() && !self.reads_link_source(rights, i, c["name"].as_str().unwrap_or_default()) {
+                        c["link"] = json!({"note": LINK_HIDDEN});
+                    }
+                }
                 keep_named(v.get_mut("document").and_then(|d| d.get_mut("cubes")));
                 if rights.model(&model) < Right::Admin {
                     let mine: Vec<String> = self.models[i].0.with(|m| m.sandbox_details()).into_iter()
@@ -2562,7 +2844,7 @@ impl Hub {
                     }
                 }
                 if hidden > 0 {
-                    v["inputs_you_cannot_read"] = json!(hidden);
+                    v["inputs_you_cannot_read"] = json!(v["inputs_you_cannot_read"].as_u64().unwrap_or(0) + hidden as u64);
                 }
             }
             _ => {
@@ -2585,7 +2867,8 @@ impl Hub {
     fn models_overview(&self, rights: &crate::access::Rights) -> Value {
         let models = self.listed(Some(rights));
         let mut out = json!({"models": models,
-                             "note": "This server holds several models: pass model to every tool, e.g. describe_model with model."});
+                             "note": "This server holds several models: pass model to every tool, e.g. describe_model with model. \
+                                      links are what each model reads from others: from_model and from_cube."});
         if !self.unavailable.is_empty() {
             out["unavailable"] = json!(self.unavailable.iter().map(|u| json!({"name": u.name, "state": u.state(), "problem": u.problem})).collect::<Vec<_>>());
         }
@@ -2626,6 +2909,7 @@ impl Hub {
         if let Some(refusal) = self.access_refusal(&rights, i, &name, &args) {
             return Err(tool_error(refusal, true));
         }
+        self.give_roles(&rights, i, &mut args);
         let mut forwarded = message.clone();
         forwarded["params"]["arguments"] = Value::Object(args);
         Ok((i, forwarded))
@@ -3321,11 +3605,30 @@ the link cubes keep the values they had until those models are there too.", out[
 
     /// Answer calls from stdin until it closes.
     pub fn serve(&mut self) {
-        let stdin = std::io::stdin();
+        use std::os::fd::FromRawFd;
+        // stdin read straight from its descriptor, so a request waiting there can be seen: a
+        // wanted checkpoint is made between requests, at a quiet moment, and gives way to the
+        // next request (checkpointer.rs; the user, Dec 29)
+        // SAFETY: descriptor 0 is the process's stdin, open for its life; ManuallyDrop never closes it.
+        let raw = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_fd(0) });
+        let mut input = std::io::BufReader::new(&*raw);
         let sid = crate::sessions::open("stdio");
         crate::sessions::start_sampler();
-        for line in stdin.lock().lines() {
-            let Ok(line) = line else { break };
+        loop {
+            if !crate::socket::checkpoint_before_answer() && self.checkpoint_pending() {
+                let _busy = log::IN_CALL.read().unwrap_or_else(|p| p.into_inner());
+                if !crate::checkpointer::giving_way() {
+                    checkpoints_in(&mut Alone(self), &|| false); // as before Dec 29: right after the answer
+                } else if !crate::checkpointer::input_waiting(&input, crate::checkpointer::quiet()) {
+                    let waiting = || crate::checkpointer::input_waiting(&input, std::time::Duration::ZERO);
+                    checkpoints_in(&mut Alone(self), &waiting);
+                }
+            }
+            let mut line = String::new();
+            match input.read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
             if line.trim().is_empty() {
                 continue;
             }
@@ -3357,7 +3660,14 @@ the link cubes keep the values they had until those models are there too.", out[
                         self.prepare(&message);
                         let r = self.handle_call(&message);
                         drop(budget);
-                        links_after(&mut Alone(self), &message, t);
+                        // As the socket server (socket.rs answer_for): the answer goes out once the
+                        // links are filled, and any checkpoint the call made due is made after it
+                        // (Dec 26: a 2M-cell load's answer waited 2 s of 4 for one).
+                        if crate::socket::checkpoint_before_answer() {
+                            links_after(&mut Alone(self), &message, t);
+                        } else {
+                            fills_after(&mut Alone(self), &message, t); // a checkpoint it made due: at the loop's top
+                        }
                         r
                     };
                     crate::sessions::end();
@@ -3372,6 +3682,11 @@ the link cubes keep the values they had until those models are there too.", out[
                 writeln!(out, "{r}").unwrap();
                 out.flush().unwrap();
             }
+        }
+        // The input closed: a wanted checkpoint is made now, so the next start reads less log.
+        if !crate::socket::checkpoint_before_answer() && self.checkpoint_pending() {
+            let _busy = log::IN_CALL.read().unwrap_or_else(|p| p.into_inner());
+            checkpoints_in(&mut Alone(self), &|| false);
         }
     }
 }
@@ -3460,19 +3775,32 @@ pub fn checkpoints_after(l: &mut impl LinkLock, message: &Value) {
     if message["method"] != "tools/call" {
         return;
     }
-    checkpoints_in(l);
+    // Dec 29: on the shared server its own thread makes them, giving way to writes
+    if !crate::socket::checkpoint_before_answer() && crate::checkpointer::running() {
+        if l.hub().checkpoint_pending() {
+            crate::checkpointer::wanted();
+        }
+        return;
+    }
+    checkpoints_in(l, &|| false);
 }
 
 /// Each model's wanted checkpoint: its files written with the hub as `l` gives it (beside
 /// readers, step B; other writers held out by the caller, so the state and the log stay as they
 /// are), then the hub alone only to take in the history files (Dec 4: checkpoints of 2.5 to 3.5 s
 /// held every reader out).
-fn checkpoints_in(l: &mut impl LinkLock) {
+/// Dec 29: `give_way` is asked between each checkpoint's steps; true when one gave way (the rest
+/// are left for the next quiet moment).
+pub fn checkpoints_in(l: &mut impl LinkLock, give_way: &dyn Fn() -> bool) -> bool {
     for i in 0..l.hub().models.len() {
-        if let Some((dir, r)) = l.hub().models[i].0.with(|m| m.checkpoint_beside()) {
+        if let Some((dir, r)) = l.hub().models[i].0.with(|m| m.checkpoint_beside(give_way)) {
+            if r.as_ref().is_err_and(|e| e == crate::persist::GAVE_WAY) {
+                return true;
+            }
             l.alone(|h| h.models[i].0.checkpoint_adopt(&dir, r));
         }
     }
+    false
 }
 
 /// Bring every link cube up to date, one link at a time in link order: its source's rows are

@@ -37,6 +37,13 @@ Operations, as the API records them (and the commit log keeps):
     {"op": "delete_link", "link": name}
       (8b: the link gets "deleted": true: its cube keeps its id, hidden, and is filled no more;
       "was" is its definition, so the undo is save_link with it)
+    {"op": "save_grant" | "delete_grant", "dimension", "role", "element" | "subset", "right"?}
+      (security step 1a: a role's right on an element or subset, in the dimension's "grants";
+      "was" is the grant it replaced or removed. A deleted element's grants go into the delete's
+      "was" and come back with restore_element)
+    {"op": "save_rights" | "delete_rights", "role", "cube", "slice"?, "rule"?, "deciders"?}
+      (security step 4a: a role's rights rule on a cube, or on a slice of it, in the document's
+      "rights"; "was" is the rule it replaced or removed)
     {"op": "delete_attribute" | "restore_attribute", "dimension", "attribute"}
       (8b: the declaration gets "deleted": true, or loses it: it stays declared, so every
       attribute keeps its id; its values are cleared in the sandbox like a deleted element's)
@@ -54,16 +61,37 @@ import copy
 import re
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from .grants import grant_on, grant_target, same_target
 from .model import normalise
 
 RULE_NAME = re.compile(r"^\s*rule\s+([A-Za-z_]\w*)")
 SUBSET_OPS = ("save_subset", "delete_subset")
 RULE_OPS = ("save_rule", "delete_rule")
+GRANT_OPS = ("save_grant", "delete_grant")
+RIGHTS_OPS = ("save_rights", "delete_rights")
+
+
+def slice_key(sl: object) -> tuple:
+    """A rights rule's slice as names compare (security step 4a)."""
+    return tuple(sorted((normalise(str(k)), normalise(str(v))) for k, v in sl.items())) if isinstance(sl, dict) else ()
+
+
+def rights_key(r: object) -> tuple:
+    """Which cells of which cube a rights rule covers, for which role: one rule each."""
+    if not isinstance(r, dict):
+        return ()
+    return (normalise(str(r.get("role"))), normalise(str(r.get("cube"))), slice_key(r.get("slice")))
+
+
+def rights_entry(op: dict) -> dict:
+    """A rights rule as the document holds it, from a save_rights."""
+    return {"role": op["role"], "cube": op["cube"], **({"slice": copy.deepcopy(op["slice"])} if op.get("slice") else {}),
+            "rule": op["rule"], **({"deciders": list(op["deciders"])} if op.get("deciders") else {})}
 ADD_OPS = ("add_dimension", "add_elements", "add_attribute", "add_cube")
 
 # What set_metadata can change, per target.
 METADATA_FIELDS = {"model": ("description", "settings"), "dimension": ("description", "default", "display_alias", "closed_through"), "attribute": ("description",),
-                   "cube": ("description", "default_type", "type_dimensions"), "element": ("description", "unit", "aliases", "type")}
+                   "cube": ("description", "default_type", "default_format", "type_dimensions"), "element": ("description", "unit", "aliases", "type", "format")}
 TYPE_FIELDS = ("type", "default_type", "type_dimensions")  # 8b.2: set_metadata fields that change cell types (type_dimensions Dec 5)
 
 
@@ -136,6 +164,10 @@ def op_key(op: dict) -> Tuple[str, ...]:
         return ("subset", op["dimension"], normalise(op["subset"]))
     if op["op"] in RULE_OPS:
         return ("rule", op["cube"], normalise(op["rule"]))
+    if op["op"] in GRANT_OPS:
+        return ("grant", normalise(op["dimension"]), normalise(op["role"]), *grant_target(op))
+    if op["op"] in RIGHTS_OPS:
+        return ("rights", *rights_key(op))
     if op["op"] == "move_element":
         return ("move", normalise(op["dimension"]), normalise(op["element"]))
     if op["op"] in ("save_link", "delete_link"):
@@ -171,6 +203,11 @@ def op_label(op: dict) -> dict:
         return {"dimension": op["dimension"], "subset": op["subset"]}
     if op["op"] in RULE_OPS:
         return {"cube": op["cube"], "rule": op["rule"]}
+    if op["op"] in GRANT_OPS:
+        return {"dimension": op["dimension"], "grant": op["role"], **grant_on(op), **({"right": op["right"]} if op["op"] == "save_grant" else {"deleted": True})}
+    if op["op"] in RIGHTS_OPS:
+        return {"cube": op["cube"], "rights": op["role"], **({"slice": op["slice"]} if op.get("slice") else {}),
+                **({"rule": op["rule"]} if op["op"] == "save_rights" else {"deleted": True})}
     if op["op"] in ("delete_element", "restore_element"):
         return {op["op"].split("_")[0]: op["element"], "dimension": op["dimension"]}
     if op["op"] in ("save_link", "delete_link"):
@@ -441,6 +478,42 @@ def apply_to_document(doc: dict, op: dict) -> Optional[dict]:
         from .renames import relink_document
         relink_document(doc, op)
         return None
+    if kind in RIGHTS_OPS:
+        rights = doc.get("rights")
+        if not isinstance(rights, list):
+            rights = doc["rights"] = []
+        at = next((i for i, r in enumerate(rights) if rights_key(r) == rights_key(op)), None)
+        was = copy.deepcopy(rights[at]) if at is not None else None
+        if kind == "delete_rights":
+            if at is not None:
+                del rights[at]
+        elif at is None:
+            rights.append(rights_entry(op))
+        else:
+            rights[at] = rights_entry(op)  # replaced where it was
+        if not rights:
+            del doc["rights"]
+        return was
+    if kind in GRANT_OPS:
+        dim = _find(doc["dimensions"], op["dimension"], "dimension")
+        grants = dim.get("grants")
+        if not isinstance(grants, list):
+            grants = dim["grants"] = []
+        at = next((i for i, g in enumerate(grants) if isinstance(g, dict) and normalise(str(g.get("role"))) == normalise(op["role"])
+                   and same_target(g, op)), None)
+        was = copy.deepcopy(grants[at]) if at is not None else None
+        if kind == "delete_grant":
+            if at is not None:
+                del grants[at]
+        else:
+            new = {"role": op["role"], **grant_on(op), "right": op["right"]}
+            if at is None:
+                grants.append(new)
+            else:
+                grants[at] = new  # replaced where it was
+        if not grants:
+            del dim["grants"]
+        return was
     if kind in SUBSET_OPS:
         dim = _find(doc["dimensions"], op["dimension"], "dimension")
         subsets = dim.get("subsets")
@@ -761,7 +834,14 @@ def _delete(doc: dict, op: dict) -> dict:
     elif isinstance(elements, list):
         dim["elements"] = [e for e in elements if not (isinstance(e, str) and normalise(e) == normalise(el))]
     dim.setdefault("deleted_elements", []).append(el)
-    return {"parents": parents, "children": children, "metadata": metadata, **({"hierarchies": tops} if tops else {})}
+    # security step 1a: its grants go with it (a later element of its name must not take them)
+    grants = [g for g in dim.get("grants") or [] if isinstance(g, dict) and "element" in g and normalise(str(g["element"])) == normalise(el)]
+    if grants:
+        dim["grants"] = [g for g in dim["grants"] if not any(g is x for x in grants)]
+        if not dim["grants"]:
+            del dim["grants"]
+    return {"parents": parents, "children": children, "metadata": metadata, **({"hierarchies": tops} if tops else {}),
+            **({"grants": copy.deepcopy(grants)} if grants else {})}
 
 
 def _restore(doc: dict, op: dict) -> None:
@@ -786,6 +866,11 @@ def _restore(doc: dict, op: dict) -> None:
         dim["hierarchies"] = dict(items)
     for p, weight, before in op.get("parents") or []:
         _attach(dim, p, el, weight, before, None)
+    for g in op.get("grants") or []:  # its grants back, unless one was given since for the same role
+        have = dim.setdefault("grants", [])
+        if not any(isinstance(x, dict) and "element" in x and normalise(str(x.get("role"))) == normalise(str(g["role"]))
+                   and normalise(str(x["element"])) == normalise(el) for x in have):
+            have.append(copy.deepcopy(g))
 
 
 def _rename(doc: dict, op: dict) -> None:
@@ -798,13 +883,30 @@ def _rename(doc: dict, op: dict) -> None:
     for c in doc.get("cubes") or []:
         rules = c.get("rules") or []
         texts.append([rename_rule(rule_text(r), c["name"], model, op, fmt) for r in rules])
+    # security step 4a: a rights rule's text is an expression; renamed as a rule of its cube
+    rights = [rename_rights(r, model, op) for r in doc.get("rights") or []] if isinstance(doc.get("rights"), list) else []
     rename_document(doc, op)
+    for r, new in zip(doc.get("rights") or [], rights):
+        if isinstance(r, dict) and new is not None:
+            r["rule"] = new
     for c, new in zip(doc.get("cubes") or [], texts):
         for i, r in enumerate(c.get("rules") or []):
             if isinstance(r, dict):
                 r["rule"] = new[i]
             else:
                 c["rules"][i] = new[i]
+
+
+RIGHTS_PREFIX = "rule rights for all: [] = "
+
+
+def rename_rights(r: object, model, op: dict) -> Optional[str]:
+    """A rights rule's text after a rename (rules.py compile_rights wraps it the same way)."""
+    from .renames import rename_rule
+    if not isinstance(r, dict) or not isinstance(r.get("rule"), str) or not isinstance(r.get("cube"), str):
+        return None
+    full = rename_rule(RIGHTS_PREFIX + r["rule"], r["cube"], model, op, 1)
+    return full[len(RIGHTS_PREFIX):] if full.startswith(RIGHTS_PREFIX) else r["rule"]
 
 
 def _set_rule_texts(cube: dict, texts: Dict[int, str]) -> None:
@@ -1003,6 +1105,16 @@ def undo_of(h: dict) -> Optional[dict]:
                 "order": back.get("order"), "default": back.get("default") is not None}  # a default the add recorded comes back
     if kind in ADD_OPS:
         return None  # kept until 8b can delete; revert empties their cells
+    if kind in RIGHTS_OPS:
+        where = {"role": h["role"], "cube": h["cube"], **({"slice": h["slice"]} if h.get("slice") else {})}
+        if was is None:
+            return {"op": "delete_rights", **where} if kind == "save_rights" else None
+        return {"op": "save_rights", **{k: copy.deepcopy(v) for k, v in was.items()}}
+    if kind in GRANT_OPS:
+        base = {"dimension": h["dimension"], "role": h["role"], **grant_on(h)}
+        if was is None:
+            return {"op": "delete_grant", **base} if kind == "save_grant" else None
+        return {"op": "save_grant", "dimension": h["dimension"], "role": was["role"], **grant_on(was), "right": was["right"]}
     if kind in SUBSET_OPS:
         if was is None:
             return {"op": "delete_subset", "dimension": h["dimension"], "subset": h["subset"]}
@@ -1162,10 +1274,10 @@ def _dimension_ops(have: dict, want: dict, cur: dict, tgt: dict) -> List[dict]:
     alone = [e["name"] for i, e in enumerate(els) if i in new and normalise(e["name"]) not in placed and not e["children"] and not e["parents"]]
     if alone:
         adding(alone)
-    # labels of existing elements: description and unit set, aliases only added
+    # labels of existing elements: description, unit and format set, aliases only added
     for e in cur["elements"]:
         old, now = _doc_meta(have, e["name"]), _doc_meta(want, e["name"])
-        change = {k: copy.deepcopy(now.get(k)) for k in ("description", "unit") if now.get(k) != old.get(k)}
+        change = {k: copy.deepcopy(now.get(k)) for k in ("description", "unit", "format") if now.get(k) != old.get(k)}
         if now.get("aliases") != old.get("aliases"):
             was, aliases = old.get("aliases") or [], now.get("aliases") or []
             if isinstance(aliases, list) and all(isinstance(a, str) for a in aliases) \
@@ -1200,6 +1312,7 @@ def document_ops(have: dict, want: dict, cur: dict, tgt: dict) -> List[dict]:
             ops.append({"op": "add_dimension", "dimension": " ".join(d["name"].split()), "definition": copy.deepcopy(d)})
         elif key in cur_dims and key in tgt_dims:
             ops += _dimension_ops(dims[key], d, cur_dims[key], tgt_dims[key])
+            ops += _grant_ops(cur_dims[key]["name"], dims[key].get("grants"), d.get("grants"))
     cubes, cur_cubes = _named(have.get("cubes")), _named(cur["cubes"])
     for key, c in _named(want.get("cubes")).items():
         if key not in cubes:
@@ -1208,9 +1321,54 @@ def document_ops(have: dict, want: dict, cur: dict, tgt: dict) -> List[dict]:
         name = cur_cubes[key]["name"] if key in cur_cubes else cubes[key]["name"]
         if c.get("description") != cubes[key].get("description"):
             ops.append({"op": "set_metadata", "target": {"cube": name}, "set": {"description": copy.deepcopy(c.get("description"))}})
+        if c.get("default_format") != cubes[key].get("default_format"):
+            ops.append({"op": "set_metadata", "target": {"cube": name}, "set": {"default_format": copy.deepcopy(c.get("default_format"))}})
         have_rules, want_rules = cubes[key].get("rules") or [], c.get("rules") or []
         if isinstance(have_rules, list) and isinstance(want_rules, list):
             ops += _rule_ops(name, have_rules, want_rules)
+    ops += _rights_ops(have.get("rights"), want.get("rights"))
+    return ops
+
+
+def _rights_ops(have: object, want: object) -> List[dict]:
+    """Security step 4a: the rights rules a document gains, changes and loses."""
+    def keyed(rights: object) -> Dict[tuple, dict]:
+        out: Dict[tuple, dict] = {}
+        for r in rights if isinstance(rights, list) else []:
+            if isinstance(r, dict) and isinstance(r.get("role"), str) and isinstance(r.get("cube"), str):
+                out.setdefault(rights_key(r), r)
+        return out
+
+    old, new = keyed(have), keyed(want)
+    ops: List[dict] = []
+    for k, r in old.items():
+        if k not in new:
+            ops.append({"op": "delete_rights", "role": r["role"], "cube": r["cube"], **({"slice": copy.deepcopy(r["slice"])} if r.get("slice") else {})})
+    for k, r in new.items():
+        if k not in old or old[k] != r:
+            ops.append({"op": "save_rights", "role": " ".join(r["role"].split()), "cube": r["cube"],
+                        **({"slice": copy.deepcopy(r["slice"])} if r.get("slice") else {}), "rule": r.get("rule"),
+                        **({"deciders": copy.deepcopy(r["deciders"])} if r.get("deciders") else {})})
+    return ops
+
+
+def _grant_ops(dim: str, have: object, want: object) -> List[dict]:
+    """Security step 1a: the grants a dimension gains, changes and loses between two documents."""
+    def keyed(grants: object) -> Dict[tuple, dict]:
+        out: Dict[tuple, dict] = {}
+        for g in grants if isinstance(grants, list) else []:
+            if isinstance(g, dict) and isinstance(g.get("role"), str) and not ("element" in g and "subset" in g):
+                out.setdefault((normalise(g["role"]), *grant_target(g)), g)
+        return out
+
+    old, new = keyed(have), keyed(want)
+    ops: List[dict] = []
+    for k, g in old.items():
+        if k not in new:
+            ops.append({"op": "delete_grant", "dimension": dim, "role": g["role"], **grant_on(g)})
+    for k, g in new.items():
+        if k not in old or old[k].get("right") != g.get("right"):
+            ops.append({"op": "save_grant", "dimension": dim, "role": " ".join(g["role"].split()), **grant_on(g), "right": g.get("right")})
     return ops
 
 

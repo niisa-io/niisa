@@ -25,6 +25,7 @@ On a server with access control (an access store in its models folder), give eve
 
 - **Manager:** admin on the model. A model admin may read, diff, explain, validate, commit and discard any sandbox in the model, but only a sandbox's opener writes into it.
 - **Worker:** write on the cubes of its slice, read on the rest. A worker with write can commit its own sandbox, so "workers do not commit" stays in the brief.
+- Inside a model, a model admin limits each worker to its slice with grants on elements (write on its region, read or none elsewhere) and locks data with rights rules; see the guide topic rights.
 - A server admin makes principals and tokens with the access tools (`create_principal`, `grant`, `create_token`) or `niisa principal`, `niisa grant` and `niisa token create`. Scope a token to the models it needs, and to `read` for an agent that only reports.
 
 Without access control, every session may do everything, and each agent should still use its own named sandbox.
@@ -34,4 +35,4 @@ Without access control, every session may do everything, and each agent should s
 - Bounded reads: a swarm multiplies every oversized read by its number of agents.
 - Fewer commits: each commit puts every other open sandbox one version behind.
 - niisa does not see the agents' tokens or spend: the runner should cap each agent's turns or cost.
-- Commit, or have the manager commit, before the server is stopped: open sandboxes are lost on a restart.
+- Open sandboxes come back after a restart on the version they stand on, their own structure changes too. One whose model changed structure since it opened comes back refreshed, as `refresh_sandbox` does: check `diff_sandbox` before committing it.

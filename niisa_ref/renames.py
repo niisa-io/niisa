@@ -241,6 +241,9 @@ def rename_document(doc: dict, op: dict) -> None:
                 d["closed_through"] = new
             if isinstance(d.get("deleted_elements"), list):  # Dec 5: a deleted element gives up its name
                 d["deleted_elements"] = [new if isinstance(e, str) and _same(e, old) else e for e in d["deleted_elements"]]
+            for g in d.get("grants") or [] if isinstance(d.get("grants"), list) else []:  # security step 1a
+                if isinstance(g, dict) and isinstance(g.get("element"), str) and _same(g["element"], old):
+                    g["element"] = new
             for c in doc.get("cubes") or []:  # Dec 6: where a cube put its cells when this dimension was added
                 at = c.get("added_at")
                 if isinstance(at, dict):
@@ -256,6 +259,21 @@ def rename_document(doc: dict, op: dict) -> None:
                     meta["attributes"] = _renamed_key(meta["attributes"], old, new)
             if isinstance(d.get("display_alias"), str) and _same(d["display_alias"], old):
                 d["display_alias"] = new
+            for g in d.get("grants") or [] if isinstance(d.get("grants"), list) else []:  # security step 5a: an attribute's grants follow it
+                if isinstance(g, dict) and isinstance(g.get("attribute"), str) and _same(g["attribute"], old):
+                    g["attribute"] = new
+    # security step 4a: a rights rule names its cube, and its slice names dimensions and elements
+    for r in doc.get("rights") or [] if isinstance(doc.get("rights"), list) else []:
+        if not isinstance(r, dict):
+            continue
+        if kind == "cube" and _same(r.get("cube"), old):
+            r["cube"] = new
+        sl = r.get("slice")
+        if isinstance(sl, dict):
+            if kind == "dimension":
+                r["slice"] = _renamed_key(sl, old, new)
+            elif kind == "element":
+                r["slice"] = {k: (new if _same(k, op["dimension"]) and isinstance(v, str) and _same(v, old) else v) for k, v in sl.items()}
     # subsets of every dimension can name the thing renamed (data stages name cubes and cells)
     for x in dims:
         if isinstance(x.get("subsets"), dict):

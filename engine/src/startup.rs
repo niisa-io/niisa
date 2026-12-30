@@ -30,6 +30,85 @@ pub fn bytes_under(dir: &Path) -> u64 {
     }).sum()
 }
 
+/// How many of a start's slowest rules its `start_phases` event names.
+const SLOWEST: usize = 15;
+
+/// Where one model's opening spends its time (restart, step 3b): each phase's seconds, the cores
+/// it kept busy (the process's CPU time over the time passed; models open one at a time) and the
+/// memory held after it. Timing only: nothing reads it back.
+#[derive(Default)]
+struct Opening {
+    phases: Vec<Value>,
+    rules: Vec<(f64, Value)>,
+}
+
+thread_local! {
+    /// The opening under way on this thread; None otherwise, so engines built later (sandboxes,
+    /// structure changes) record nothing.
+    static OPENING: std::cell::RefCell<Option<Opening>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The time and the process's CPU time at a phase's start.
+pub struct Lap {
+    t: std::time::Instant,
+    cpu: f64,
+}
+
+impl Lap {
+    pub fn start() -> Lap {
+        Lap { t: std::time::Instant::now(), cpu: crate::memory::cpu_seconds() }
+    }
+
+    fn figures(&self) -> (f64, Value) {
+        let s = self.t.elapsed().as_secs_f64();
+        let round = |x: f64, by: f64| (x * by).round() / by;
+        let cores = if s > 0.0 { (crate::memory::cpu_seconds() - self.cpu) / s } else { 0.0 };
+        (s, json!({"seconds": round(s, 1000.0), "cores": round(cores, 10.0)}))
+    }
+
+    /// A phase of the opening ends here, and the next begins.
+    pub fn phase(&mut self, name: &str) {
+        OPENING.with_borrow_mut(|o| {
+            let Some(o) = o else { return };
+            let mut v = self.figures().1;
+            v["phase"] = json!(name);
+            v["rss_mb"] = json!(crate::memory::resident_bytes() >> 20);
+            o.phases.push(v);
+        });
+        *self = Lap::start();
+    }
+
+    /// A rule worked out, from this lap's start to now.
+    pub fn rule(&self, cube: &str, rule: &str, cells: usize) {
+        OPENING.with_borrow_mut(|o| {
+            let Some(o) = o else { return };
+            let (s, mut v) = self.figures();
+            v["cube"] = json!(cube);
+            v["rule"] = json!(rule);
+            v["cells"] = json!(cells);
+            o.rules.push((s, v));
+        });
+    }
+}
+
+/// A model's opening, its phases recorded and logged as one `start_phases` event once it is open.
+pub fn opening<T>(dir: &Path, open: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    let whole = Lap::start();
+    OPENING.set(Some(Opening::default()));
+    let r = open();
+    let seen = OPENING.take();
+    if let (Ok(_), Some(mut o)) = (&r, seen) {
+        o.rules.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut v = whole.figures().1;
+        v["dir"] = json!(dir.display().to_string());
+        v["phases"] = json!(o.phases);
+        v["rules"] = json!(o.rules.len());
+        v["slowest_rules"] = o.rules.into_iter().take(SLOWEST).map(|r| r.1).collect();
+        crate::log::event(crate::log::Level::Info, "start_phases", v);
+    }
+    r
+}
+
 pub struct Progress {
     path: PathBuf,
     doc: Value,

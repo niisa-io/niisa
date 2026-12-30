@@ -117,7 +117,7 @@ def test_a_kill_is_reported_by_the_next_run(binary, tmp_path):
 
 def test_checkpoints_and_commit_times_in_state(binary, tmp_path):
     d = engine(tmp_path)
-    s = Server(binary, d, env={"NIISA_CHECKPOINT_BYTES": "1"})
+    s = Server(binary, d, env={"NIISA_CHECKPOINT_BYTES": "1", "NIISA_CHECKPOINT_QUIET_MS": "0"})  # one checkpoint a commit
     s.call("write_cells", cube="Finance", cells=[{"cell": CELL, "value": 5}])
     s.call("write_cells", cube="Finance", cells=[{"cell": CELL, "value": 6}])
     s.close()
@@ -342,3 +342,19 @@ def test_call_log_arguments(binary, tmp_path):
     without, with_args = [json.loads(line) for line in calls.read_text().splitlines()]
     assert "arguments" not in without and with_args["arguments"]["cells"][0]["Entity"] == "Nowhere"
     assert with_args["error"] is True and with_args["error_kind"] == "ModelError" and "Nowhere" in with_args["problem"]
+
+
+def test_a_start_logs_where_its_time_went(binary, tmp_path):
+    d = engine(tmp_path)
+    s = Server(binary, d)
+    s.call("describe_model")
+    s.close()
+    (e,) = [e for e in events(d / "logs") if e["kind"] == "start_phases"]
+    names = [p["phase"] for p in e["phases"]]
+    for phase in ("structure", "commit log", "cells", "text cells", "rules", "history"):
+        assert names.count(phase) == 1, names
+    assert all(p["seconds"] >= 0 and p["cores"] >= 0 and p["rss_mb"] > 0 for p in e["phases"]), e
+    # the phases follow each other, so they never add up to more than the whole (rounding aside)
+    assert sum(p["seconds"] for p in e["phases"]) <= e["seconds"] + 0.001 * len(names), e
+    slow = [r["seconds"] for r in e["slowest_rules"]]
+    assert 0 < len(slow) <= min(15, e["rules"]) and slow == sorted(slow, reverse=True), e

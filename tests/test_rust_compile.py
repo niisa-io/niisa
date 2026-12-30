@@ -423,3 +423,66 @@ def test_format_0_warns(compiler, tmp_path):
         (tmp_path / "m" / "model.json").write_text(json.dumps(doc))
         out = subprocess.run([str(compiler), "compile", str(tmp_path / "m"), "--out", str(tmp_path / "e")], capture_output=True, text=True, check=True)
         assert json.loads(out.stdout).get("warnings") == warnings
+
+
+# ----- security step 1a: element grants (niisa_ref/grants.py) -----------------------------------
+
+def granted(grants, dim="Account", **subsets):
+    """SCOPED with a data-stage subset, and grants on one dimension."""
+    doc = copy.deepcopy(SCOPED)
+    acc = doc["dimensions"][1]
+    acc["subsets"]["Top"] = {"hierarchy": {"below": "EBITDA", "leaves": True},
+                             "data": {"cube": "Finance", "cell": {"Entity": "AU01", "Department": "Ops", "Time": "Jan", "Scenario": "Actual",
+                                                                  "Currency": "AUD", "Measure": "Local Amt"}, "top": 2}}
+    acc["subsets"].update(subsets)
+    next(d for d in doc["dimensions"] if d["name"] == dim)["grants"] = grants
+    return doc
+
+
+G = {"role": "APAC planners", "element": "Sales", "right": "write"}
+GRANT_DOCS = {
+    "an element, a subset, a standard subset": granted([G, {"role": "Auditors", "subset": "fx accounts", "right": "read"},
+                                                        {"role": "Auditors", "subset": "#_Leaves", "right": "none"},
+                                                        {"role": " apac   planners ", "element": "services", "right": "none"}]),
+    "another dimension": granted([{"role": "R", "element": "AU01", "right": "read"}], dim="Entity"),
+    "empty list": granted([]),
+    "not a list": granted({"role": "R"}),
+    "not an object": granted([G, "R"]),
+    "unknown key": granted([{**G, "rigth": "read"}]),
+    "no role": granted([{"element": "Sales", "right": "read"}]),
+    "blank role": granted([{**G, "role": "  "}]),
+    "role not text": granted([{**G, "role": 3}]),
+    "both": granted([{**G, "subset": "FX Accounts"}]),
+    "neither, write": granted([{"role": "R", "right": "write"}]),  # step 5a: a right on the dimension is none or read
+    "dimension twice": granted([{"role": "R", "right": "none"}, {"role": "r", "right": "read"}]),
+    "bad right": granted([{**G, "right": "admin"}]),
+    "no right": granted([{"role": "R", "element": "Sales"}]),
+    "right not text": granted([{**G, "right": 2}]),
+    "unknown element": granted([{**G, "element": "Salse"}]),
+    "element not text": granted([{**G, "element": 7}]),
+    "unknown subset": granted([{"role": "R", "subset": "FX Acounts", "right": "read"}]),
+    "private subset": granted([{"role": "R", "subset": "Mine", "right": "read"}]),
+    "data stage": granted([{"role": "R", "subset": "Top", "right": "read"}]),
+    "twice": granted([G, {**G, "element": "SALES", "right": "read"}]),
+    "twice, a subset": granted([{"role": "R", "subset": "Unused", "right": "read"}, {"role": "r", "subset": "unused", "right": "none"}]),
+}
+
+
+@pytest.mark.parametrize("name", list(GRANT_DOCS))
+def test_grant_models_match(compiler, tmp_path, name):
+    """Grants: the same model, or the same error, from both engines."""
+    assert rust(compiler, GRANT_DOCS[name], tmp_path) == python(GRANT_DOCS[name])
+
+
+def test_grants_checked_in_the_reference():
+    ok = python(GRANT_DOCS["an element, a subset, a standard subset"])
+    assert "model" in ok, ok
+    from niisa_ref.model import Model
+    m = Model.from_dict(copy.deepcopy(GRANT_DOCS["an element, a subset, a standard subset"]))
+    assert m.grants["Account"] == [{"role": "APAC planners", "element": "Sales", "right": "write"},
+                                   {"role": "Auditors", "subset": "FX Accounts", "right": "read"},
+                                   {"role": "Auditors", "subset": "#_Leaves", "right": "none"},
+                                   {"role": "apac planners", "element": "Services", "right": "none"}]
+    for name, doc in GRANT_DOCS.items():
+        if name not in ("an element, a subset, a standard subset", "another dimension", "empty list"):
+            assert "error" in python(doc), name

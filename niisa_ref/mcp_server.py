@@ -22,21 +22,22 @@ from decimal import Decimal
 from pathlib import Path
 from typing import IO, Callable, Dict, List, Optional, Tuple
 
-from .api import SPREAD_METHODS, WRITE_MODES, Api, ApiError, _out
+from .api import SPREAD_METHODS, WRITE_MODES, Api, ApiError, _cube_names, _out
 from .data import load_model_dir
 from .errors import NiisaError
 from .loading import safe_name
 from . import access as acc
+from .grants import ADMIN_KEY, PRINCIPAL, PRINCIPAL_KEY, VIEWER, VIEWER_KEY
 from .model import Model, attribute_cube_name, normalise
 
 PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"]
-SERVER_INFO = {"name": "niisa", "version": "0.1.0"}
+SERVER_INFO = {"name": "niisa", "version": "0.2.0", "websiteUrl": "https://www.niisa.io/docs/"}  # websiteUrl: MCP 2025-11-25
 
 INSTRUCTIONS = (
     "niisa is a planning engine for AI agents: multidimensional models (cubes of cells over dimensions with hierarchies "
     "and rules) that agents read, change in sandboxes and commit. New here: call guide first (no topic). Before building or "
     "changing a model call guide with topic design (and rules, building); before large loads, performance; before working "
-    "with other agents, swarm. Then describe_model. Cells are {dimension: element}; dimensions left out default to their top element. "
+    "with other agents, swarm; where rights may limit you or to set them, rights. Then describe_model. Cells are {dimension: element}; dimensions left out default to their top element. "
     "Read with read_slice (a bounded grid) or read_cells (exact cells). Change numbers only inside a sandbox: "
     "create_sandbox, write_cells (spreads can follow another slice's shape with shape_from, and mode 'add' adds on top), "
     "diff_sandbox, commit_sandbox (validates itself). Roll back a commit with create_sandbox revert_version. "
@@ -45,7 +46,10 @@ INSTRUCTIONS = (
     "A server can hold several models: every tool takes model (by default the only one); describe_model without model lists them, "
     "and create_model makes one. Structure tools (save_subset, save_rule, set_metadata, add_*, apply_model_document, undo_structure) "
     "work in a sandbox; commit_sandbox makes their changes part of the model. write_cells and copy_slice without sandbox write and "
-    "commit in one step. op_id, where a tool takes one, makes a retry safe."
+    "commit in one step. op_id, where a tool takes one, makes a retry safe. Rights may hide models, cubes, dimensions, attributes and "
+    "elements (they answer as unknown) and limit cells: {\"access\": \"none\"} is a cell you may not read, access read or read_only one you may not write. "
+    "For scripts and tools that do not speak MCP, the same tools answer at POST /v1/tools/{tool} on a server started with --http "
+    "(same tokens and rights; OpenAPI at /v1/openapi.json)."
 )
 
 CELL = {"type": "object"}  # {dimension: element}, as the instructions say
@@ -97,7 +101,8 @@ TOOLS = [
     _tool("describe_model", "Cubes, dimensions with their hierarchies, typed measures, rules, open sandboxes and "
           "conventions. Call this first. Pass sandbox to see a sandbox's structure. cube or dimension describes only that part "
           "(a dimension with its outline up to 500 elements); document: true gives the model document (format 1) it compiles "
-          "from in place of the summary.",
+          "from in place of the summary. Without model, on a server of several models, it lists them, each with its "
+          "description, rules and the links it reads from other models (from_model, from_cube): the map of how they feed each other.",
           {"sandbox": SANDBOX, "document": {"type": "boolean"}, "cube": STR, "dimension": STR}),
     _tool("search_elements", "Find elements by name or alias (partial, case-insensitive), with parents and close matches. "
           "Pass sandbox to search a sandbox's structure.",
@@ -107,12 +112,21 @@ TOOLS = [
     _tool("read_slice", "A grid: one dimension on rows, optionally one on columns, the rest fixed by filter. An axis is {dimension, "
           "parent or subset (e.g. \"#_Leaves\"), leaves: true for every leaf under parent, where: attribute filter e.g. "
           "{\"Region\": \"APAC\", \"Headcount\": {\">\": 10}}, operators =, !=, in, contains (text, ignoring case), <, <=, >, >=}. Empty rows are left out. top N keeps the largest rows; "
-          "compare_with adds a comparison and variance column.",
+          "compare_with adds a comparison and variance column. formatted: true adds each value's display text (text, texts, "
+          "compare_text, variance_text) in the cell's format, for reports; locale (en-US by default, en-AU, en-GB, de-DE, fr-FR, "
+          "de-CH) sets the separators and date form. A cell your roles may not read shows as {\"access\": \"none\"}; a row whose "
+          "cells they may read but not write has read_only (true, or those columns). More rows than limit: total_rows "
+          "and next_offset come back; offset skips that many rows, for the next page.",
           {"cube": STR, "rows": AXIS, "columns": AXIS, "filter": CELL, "compare_with": CELL, "top": {"type": "integer"},
-           "include_empty": {"type": "boolean"}, "limit": {"type": "integer", "default": 25}, "sandbox": SANDBOX},
+           "include_empty": {"type": "boolean"}, "limit": {"type": "integer", "default": 25}, "offset": {"type": "integer"},
+           "sandbox": SANDBOX, "formatted": {"type": "boolean"}, "locale": STR},
           ["cube", "rows"]),
-    _tool("read_cells", "Read up to 500 cells, totals or leaves. Pass sandbox to read a sandbox.",
-          {"cube": STR, "cells": {"type": "array", "items": CELL}, "sandbox": SANDBOX}, ["cube", "cells"]),
+    _tool("read_cells", "Read up to 500 cells, totals or leaves. Pass sandbox to read a sandbox. formatted: true adds each "
+          "value's display text in the cell's format (\"text\": \"41.1%\"), for reports; locale (en-US by default, en-AU, en-GB, "
+          "de-DE, fr-FR, de-CH) sets the separators and date form. Values stay exact either way. A cell your roles may not read "
+          "reads as {\"access\": \"none\"}, distinct from empty (null); one they may read but not write has \"access\": \"read\".",
+          {"cube": STR, "cells": {"type": "array", "items": CELL}, "sandbox": SANDBOX, "formatted": {"type": "boolean"}, "locale": STR},
+          ["cube", "cells"]),
     _tool("create_sandbox", "Start a private sandbox: from the base, from_sandbox (copies its writes), revert_version N "
           "(undoes commit N alone: what it changed, added or deleted; commit it to roll back), or restore_version N (the whole "
           "model as it was at version N, 0 = as loaded; commit it to go back, as a new version). Any tool's sandbox, from_sandbox "
@@ -146,19 +160,48 @@ TOOLS = [
     _tool("discard_sandbox", "Drop a sandbox and its writes.", SB, ["sandbox"]),
     _tool("explain_cell", "Why a cell has its value: its input, its rule and inputs, or the leaves that sum to it, plus "
           "its change history. trace: true also follows the chain of calculated cells back (the first calculated cell each "
-          "rule reads) and says where it stops: a division by empty, an empty lookup in another cube, or only inputs.",
+          "rule reads) and says where it stops: a division by empty, an empty lookup in another cube, or only inputs. For a caller "
+          "limited by grants, inputs and contributors it cannot read are counted (inputs_you_cannot_read, contributors_you_cannot_read), "
+          "never named or valued; a cell it may read but not write has access: read and read_only_because (the rights rule, "
+          "or the grants).",
           {"cube": STR, "cell": CELL, "sandbox": SANDBOX, "trace": {"type": "boolean", "default": False}}, ["cube", "cell"]),
-    _tool("drill_through", "Input leaf cells under a cell, largest first.",
+    _tool("drill_through", "Input leaf cells under a cell, largest first. Cells the caller may not read are counted "
+          "(input_cells_you_cannot_read), not listed.",
           {"cube": STR, "cell": CELL, "sandbox": SANDBOX, "limit": {"type": "integer", "default": 20}}, ["cube", "cell"]),
     _tool("save_subset", "Create, replace or delete (delete: true) a named subset of a dimension. definition: optional stages applied in "
           "order: hierarchy {\"below\": \"Group\", \"leaves\": true} (or above, depth, totals, level), text {\"regex\": \"^AU\"} "
           "(names, or \"on\": an attribute), where {\"Region\": \"APAC\"}, data {\"cube\": ..., \"cell\": {...}, \"top\": 10}, "
           "picklist {\"elements\": [\"A\", \"B\"], \"mode\": \"only\"} (or add_front, add_end), sort {\"by\": \"name\"}. A fixed list "
           "of members is {\"picklist\": {\"elements\": [...], \"mode\": \"only\"}}; a total and its leaves is {\"hierarchy\": "
-          "{\"below\": \"FY27\", \"leaves\": true}} plus the total in a picklist with add_front. scope shared (default) or private.",
+          "{\"below\": \"FY27\", \"leaves\": true}} plus the total in a picklist with add_front. scope shared (default; in a sandbox, model admin) or private (your own: any reader saves or deletes it with no sandbox, committed at once, and only you see it).",
           {"sandbox": STR, "dimension": STR, "name": STR, "definition": {"type": "object"}, "delete": {"type": "boolean"},
            "op_id": STR},
           ["dimension", "name"]),
+    _tool("save_grant", "Give a role a right on an element or a subset of a dimension, on an attribute (none hides it: not listed, "
+          "not usable in where, its alias values name nothing, its cells read as no access; read limits nothing), or with none of them on the "
+          "dimension itself (none hides the dimension and every cube that uses it from the role; read limits nothing; maintain lets a model writer change "
+          "its elements with add_elements, move_element, rename, delete_element, set_metadata on one element and load_dimension, as far as its element "
+          "grants allow), or take it away (delete: true), in a sandbox. "
+          "right: none (hidden), read or write. A grant on a total covers what is under it; a subset must be shared and have no "
+          "data stage. Roles are those of the server's access store. A caller whose roles have grants in a dimension cannot name or search for the elements none of its roles may read, and describe_model, reads and exports leave them out (a total keeps its full value). A cell's right is each role's lowest over the dimensions, then the highest across roles: a cell no role may read reads as {\"access\": \"none\"}, and write_cells, spreads, copy_slice and load_data refuse cells it may not write; commit_sandbox checks them again.",
+          {"sandbox": STR, "dimension": STR, "role": STR, "element": STR, "subset": STR, "attribute": STR, "right": {"type": "string", "enum": ["none", "read", "write"]},
+           "delete": {"type": "boolean"}, "op_id": STR},
+          ["dimension", "role"]),
+    _tool("save_rights", "Give a role a rights rule on a cube, or on a slice of it, or take it away (delete: true), in a sandbox. "
+          "rule: one line of the rule language giving a right by name, \"none\", \"read\" or \"write\", such as "
+          "if(Status![Closed] = 1, \"read\", \"write\"); an empty result is write. A rights rule only lowers a role's right. "
+          "slice ({dimension: element}) limits it to that element and what is under it; one rule per role, cube and slice. deciders: roles "
+          "that may write the cells it reads, besides model admins. A rule varies over at most 1,000,000 combinations of the dimensions it reads; "
+          "describe_model lists each rule and the dimensions it varies over.",
+          {"sandbox": STR, "role": STR, "cube": STR, "rule": STR, "slice": {"type": "object"}, "deciders": {"type": "array", "items": STR},
+           "delete": {"type": "boolean"}, "op_id": STR},
+          ["role", "cube"]),
+    _tool("check_rights", "Model admins: each role's right on a dimension's elements, worked out from its grants, in the base or a sandbox. "
+          "Per role: whether the dimension limits it (a role with no grant in it is not limited), how many elements it may write, read "
+          "or not see, and for the elements named, the right, the grant that decides it and the granted total it inherits from. "
+          "Grants limit which elements a caller can name, search for, describe and read; see save_grant.",
+          {"sandbox": STR, "dimension": STR, "roles": {"type": "array", "items": STR}, "elements": {"type": "array", "items": STR}},
+          ["dimension", "roles"]),
     _tool("save_rule", "Add, replace, move or delete a cube's rule: rule is \"rule <name> for leaves|totals|all: <target> = "
           "<expression>\" or {\"rule\": ..., \"description\": ...}; an existing name replaces that rule in place, a new one "
           "goes last or before the rule named by before; name with delete: true deletes. Refused if a rule would "
@@ -173,9 +216,12 @@ TOOLS = [
           "kept; a narrower type is refused where values have more decimals unless round is true. Numbers becoming text keep their "
           "text; text becoming a number must read as one, unless clear is true (the rest are cleared). An element's type sets cell "
           "types only in cubes whose type_dimensions list its dimension: type_dimensions (a cube) sets that list, e.g. [\"Measure\"], "
-          "and the cube's cells retype the same way.",
+          "and the cube's cells retype the same way. format (an element) and default_format (a cube) say how numbers are shown, e.g. "
+          "\"#,##0\", \"#,##0.00\", \"0.0%\", \"$#,##0\", \"#,##0;(#,##0)\"; stored values stay exact. A cell takes the format of the first "
+          "type_dimensions element that has one, then the cube's default_format.",
           {"sandbox": STR, "dimension": STR, "element": STR, "attribute": STR, "cube": STR, "description": STR, "unit": STR, "default": STR, "display_alias": STR,
-           "closed_through": STR, "aliases": {"type": "array", "items": {"type": "string"}}, "settings": {"type": "object"}, "type": STR, "default_type": STR,
+           "closed_through": STR, "aliases": {"type": "array", "items": {"type": "string"}}, "settings": {"type": "object"}, "type": STR, "format": STR,
+           "default_type": STR, "default_format": STR,
            "type_dimensions": {"type": "array", "items": {"type": "string"}},
            "round": {"type": "boolean"}, "clear": {"type": "boolean"},
            "op_id": STR},
@@ -359,15 +405,26 @@ TOOLS = [
           "arguments are left out.",
           {"level": {"type": "string", "enum": ["debug", "info", "warn", "error"]}, "kind": STR, "model": STR, "tool": STR, "since": STR,
            "until": STR, "text": STR, "startup": {"type": "boolean"}, "limit": {"type": "integer"}}, []),
+    # 0.2 item 10 (the user, Dec 29): a ready-to-file issue; it sends nothing.
+    _tool("report_issue", "When niisa does something wrong or confusing, write a ready-to-file issue: what happened (summary), "
+          "the version, the model's shape (dimensions with sizes and levels, cubes, rules), the call and niisa's answer (call "
+          "{tool, arguments, answer}, or by default this session's last refused call), and for server admins the server's "
+          "latest warnings. Element names appear only where the call named them; include_elements adds every element and "
+          "include_values the cells the call touched: only when the person agrees. It sends nothing: it returns title and "
+          "body and saves them in the models folder's reports/; show them to the person, who files the issue.",
+          {"summary": STR, "title": STR, "call": {"type": "object"}, "last_error": {"type": "boolean"},
+           "include_elements": {"type": "boolean"}, "include_values": {"type": "boolean"}}, ["summary"]),
     # Milestone 10 step 3: the access store's tools, offered only to a server admin of a server
     # that has one (docs/identity-and-access.md).
     _tool("list_access", "Server admins: who may do what on this server: principals with their roles, grants (role, model, "
           "cube, right) and tokens (id, principal, models, ceiling, expiry, last use; never the token itself).", {}, []),
     _tool("create_principal", "Server admins: add a principal (an agent or person a session acts for) or change it: roles replaces "
           "its roles (server-admin: everything; nobody: nothing; others hold what grant gives them), kind is agent or person. "
-          "remove: true takes it out, with its tokens.",
+          "remove: true takes it out, with its tokens. On a server with access control off (no access store), turn_on: true "
+          "turns it on first: you become server admin, then a principal the store does not hold may do nothing, on every model; "
+          "ask the person running the server before you do.",
           {"name": STR, "roles": {"type": "array", "items": STR}, "kind": {"type": "string", "enum": ["agent", "person"]},
-           "remove": {"type": "boolean"}}, ["name"]),
+           "remove": {"type": "boolean"}, "turn_on": {"type": "boolean"}}, ["name"]),
     _tool("create_token", "Server admins: a token for a principal, shown once (niisa keeps only its hash): what a session giving "
           "it may do is the principal's rights, cut to models (default: every model it can reach) and to ceiling (read or write; "
           "default: none). expires: days (\"30d\") or \"never\"; default 90 days. Agents give it with niisa connect --token.",
@@ -399,6 +456,17 @@ TOOLS = [
 
 
 ADMIN_TOOLS = ("list_access", "create_principal", "create_token", "revoke_token", "grant", "revoke")  # step 3
+# Offered when access control is off, to see that and to turn it on (the user, Dec 29).
+OFF_TOOLS = ("list_access", "create_principal")
+OFF_NOTE = "Access control is off on this server: it has no access store, so every session has every right, on every model."
+OFF_INSTRUCTIONS = ("Access control is off on this server (no access store): every session has every right. Turn it on only when "
+                    "the person running the server asks (guide topic rights says how). ")
+
+
+def off_suggestion(by: str) -> str:
+    return (f"To turn it on, call create_principal with turn_on: true: you ({by}) become server admin first, then a principal the "
+            "store does not hold may do nothing, on every model of this server. Ask the person running the server first; they "
+            "can also run niisa access on, or press Turn on in the Explorer's Access tab.")
 
 for _t in TOOLS:  # 8a.6b: every tool works on a model, by default the only one
     if _t["name"] not in MODEL_TOOLS and _t["name"] not in ADMIN_TOOLS and _t["name"] != "guide":
@@ -409,13 +477,40 @@ for _t in TOOLS:  # 8a.6b: every tool works on a model, by default the only one
 # read; write: sandboxes, writes and commits of data; admin: structure, rules, links, subsets and
 # model export; server: a server admin's (models, the server log). A cube named in the call is
 # checked at the cube's right; batch checks each call in it.
+# security step 5b: the tools a right of maintain on a dimension lets a writer use on it, without model admin
+MAINTAIN_TOOLS = ("add_elements", "load_dimension", "move_element", "rename", "delete_element", "set_metadata")
+# and the structure operations a sandbox of theirs may hold for its commit
+LINK_HIDDEN = "Filled by a link from a cube you cannot read; its definition is not shown."  # security step 5c
+MAINTAIN_OPS = ("add_elements", "move_element", "delete_element", "restore_element")
+
+
+def private_save(tool: str, args: object) -> bool:
+    """hub.rs private_save: a save_subset without a sandbox, which saves or deletes the caller's own
+    private subset (security step 5d)."""
+    return (tool == "save_subset" and isinstance(args, dict) and not args.get("sandbox")
+            and (bool(args.get("delete")) or (isinstance(args.get("definition"), dict) and args["definition"].get("scope") == "private")))
+
+
+def maintain_dimension(tool: str, args: object) -> Optional[str]:
+    """hub.rs maintain_dimension: the dimension a call changes through a right of maintain, or
+    None when the call is not one maintain covers (rename of an element; set_metadata on one element)."""
+    if tool not in MAINTAIN_TOOLS or not isinstance(args, dict):
+        return None
+    if tool == "rename" and args.get("kind") != "element":
+        return None
+    if tool == "set_metadata" and (not isinstance(args.get("element"), str) or not args.get("element") or args.get("cube") or args.get("attribute")):
+        return None
+    d = args.get("dimension")
+    return d if isinstance(d, str) and d else None
+
+
 ACCESS = {
     "guide": "anyone",
     **dict.fromkeys(["describe_model", "search_elements", "list_functions", "read_slice", "read_cells", "explain_cell",
-                     "drill_through", "export", "activity", "batch"], "read"),
+                     "drill_through", "export", "activity", "batch", "report_issue"], "read"),
     **dict.fromkeys(["create_sandbox", "write_cells", "diff_sandbox", "refresh_sandbox", "validate_sandbox", "commit_sandbox",
                      "discard_sandbox", "load_data", "copy_slice"], "write"),
-    **dict.fromkeys(["save_subset", "save_rule", "set_metadata", "add_elements", "add_dimension", "add_attribute", "add_cube",
+    **dict.fromkeys(["save_subset", "save_grant", "save_rights", "check_rights", "save_rule", "set_metadata", "add_elements", "add_dimension", "add_attribute", "add_cube",
                      "restructure_cube", "rename", "move_element", "delete_element", "delete_cube", "delete_dimension",
                      "delete_attribute", "save_link", "delete_link", "load_dimension", "apply_model_document", "undo_structure",
                      "load_cube", "export_model", "copy_to_model"], "admin"),
@@ -478,6 +573,10 @@ class Server:
         import getpass
         self.principal = principal or getpass.getuser()
         self.access_folder = access_folder
+        self.viewer_roles: Optional[List[str]] = None  # security step 1c: the caller's, during a call
+        self.viewer_hidden: Optional[List[List[str]]] = None  # and per role, the cubes it cannot read
+        self.viewer_principal: Optional[str] = None  # step 5d: and its name, for its private subsets
+        self.viewer_admin = False  # security step 4b: whether the caller is model admin, during a call
         self.owners: Dict[Tuple[str, str], str] = {}  # (model, sandbox id) -> the principal that opened it
         self.token: Optional[str] = None  # step 3: the token given at initialize (its id)
         self.token_problem: Optional[str] = None
@@ -503,7 +602,11 @@ class Server:
             self._token_at_initialize(secret)
         asked = params.get("protocolVersion")
         return {"protocolVersion": asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
-                "capabilities": {"tools": {"listChanged": False}}, "serverInfo": SERVER_INFO, "instructions": INSTRUCTIONS}
+                "capabilities": {"tools": {"listChanged": False}}, "serverInfo": SERVER_INFO,
+                "instructions": (OFF_INSTRUCTIONS if self._access_off() else "") + INSTRUCTIONS}
+
+    def _access_off(self) -> bool:
+        return bool(self.access_folder) and self.token is None and acc.is_off(self.access_folder)
 
     def _call(self, params: dict) -> dict:
         start = time.time()
@@ -552,6 +655,8 @@ class Server:
             return {"events": [], "note": "The reference server keeps no log."}, False
         if name == "activity":
             return {"commits": [], "note": "The reference server keeps no activity record."}, False
+        if name == "report_issue":
+            return {"note": "The reference server makes no reports."}, False
         if name in MODEL_TOOLS:
             answer = self._model_call(name, args)
             if name == "copy_to_model" and not answer[1] and isinstance(answer[0], dict) and isinstance(answer[0].get("sandbox"), str):
@@ -564,7 +669,7 @@ class Server:
         if name == "list_functions" and given in (None, "") and self.models:
             given = next(iter(self.models))  # the same for every model
         if given in (None, "") and len(self.models) > 1 and name == "describe_model" and not args.get("sandbox"):
-            listing = self._listing()
+            listing = self._listing(rights)
             if not rights.all:
                 listing["models"] = [m for m in listing["models"] if rights.sees_model(m["name"])]
             return listing, False
@@ -574,9 +679,20 @@ class Server:
         refusal = self._access_refusal(rights, key, name, args)
         if refusal:
             return refusal, True
-        if name == "batch":
-            return self._batch(args, key)
-        answer = self._one(name, args, self.models[key])
+        # security step 1c: the caller's roles, for each call to work out what it may see
+        self.viewer_roles, self.viewer_hidden, self.viewer_principal = None, None, None
+        if not (rights.all or rights.server_admin):  # hub.rs give_roles: the roles with a right in this model
+            counted = rights.roles_in(key, _cube_names(self.models[key].model))
+            self.viewer_roles = [r for r, _ in counted]
+            self.viewer_hidden = [h for _, h in counted]
+            self.viewer_principal = rights.principal  # step 5d: whose private subsets it sees
+        self.viewer_admin = self.viewer_roles is not None and rights.model(key) == acc.ADMIN  # step 4b: writes deciding cells
+        try:
+            if name == "batch":
+                return self._batch(args, key)
+            answer = self._one(name, args, self.models[key])
+        finally:
+            self.viewer_roles, self.viewer_principal = None, None
         return self._filter_answer(rights, key, name, answer)
 
     # ----- rights (milestone 10 step 2; hub.rs) ---------------------------------------------------
@@ -601,7 +717,8 @@ class Server:
         """The access tools only for a server admin of a server with an access store."""
         rights = self._rights()
         show = bool(self.access_folder) and os.path.exists(acc.store_path(self.access_folder)) and not isinstance(rights, dict) and rights.all
-        return {"tools": [t for t in TOOLS if show or t["name"] not in ADMIN_TOOLS]}
+        off = self._access_off()
+        return {"tools": [t for t in TOOLS if show or t["name"] not in ADMIN_TOOLS or (off and t["name"] in OFF_TOOLS)]}
 
     def _rights(self):
         """What this session may do, or the refusal when the store or its token cannot be used."""
@@ -656,11 +773,11 @@ class Server:
                 return refused(str(exc))
             v = {"access": store.shown(self.used)}
             if not os.path.exists(acc.store_path(folder)):
-                v["note"] = "This server has no access store, so nothing is checked."
+                v["note"] = OFF_NOTE
+                v["turn_on"] = off_suggestion(rights.principal)
             return v, False
-        if not os.path.exists(acc.store_path(folder)):
-            return {"error": "ApiError", "problem": "This server has no access store, so nothing is checked.", "valid_options": [],
-                    "suggestion": "Make one on the command line first (niisa init does, or niisa principal NAME --role server-admin)."}, True
+        if not os.path.exists(acc.store_path(folder)) and not (name == "create_principal" and args.get("turn_on") is True):
+            return {"error": "AccessControlOff", "problem": OFF_NOTE, "valid_options": [], "suggestion": off_suggestion(rights.principal)}, True
         by = rights.principal
         try:
             if name == "create_token":
@@ -701,7 +818,6 @@ class Server:
         return None, refusal
 
     def _no_cube(self, rights, model: str, cube: str) -> dict:
-        from .api import _cube_names
         return {"error": "ModelError", "problem": f"There is no cube '{cube}'.",
                 "valid_options": [c for c in _cube_names(self.models[model].model) if rights.sees_cube(model, c)],
                 "suggestion": "Use one of the model's cubes."}
@@ -745,6 +861,38 @@ class Server:
         cubes.sort(key=lambda c: order.index(c) if c in order else len(order))
         return cubes, bool(sb.structure), self.owners.get((model, sb.id), "")
 
+    def _maintains(self, rights, model: str, dimension: str) -> bool:
+        """hub.rs maintains: whether one of the caller's roles has a right of maintain on the
+        dimension in the committed model (security step 5b)."""
+        roles = {normalise(r) for r, _ in rights.roles_in(model, [])}
+        grants = next((g for n, g in self.models[model].model.grants.items() if normalise(n) == normalise(dimension)), [])
+        return any(isinstance(g, dict) and normalise(str(g.get("role", ""))) in roles and g.get("right") == "maintain"
+                   and not any(k in g for k in ("element", "subset", "attribute")) for g in grants)
+
+    def _maintain_only(self, rights, model: str, ops: List[dict]) -> bool:
+        """hub.rs maintain_only: whether every structure operation of a sandbox changes elements of
+        a dimension the caller maintains (step 5b)."""
+        def dim_of(op: dict) -> Optional[str]:
+            kind = op.get("op")
+            if kind in MAINTAIN_OPS:
+                return op.get("dimension")
+            if kind in ("rename", "relink") and op.get("kind") == "element":
+                return op.get("dimension")
+            target = op.get("target") if kind == "set_metadata" else None
+            if isinstance(target, dict) and set(target) == {"dimension", "element"}:
+                return target["dimension"]
+            return None
+        dims = [dim_of(op) for op in ops]
+        return bool(ops) and all(isinstance(d, str) and self._maintains(rights, model, d) for d in dims)
+
+    def _structure_ops(self, model: str, sandbox: str) -> List[dict]:
+        api = self.models[model]
+        sb = api.sandboxes.get(sandbox)
+        if sb is None:
+            named = [x for x in api.sandboxes.values() if normalise(x.name) == normalise(sandbox)]
+            sb = named[0] if len(named) == 1 else None
+        return list(sb.structure) if sb is not None else []
+
     def _access_refusal(self, rights, model: str, tool: str, args: object) -> Optional[dict]:
         if rights.all:
             return None
@@ -774,6 +922,12 @@ class Server:
         needs = {"admin": acc.ADMIN, "write": acc.WRITE, "read": acc.WRITE if writes_file else acc.READ}[cls]
         if reverts:
             needs = acc.ADMIN
+        maintain = (needs == acc.ADMIN and not reverts and rights.model(model) < acc.ADMIN and rights.anywhere(model) >= acc.WRITE
+                    and (d := maintain_dimension(tool, args)) is not None and self._maintains(rights, model, d))
+        if maintain:  # step 5b: a right of maintain on the dimension lets a writer change its elements
+            needs = acc.WRITE
+        if private_save(tool, args):  # step 5d: a private subset is its owner's, saved with read on the model
+            needs = acc.READ
         if needs == acc.ADMIN:
             has, on = rights.model(model), f"model '{model}'"
         elif cube is not None:
@@ -797,7 +951,7 @@ class Server:
                 why = "only its owner writes into it" if admin else "only its owner and a model admin use it"
                 return acc.denied(rights, f"Sandbox '{given}' belongs to '{owner}': {why}")
             if tool == "commit_sandbox":
-                if structure and not admin:
+                if structure and not admin and not self._maintain_only(rights, model, self._structure_ops(model, given)):
                     return acc.denied(rights, f"The sandbox changes the structure of model '{model}', so committing it needs admin there")
                 low = next((c for c in cubes if rights.cube(model, c) < acc.WRITE), None)
                 if low is not None:
@@ -811,6 +965,29 @@ class Server:
         return ACCESS.get(tool) == "read" or tool in (
             "diff_sandbox", "validate_sandbox", "refresh_sandbox", "commit_sandbox", "discard_sandbox", "create_sandbox")
 
+    def _reads_link_source(self, rights, model: str, link: str) -> bool:
+        """hub.rs reads_link_source: whether the caller may read the cube link `link` of `model`
+        reads (step 5c): rights on it, and some such role with no dimension of it hidden by a
+        right of none there."""
+        found = next((x for n, x in getattr(self.models[model].model, "links", {}).items() if normalise(n) == normalise(link)), None)
+        src = next((k for k in self.models if found is not None and normalise(k) == normalise(found.model)), None)
+        if src is None:
+            return False
+        cube = next((c for n, c in self.models[src].model.cubes.items() if normalise(n) == normalise(found.cube)), None)
+        if cube is None or not rights.sees_cube(src, cube.name):
+            return False
+        if rights.all or rights.server_admin:
+            return True
+        grants = {normalise(d): g for d, g in self.models[src].model.grants.items()}
+        for role, hidden in rights.roles_in(src, [cube.name]):
+            if hidden:
+                continue
+            if not any(isinstance(g, dict) and normalise(str(g.get("role", ""))) == normalise(role) and g.get("right") == "none"
+                       and not any(k in g for k in ("element", "subset", "attribute"))
+                       for d in cube.dims for g in grants.get(normalise(d.name), [])):
+                return True
+        return False
+
     def _filter_answer(self, rights, model: str, tool: str, answer: tuple) -> tuple:
         result, is_error = answer
         if rights.all or is_error or tool not in ("describe_model", "explain_cell", "activity") or not isinstance(result, dict):
@@ -819,6 +996,9 @@ class Server:
         if tool == "describe_model":
             if isinstance(result.get("cubes"), list):
                 result["cubes"] = [c for c in result["cubes"] if sees(c.get("name"))]
+                for c in result["cubes"]:  # step 5c: a link's definition only to a reader of its source
+                    if isinstance(c.get("link"), dict) and not self._reads_link_source(rights, model, str(c.get("name"))):
+                        c["link"] = {"note": LINK_HIDDEN}
             if isinstance(result.get("document"), dict) and isinstance(result["document"].get("cubes"), list):
                 result["document"]["cubes"] = [c for c in result["document"]["cubes"] if sees(c.get("name"))]
             if rights.model(model) < acc.ADMIN and isinstance(result.get("open_sandboxes"), list):
@@ -838,7 +1018,7 @@ class Server:
                     if key == "inputs":
                         hidden += before - len(result[key])
             if hidden:
-                result["inputs_you_cannot_read"] = hidden
+                result["inputs_you_cannot_read"] = result.get("inputs_you_cannot_read", 0) + hidden
         else:
             for c in result.get("commits") or []:
                 if isinstance(c.get("cells"), list):
@@ -861,11 +1041,28 @@ class Server:
         return None, {"error": "ApiError", "problem": f"There is no model {shown}.", "valid_options": names,
                       "suggestion": "describe_model without model lists the models; create_model makes one."}
 
-    def _listing(self) -> dict:
-        return {"models": [{"name": n, "description": a.model.description, "version": a.version,
-                            "cubes": sum(1 for c in a.model.cubes.values() if c.kind == "model"), "open_sandboxes": len(a.sandboxes)}
-                           for n, a in self.models.items()],
-                "note": "This server holds several models: pass model to every tool, e.g. describe_model with model."}
+    def _listing(self, rights=None) -> dict:
+        """The models, each with its rules and the links it reads (the map in one call, roadmap 0.2
+        item 8). A link the caller may not read, or from a model or cube it may not read, is
+        counted in links_not_shown, never named."""
+        def entry(n, a):
+            cubes = [c for c in a.model.cubes.values() if not c.deleted]
+            shown, hidden = [], 0
+            for c in cubes:
+                if c.kind != "link" or not c.of or "::" not in c.of:
+                    continue
+                src, cube = c.of.split("::", 1)
+                src = next((m for m in self.models if normalise(m) == normalise(src)), src)
+                if rights is None or rights.all or (rights.sees_cube(n, c.name) and rights.sees_model(src) and rights.sees_cube(src, cube)):
+                    shown.append({"link": c.name, "from_model": src, "from_cube": cube})
+                else:
+                    hidden += 1
+            return {"name": n, "description": a.model.description, "version": a.version,
+                    "cubes": sum(1 for c in cubes if c.kind == "model"), "rules": sum(len(c.rules) for c in cubes if c.kind == "model"),
+                    "links": shown, "open_sandboxes": len(a.sandboxes), **({"links_not_shown": hidden} if hidden else {})}
+        return {"models": [entry(n, a) for n, a in self.models.items()],
+                "note": "This server holds several models: pass model to every tool, e.g. describe_model with model. "
+                        "links are what each model reads from others: from_model and from_cube."}
 
     def _model_call(self, name: str, args: dict) -> tuple:
         try:
@@ -1224,20 +1421,22 @@ class Server:
                     cube = api.model.cubes[link.name]
                     cells = link_cells(link, check_link(link, source.model), cube, source.base, source.model)
                     engine = api.base
-                    changed = False
+                    written = []
                     cube.filling = True
                     try:
                         for coord in sorted(set(engine.leaf[cube.name]) - set(cells)):
                             engine.write(cube.name, coord, None)
-                            changed = True
+                            written.append(coord)
                         for coord, value in sorted(cells.items()):
                             if engine.leaf[cube.name].get(coord) != value:
                                 engine.write(cube.name, coord, value)
-                                changed = True
+                                written.append(coord)
                     finally:
                         cube.filling = False
                     self._filled[(reader, link.name)] = stamp
+                    changed = bool(written)
                     if changed:
+                        api.note_cells_changed({cube.name: written})
                         gen[reader] = gen.get(reader, 0) + 1
                         api.filled_since.update(api.sandboxes)  # their bases moved with no new version
                         wrote = True
@@ -1411,6 +1610,7 @@ class Server:
             print(f"link sources not shown: {exc}", file=self.log)
 
     def _one_call(self, name: str, args: dict, api: Api) -> tuple:
+        raw = args
         try:
             if isinstance(args, dict):
                 args = api.resolve_sandbox_names(args)
@@ -1420,7 +1620,23 @@ class Server:
                     args = {("from_parent" if k == "from" else "to_parent" if k == "to" else k): v for k, v in args.items()}
             if os.environ.get("NIISA_TEST_PANIC") == name:
                 raise RuntimeError(f"NIISA_TEST_PANIC: {name}")  # tests: how a bug inside a call is answered
-            return json.loads(_dumps(getattr(api, name)(**args))), False
+            if isinstance(args, dict):
+                args = {k: v for k, v in args.items() if k not in (VIEWER_KEY, ADMIN_KEY, PRINCIPAL_KEY)}  # hub.rs give_roles: never a client's
+            # step 5b: a model writer let in by a right of maintain sees, and changes, as its grants allow
+            maintain = (ACCESS.get(name) == "admin" and self.viewer_roles is not None and not self.viewer_admin
+                        and maintain_dimension(name, raw) is not None)
+            roles = self.viewer_roles if ACCESS.get(name) != "admin" or maintain or private_save(name, raw) else None
+            # security step 1c: what the caller may see, for this call
+            token = VIEWER.set(api.viewer(roles, args.get("sandbox") if isinstance(args, dict) else None, self.viewer_admin,
+                                          self.viewer_hidden if roles is not None else None))
+            mine = PRINCIPAL.set(self.viewer_principal)  # step 5d: whose private subsets the call sees
+            try:
+                if maintain:
+                    api.maintain_check(name, {k: v for k, v in raw.items() if k not in (VIEWER_KEY, ADMIN_KEY)})
+                return json.loads(_dumps(getattr(api, name)(**args))), False
+            finally:
+                PRINCIPAL.reset(mine)
+                VIEWER.reset(token)
         except NiisaError as exc:
             return json.loads(_dumps(exc.to_dict())), True
         except TypeError as exc:

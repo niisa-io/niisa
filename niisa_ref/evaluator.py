@@ -541,8 +541,10 @@ class Evaluator:
         return iter(rows)
 
     @_exact
-    def explain(self, cube_name: str, names: Mapping[str, str]) -> dict:
-        """Why a cell has its value: the input, the rule and its inputs, or the consolidation."""
+    def explain(self, cube_name: str, names: Mapping[str, str], hidden=None) -> dict:
+        """Why a cell has its value: the input, the rule and its inputs, or the consolidation.
+        hidden(coord), when given, says a leaf the caller may not read: it is counted among the
+        contributors, never named or valued (security step 3)."""
         state = self._state(cube_name)
         cube = state.cube
         coord = cube.coord(names)
@@ -588,7 +590,7 @@ class Evaluator:
             result.update(source="empty", note="Text cells do not consolidate; read the leaf cells to see their text.")
         else:
             weights = [dim.leaves_under(e) for dim, e in zip(cube.dims, coord)]
-            contributors = []
+            contributors, unread = [], 0
             for leaf in state.populated:
                 factor = 1
                 for pos, w in enumerate(weights):
@@ -598,16 +600,19 @@ class Evaluator:
                     factor *= x
                 else:
                     value = self._get(state, leaf)
-                    if value:
+                    if value and hidden is not None and hidden(leaf):
+                        unread += 1
+                    elif value:
                         contributors.append((abs(value), leaf, value, factor))
             contributors.sort(key=lambda c: (-c[0], c[1]))  # ties in coordinate order, not set order
             result.update(
                 source="consolidation",
-                contributing_leaf_cells=len(contributors),
+                contributing_leaf_cells=len(contributors) + unread,
                 top_contributors=[
                     {"cell": cube.names(leaf), "value": value, "weight": weight_text(factor)}
                     for _, leaf, value, factor in contributors[:5]
                 ],
+                **({"contributors_you_cannot_read": unread} if unread else {}),
             )
         return result
 

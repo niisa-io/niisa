@@ -27,6 +27,7 @@ def call(srv, tool, args):
 def write(srv, account, value, **kw):
     out, err = call(srv, "write_cells", {"cube": "Finance", "cells": [{"cell": cell(account), "value": value}], **kw})
     assert not err, out
+    call(srv, "describe_model", {})  # the checkpoint the commit made due comes after its answer
     time.sleep(0.02)  # the next commit's checkpoint sees this one as old (NIISA_HISTORY_DAYS=0)
     return out
 

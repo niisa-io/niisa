@@ -599,6 +599,37 @@ fn bulk_store_min() -> usize {
     *MIN.get_or_init(|| std::env::var("NIISA_BULK_STORE_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(4096))
 }
 
+/// Per (rule cube, rule, reference): the mask of the positions a change fixes, whether the scan
+/// can skip chunks, the masked keys wanted, and whether to discover new cells too (`schedule`).
+type Scans<K> = FxHashMap<(usize, usize, usize), (K, bool, FxHashSet<K>, bool)>;
+
+/// Changed cells one core schedules at a time when they are scheduled on every core.
+const SCHEDULE_PART: usize = 16_384;
+
+/// NIISA_PAR_SCHEDULE_MIN: changed cells from which they are scheduled on every core (tests).
+fn par_schedule_min() -> usize {
+    static MIN: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *MIN.get_or_init(|| std::env::var("NIISA_PAR_SCHEDULE_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(PAR_MIN))
+}
+
+/// NIISA_SERIAL_SCHEDULE=1: changed cells scheduled one at a time, as before Dec 26.
+fn serial_schedule() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("NIISA_SERIAL_SCHEDULE").is_ok_and(|v| v == "1"))
+}
+
+/// NIISA_PAR_STORE_MIN: the batch size from which a batch is checked and keyed on every core (tests).
+fn par_store_min() -> usize {
+    static MIN: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *MIN.get_or_init(|| std::env::var("NIISA_PAR_STORE_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(PAR_MIN))
+}
+
+/// NIISA_SERIAL_STORE=1: a big batch's checks, keys and records one cell at a time, as before Dec 26.
+fn serial_store() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("NIISA_SERIAL_STORE").is_ok_and(|v| v == "1"))
+}
+
 /// NIISA_BULK_STORE=0: store every batch cell by cell, as before (a reference for tests).
 fn no_bulk_store() -> bool {
     static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -955,7 +986,7 @@ pub mod budget {
     }
 
     /// The tools that start new work.
-    pub const TOOLS: [&str; 22] = ["write_cells", "copy_slice", "save_rule", "set_metadata", "restructure_cube", "add_elements", "add_dimension", "add_attribute",
+    pub const TOOLS: [&str; 24] = ["write_cells", "copy_slice", "save_rule", "save_grant", "save_rights", "set_metadata", "restructure_cube", "add_elements", "add_dimension", "add_attribute",
         "rename", "move_element", "delete_element", "delete_cube", "delete_dimension", "delete_attribute", "save_link", "delete_link",
         "add_cube", "apply_model_document", "undo_structure", "load_dimension", "load_cube", "save_subset"];
 
@@ -1114,6 +1145,22 @@ fn chunk_positions(model: &Model, ci: usize) -> Vec<usize> {
 }
 
 impl<K: Key> Engine<K> {
+    /// Security step 4b: the level (0 none, 1 read, 2 write) rights rule k of cube ci gives at
+    /// a cell, from this engine's committed cells (rights_rules.py LEVEL_OF_CODE; anything that is
+    /// not a right's code, as an empty result, is write).
+    pub(crate) fn rights_level(&self, ci: usize, k: usize, coord: &[u32]) -> u8 {
+        let ri = self.model.cubes[ci].rules.len() + k;
+        let is_leaf = self.model.is_leaf_coord(ci, coord);
+        match self.eval(None, ci, ri, &self.model.rule(ci, ri).expr, coord, is_leaf) {
+            Some(q) if q.d == 1 => match q.n {
+                1 => 0,
+                2 => 1,
+                _ => 2,
+            },
+            _ => 2,
+        }
+    }
+
     // ----- loading and bulk build ------------------------------------------------------
     /// Load a directory's cubes, with input cells set on top of each cube's data file before anything is built
     /// (`overrides[cube]`, later entries win, 0 clears): commits replayed from the log.
@@ -1791,7 +1838,9 @@ impl<K: Key> Engine<K> {
             return Err(OVER_BUDGET.into());
         }
         self.abortable = true;
+        let mut lap = crate::startup::Lap::start();
         let r = self.settle();
+        lap.phase("settle rules that roll forward");
         self.abortable = false;
         r?;
         self.worked = Worked::Ready;
@@ -1839,24 +1888,29 @@ impl<K: Key> Engine<K> {
             }
         }
         order.sort();
+        let mut lap = crate::startup::Lap::start();
         for (_, ci, ri) in order {
             if budget::exceeded() {
                 break; // the engine is dropped (load_inner)
             }
             let t = Instant::now();
+            let timed = crate::startup::Lap::start();
             reused += self.make_rule_views(ci, ri, &mut reuse[ci]);
             if dirty.is_some_and(|d| !d[ci][ri]) {
                 continue;
             }
             let n = self.populate_rule(ci, ri, &mut reuse[ci]);
-            let name = self.model.cubes[ci].rules[ri].name.clone();
+            let name = self.model.rule(ci, ri).name.clone();
+            timed.rule(&self.model.cubes[ci].name, &name, n);
             self.build_log.push((format!("rule {} ({} cells)", name, n), t.elapsed().as_secs_f64()));
         }
+        lap.phase("rules");
         let t = Instant::now();
         for cs in &mut self.cubes {
             cs.leaf.compact();
         }
         self.build_log.push(("compact leaf store".to_string(), t.elapsed().as_secs_f64()));
+        lap.phase("compact");
         let t = Instant::now();
         for ci in 0..self.cubes.len() {
             let n = self.model.ndims(ci);
@@ -1872,6 +1926,7 @@ impl<K: Key> Engine<K> {
             }
         }
         self.build_log.push(("report views".to_string(), t.elapsed().as_secs_f64()));
+        lap.phase("report views");
         if reused > 0 {
             self.build_log.push((format!("views reused: {reused}"), 0.0));
         }
@@ -1884,7 +1939,7 @@ impl<K: Key> Engine<K> {
     /// Returns how many were taken from `reuse`.
     fn make_rule_views(&mut self, ci: usize, ri: usize, reuse: &mut Reuse<'_, K>) -> usize {
         let n = self.model.ndims(ci);
-        let rule = &self.model.cubes[ci].rules[ri];
+        let rule = &self.model.rule(ci, ri);
         let mut made = Vec::new();
         for (fi, rf) in rule.refs.iter().enumerate() {
             if !rf.same_cube || !rf.lookups.is_empty() || rf.text || rf.overrides.iter().all(|&(p, e)| self.model.dim(ci, p).is_leaf[e as usize]) {
@@ -1937,7 +1992,7 @@ impl<K: Key> Engine<K> {
     }
 
     fn atom_candidates(&self, ci: usize, ri: usize, fi: usize) -> Vec<K> {
-        self.atom_candidates_in(ci, ri, fi, &self.model.cubes[ci].rules[ri].fan, None)
+        self.atom_candidates_in(ci, ri, fi, &self.model.rule(ci, ri).fan, None)
     }
 
     /// atom_candidates over `fan` (per position, the leaves it may take). `cut`: only the
@@ -1945,7 +2000,7 @@ impl<K: Key> Engine<K> {
     /// reference reads carry the position over, as no cell is at the elements it looks for).
     fn atom_candidates_in(&self, ci: usize, ri: usize, fi: usize, fan: &[Vec<u32>], cut: Option<usize>) -> Vec<K> {
         let n = self.model.ndims(ci);
-        let rule = &self.model.cubes[ci].rules[ri];
+        let rule = &self.model.rule(ci, ri);
         let cs = &self.cubes[ci];
         let model = &self.model;
         let rf = &rule.refs[fi];
@@ -1993,7 +2048,7 @@ impl<K: Key> Engine<K> {
     /// target), the others fanned out over the target.
     fn other_cube_candidates_in(&self, ci: usize, ri: usize, fi: usize, fan: &[Vec<u32>], cut: Option<usize>) -> Vec<K> {
         let n = self.model.ndims(ci);
-        let rule = &self.model.cubes[ci].rules[ri];
+        let rule = &self.model.rule(ci, ri);
         let rf = &rule.refs[fi];
         let (oc, on) = (rf.cube, self.model.ndims(rf.cube));
         let (cs, os) = (&self.cubes[ci], &self.cubes[oc]);
@@ -2064,7 +2119,7 @@ impl<K: Key> Engine<K> {
     /// other_cube_candidates, for one cell).
     fn ref_targets(&self, ci: usize, ri: usize, fi: usize, src: &[u32], out: &mut dyn FnMut(&[u32])) {
         let n = self.model.ndims(ci);
-        let rule = &self.model.cubes[ci].rules[ri];
+        let rule = &self.model.rule(ci, ri);
         let rf = &rule.refs[fi];
         let model = &self.model;
         let mut t = [0u32; MAXD];
@@ -2105,7 +2160,7 @@ impl<K: Key> Engine<K> {
     /// Target cells reference `fi` can feed from what it holds in the sandbox, among those
     /// `keep` accepts.
     fn atom_cells(&self, ov: Option<&Overlay<K>>, ci: usize, ri: usize, fi: usize, keep: &(dyn Fn(K) -> bool + Sync)) -> FxHashSet<K> {
-        let rf = &self.model.cubes[ci].rules[ri].refs[fi];
+        let rf = &self.model.rule(ci, ri).refs[fi];
         let packer = &self.cubes[ci].packer;
         self.held_cells(ov, rf.cube, rf.text)
             .par_iter()
@@ -2169,13 +2224,13 @@ impl<K: Key> Engine<K> {
     /// in it); an OR needs all of its parts. A rule of constants alone (`And([])`) covers every
     /// leaf of its target.
     fn cond_candidates(&self, ci: usize, ri: usize, cond: &Cond) -> Vec<K> {
-        self.cond_candidates_in(ci, ri, cond, &self.model.cubes[ci].rules[ri].fan, None)
+        self.cond_candidates_in(ci, ri, cond, &self.model.rule(ci, ri).fan, None)
     }
 
     /// cond_candidates over `fan`, only those a fan over `cut` makes (atom_candidates_in).
     fn cond_candidates_in(&self, ci: usize, ri: usize, cond: &Cond, fan: &[Vec<u32>], cut: Option<usize>) -> Vec<K> {
         if cond.everywhere() {
-            let rule = &self.model.cubes[ci].rules[ri];
+            let rule = &self.model.rule(ci, ri);
             if !rule.leaves {
                 return Vec::new();
             }
@@ -2216,7 +2271,7 @@ impl<K: Key> Engine<K> {
     pub fn gives_new_cells(&self, ci: usize, ri: usize, xs: &[Vec<bool>], none_at: bool) -> bool {
         let n = self.model.ndims(ci);
         let dims = &self.model.cubes[ci].dims;
-        let rule = &self.model.cubes[ci].rules[ri];
+        let rule = &self.model.rule(ci, ri);
         let marked = |p: usize, e: u32| xs.get(dims[p]).is_some_and(|x| x.get(e as usize).copied().unwrap_or(false));
         let stet = rule.stet_ref.filter(|_| !rule.cond.everywhere());
         let mut cands: Vec<K> = Vec::new();
@@ -2264,9 +2319,9 @@ impl<K: Key> Engine<K> {
     fn populate_rule(&mut self, ci: usize, ri: usize, reuse: &mut Reuse<'_, K>) -> usize {
         let ov: Option<&Overlay<K>> = None;
         let n = self.model.ndims(ci);
-        let mut cands = self.cond_candidates(ci, ri, &self.model.cubes[ci].rules[ri].cond);
-        if let Some(fi) = self.model.cubes[ci].rules[ri].stet_ref {
-            if !self.model.cubes[ci].rules[ri].cond.everywhere() {
+        let mut cands = self.cond_candidates(ci, ri, &self.model.rule(ci, ri).cond);
+        if let Some(fi) = self.model.rule(ci, ri).stet_ref {
+            if !self.model.rule(ci, ri).cond.everywhere() {
                 cands.extend(self.atom_candidates(ci, ri, fi)); // held inputs (4b.2c)
             }
         }
@@ -2277,7 +2332,7 @@ impl<K: Key> Engine<K> {
         if self.allocate_refs(ci, ri).is_some() {
             // allocate (docs/allocations.md): the existing fixed-type cells rounded group by group;
             // a float cell is evaluated on its own, as any rule's.
-            let rule = &this.model.cubes[ci].rules[ri];
+            let rule = &this.model.rule(ci, ri);
             let (members, floats): (Vec<K>, Vec<K>) = cands.par_iter().copied().filter(|&k| {
                 if budget.over() {
                     return false; // the engine being built is dropped (load_inner)
@@ -2313,11 +2368,11 @@ impl<K: Key> Engine<K> {
                 if this.model.winning(ci, &c[..n], true) != Some(ri) {
                     return None;
                 }
-                if this.model.cubes[ci].rules[ri].stet_ref.is_none() && !this.cond_holds(ov, ci, ri, &this.model.cubes[ci].rules[ri].cond, &c[..n]) {
+                if this.model.rule(ci, ri).stet_ref.is_none() && !this.cond_holds(ov, ci, ri, &this.model.rule(ci, ri).cond, &c[..n]) {
                     return None;
                 }
                 let v = this.leaf_rule_value(ov, ci, ri, &c[..n]).unwrap_or_else(|_| {
-                    panic!("rule {} gives {} a value too large to store (more than 18 digits)", this.model.cubes[ci].rules[ri].name, this.model.names(ci, &c[..n]))
+                    panic!("rule {} gives {} a value too large to store (more than 18 digits)", this.model.rule(ci, ri).name, this.model.names(ci, &c[..n]))
                 });
                 v.map(|v| (k, v))
             })
@@ -2408,7 +2463,7 @@ impl<K: Key> Engine<K> {
     }
 
     fn eval_rule_q(&self, ov: Option<&Overlay<K>>, ci: usize, ri: usize, coord: &[u32], is_leaf: bool) -> Option<Q> {
-        let rule = &self.model.cubes[ci].rules[ri];
+        let rule = &self.model.rule(ci, ri);
         let t = self.model.cell_type(ci, coord);
         // The reference evaluates every rule in 50-digit decimal, rounding at each step. That
         // agrees with the exact result after rounding to the cell's scale except when the exact
@@ -2468,7 +2523,7 @@ impl<K: Key> Engine<K> {
     /// under it, 0). None where the reference reaches no cell.
     fn leaves(&self, ov: Option<&Overlay<K>>, ci: usize, ri: usize, f: crate::model::LeafFn, fi: usize, pos: Option<usize>, coord: &[u32])
               -> Option<(Q, usize)> {
-        let tc = self.model.cubes[ci].rules[ri].refs[fi].cube;
+        let tc = self.model.rule(ci, ri).refs[fi].cube;
         let mut t = self.ref_cell(ov, ci, ri, fi, coord)?;
         let exact = |this: &Self, g: &[u32]| -> Q {
             if this.model.is_leaf_coord(tc, g) {
@@ -2557,7 +2612,7 @@ impl<K: Key> Engine<K> {
 
     /// Is the expression non-zero at the cell, decided as the rule's evaluation decides it.
     fn truth(&self, ov: Option<&Overlay<K>>, ci: usize, ri: usize, e: &Expr, coord: &[u32], is_leaf: bool) -> bool {
-        if !self.model.cubes[ci].rules[ri].dec_only {
+        if !self.model.rule(ci, ri).dec_only {
             if let Some(q) = self.eval(ov, ci, ri, e, coord, is_leaf) {
                 return !q.is_zero();
             }
@@ -2568,7 +2623,7 @@ impl<K: Key> Engine<K> {
     /// Does the rule stet at the cell (rules.py `stets`, 4b.2c): do the conditions it takes
     /// lead to stet? Only the conditions on the way are evaluated.
     pub fn stets(&self, ov: Option<&Overlay<K>>, ci: usize, ri: usize, coord: &[u32], is_leaf: bool) -> bool {
-        let rule = &self.model.cubes[ci].rules[ri];
+        let rule = &self.model.rule(ci, ri);
         if rule.stet_ref.is_none() {
             return false;
         }
@@ -2599,7 +2654,7 @@ impl<K: Key> Engine<K> {
     /// allocate (docs/allocations.md): the pool, driver and driver total reference indexes of a
     /// rule whose whole expression is allocate(...).
     pub fn allocate_refs(&self, ci: usize, ri: usize) -> Option<(usize, usize, usize)> {
-        match &self.model.cubes[ci].rules[ri].expr {
+        match &self.model.rule(ci, ri).expr {
             Expr::Call(Func::Allocate, a) => match (&a[0], &a[1], &a[2]) {
                 (Expr::Ref(p), Expr::Ref(d), Expr::Ref(t)) => Some((*p, *d, *t)),
                 _ => None,
@@ -2610,7 +2665,7 @@ impl<K: Key> Engine<K> {
 
     /// allocate's exact share at one cell (pool x driver / total), before its group's rounding.
     pub fn allocate_share(&self, ov: Option<&Overlay<K>>, ci: usize, ri: usize, coord: &[u32]) -> Option<Q> {
-        self.eval(ov, ci, ri, &self.model.cubes[ci].rules[ri].expr, coord, true)
+        self.eval(ov, ci, ri, &self.model.rule(ci, ri).expr, coord, true)
     }
 
     /// Whether a part's driver cell counts in its driver total (functions.py driver_under): the
@@ -2632,7 +2687,7 @@ impl<K: Key> Engine<K> {
     fn allocate_values(&self, ov: Option<&Overlay<K>>, ci: usize, ri: usize, members: &[K]) -> Result<Vec<(K, Option<i64>)>, K> {
         let (pf, df, tf) = self.allocate_refs(ci, ri).expect("an allocate rule");
         let n = self.model.ndims(ci);
-        let refs = &self.model.cubes[ci].rules[ri].refs;
+        let refs = &self.model.rule(ci, ri).refs;
         type GroupKey = (Vec<u32>, Vec<u32>, u32, Vec<u32>);
         let mut groups: BTreeMap<GroupKey, Vec<(Vec<u32>, K)>> = BTreeMap::new();
         for &k in members {
@@ -2701,7 +2756,7 @@ impl<K: Key> Engine<K> {
     }
 
     fn leaf_rule_value(&self, ov: Option<&Overlay<K>>, ci: usize, ri: usize, coord: &[u32]) -> Result<Option<i64>, TooLarge> {
-        let rule = &self.model.cubes[ci].rules[ri];
+        let rule = &self.model.rule(ci, ri);
         if self.stets(ov, ci, ri, coord, true) {
             let v = self.held_raw(ov, ci, coord);
             return Ok(if v != 0 || self.cond_holds(ov, ci, ri, &rule.cond, coord) { Some(v) } else { None });
@@ -2793,7 +2848,7 @@ impl<K: Key> Engine<K> {
         let guard = self.overlay_of(sandbox);
         let ov = guard.as_deref();
         let is_leaf = self.model.is_leaf_coord(ci, coord);
-        let rule = &self.model.cubes[ci].rules[ri];
+        let rule = &self.model.rule(ci, ri);
         // A lookup naming no element (4b.3a): its cell with NO_ELEMENT there (lookup_shown says what it read).
         let target = |fi: usize| {
             let rf = &rule.refs[fi];
@@ -2830,24 +2885,24 @@ impl<K: Key> Engine<K> {
                 Expr::Lookup(x, _) => walk(this, ov, ci, ri, x, coord, is_leaf, target),
                 Expr::Date(i, _) => walk(this, ov, ci, ri, &Expr::Ref(*i), coord, is_leaf, target).or_else(|| {
                     // text that is not a date (4b.3)
-                    let rf = &this.model.cubes[ci].rules[ri].refs[*i];
+                    let rf = &this.model.rule(ci, ri).refs[*i];
                     let cell = this.ref_cell(ov, ci, ri, *i, coord)?;
                     let text = this.text_at(ov, rf.cube, &cell)?;
                     crate::dates::serial(&crate::text::get(text)).is_none().then(|| ("not a date", Some(target(*i))))
                 }),
                 Expr::TextIs(i, ..) => walk(this, ov, ci, ri, &Expr::Ref(*i), coord, is_leaf, target),
-                Expr::Ref(fi) if !this.model.cubes[ci].rules[ri].refs[*fi].lookups.is_empty() && {
-                    let rf = &this.model.cubes[ci].rules[ri].refs[*fi];
+                Expr::Ref(fi) if !this.model.rule(ci, ri).refs[*fi].lookups.is_empty() && {
+                    let rf = &this.model.rule(ci, ri).refs[*fi];
                     rf.lookups.iter().any(|l| matches!(l.1, Expr::Ref(_)) && walk(this, ov, ci, ri, &l.1, coord, is_leaf, target).is_some())
                         || this.ref_cell(ov, ci, ri, *fi, coord).is_none()
                 } => {
-                    let rf = &this.model.cubes[ci].rules[ri].refs[*fi];
+                    let rf = &this.model.rule(ci, ri).refs[*fi];
                     if let Some(found) = rf.lookups.iter().filter(|l| matches!(l.1, Expr::Ref(_))).find_map(|l| walk(this, ov, ci, ri, &l.1, coord, is_leaf, target)) {
                         return Some(found);
                     }
                     Some(("lookup names no element", Some(target(*fi))))
                 }
-                Expr::Ref(fi) if !this.model.cubes[ci].rules[ri].refs[*fi].same_cube && this.model.cubes[ci].rules[ri].refs[*fi].held == 0 => {
+                Expr::Ref(fi) if !this.model.rule(ci, ri).refs[*fi].same_cube && this.model.rule(ci, ri).refs[*fi].held == 0 => {
                     let v = this.read_ref(ov, ci, ri, *fi, coord, is_leaf);
                     if v.map_or(true, |q| q.is_zero()) {
                         Some(("empty lookup", Some(target(*fi))))
@@ -2867,7 +2922,7 @@ impl<K: Key> Engine<K> {
     pub fn lookup_shown(&self, sandbox: Option<u32>, ci: usize, ri: usize, fi: usize, coord: &[u32]) -> Vec<(usize, Result<u32, String>)> {
         let guard = self.overlay_of(sandbox);
         let ov = guard.as_deref();
-        let rf = &self.model.cubes[ci].rules[ri].refs[fi];
+        let rf = &self.model.rule(ci, ri).refs[fi];
         rf.lookups.iter().map(|(p, node)| {
             let d = self.model.cubes[rf.cube].dims[*p];
             if let Some(e) = self.lookup_eid(ov, ci, ri, node, d, coord) {
@@ -2875,7 +2930,7 @@ impl<K: Key> Engine<K> {
             }
             let why = match node {
                 Expr::Ref(i) => {
-                    let inner = &self.model.cubes[ci].rules[ri].refs[*i];
+                    let inner = &self.model.rule(ci, ri).refs[*i];
                     match self.ref_cell(ov, ci, ri, *i, coord) {
                         Some(cell) if self.model.cell_type(inner.cube, &cell).text => match self.text_at(ov, inner.cube, &cell) {
                             Some(id) => format!("no element: \"{}\"", crate::text::get(id)),
@@ -2997,7 +3052,7 @@ impl<K: Key> Engine<K> {
         match node {
             Expr::Parent(p, up, _) => up.get(coord[*p] as usize).copied().filter(|&e| e != NO_ELEMENT),
             Expr::Ref(i) => {
-                let rf = &self.model.cubes[ci].rules[ri].refs[*i];
+                let rf = &self.model.rule(ci, ri).refs[*i];
                 let cell = self.ref_cell(ov, ci, ri, *i, coord)?;
                 if self.model.cell_type(rf.cube, &cell).text {
                     let id = self.text_at(ov, rf.cube, &cell)?;
@@ -3015,7 +3070,7 @@ impl<K: Key> Engine<K> {
 
     /// The cell reference fi reads from a rule cell; None where a lookup names no element.
     pub fn ref_cell(&self, ov: Option<&Overlay<K>>, ci: usize, ri: usize, fi: usize, coord: &[u32]) -> Option<Vec<u32>> {
-        let rf = &self.model.cubes[ci].rules[ri].refs[fi];
+        let rf = &self.model.rule(ci, ri).refs[fi];
         let mut t = rf.cell(self.model.ndims(rf.cube), coord);
         for (p, node) in &rf.lookups {
             t[*p] = self.lookup_eid(ov, ci, ri, node, self.model.cubes[rf.cube].dims[*p], coord)?;
@@ -3026,7 +3081,7 @@ impl<K: Key> Engine<K> {
     /// A text read as a date's day number (4b.3, rules.py date_value): None where the text is
     /// empty or not a date.
     fn date_of(&self, ov: Option<&Overlay<K>>, ci: usize, ri: usize, fi: usize, coord: &[u32]) -> Option<i64> {
-        let rf = &self.model.cubes[ci].rules[ri].refs[fi];
+        let rf = &self.model.rule(ci, ri).refs[fi];
         let cell = self.ref_cell(ov, ci, ri, fi, coord)?;
         crate::dates::serial(&crate::text::get(self.text_at(ov, rf.cube, &cell)?))
     }
@@ -3034,7 +3089,7 @@ impl<K: Key> Engine<K> {
     /// The value of a text comparison (rules.py text_matches): 1 where the text read equals the
     /// name, else 0; negated for <>.
     fn text_is(&self, ov: Option<&Overlay<K>>, ci: usize, ri: usize, fi: usize, name: &str, negate: bool, coord: &[u32]) -> i64 {
-        let rf = &self.model.cubes[ci].rules[ri].refs[fi];
+        let rf = &self.model.rule(ci, ri).refs[fi];
         let same = self.ref_cell(ov, ci, ri, fi, coord)
             .and_then(|cell| self.text_at(ov, rf.cube, &cell))
             .is_some_and(|id| crate::meta::normalise(&crate::text::get(id)) == crate::meta::normalise(name));
@@ -3115,7 +3170,7 @@ impl<K: Key> Engine<K> {
     }
 
     fn read_ref(&self, ov: Option<&Overlay<K>>, ci: usize, ri: usize, fi: usize, coord: &[u32], is_leaf: bool) -> Option<Q> {
-        let rf = &self.model.cubes[ci].rules[ri].refs[fi];
+        let rf = &self.model.rule(ci, ri).refs[fi];
         let tc = rf.cube;
         let n = self.model.ndims(tc);
         if !rf.lookups.is_empty() || rf.text {
@@ -3336,8 +3391,11 @@ impl<K: Key> Engine<K> {
         // elsewhere it needs the leaves under g, which g's own subtree gives (Dim::weights_under),
         // not a table as long as the dimension (a grid of totals built one per cell).
         let store = &self.cubes[cube].leaf;
+        let no_cached = std::env::var("NIISA_NO_CACHED_ESTIMATE").is_ok_and(|v| v == "1");
+        let cached: Vec<Option<std::sync::Arc<LeafWeights>>> =
+            (0..g.len()).map(|p| if no_cached { None } else { self.model.dim(cube, p).cached_leaf_weights(g[p]) }).collect();
         let sparse: Vec<Option<(Vec<u32>, bool)>> = (0..g.len()).map(|p| {
-            if store.chunk_pos.contains(&p) {
+            if store.chunk_pos.contains(&p) || cached[p].is_some() {
                 return None;
             }
             let dim = self.model.dim(cube, p);
@@ -3347,7 +3405,7 @@ impl<K: Key> Engine<K> {
             Some((leaves.into_iter().map(|(x, _)| x).collect(), all_ones))
         }).collect();
         let full: Vec<Option<std::sync::Arc<LeafWeights>>> =
-            (0..g.len()).map(|p| sparse[p].is_none().then(|| self.model.dim(cube, p).leaf_weights(g[p]))).collect();
+            (0..g.len()).map(|p| sparse[p].is_none().then(|| cached[p].clone().unwrap_or_else(|| self.model.dim(cube, p).leaf_weights(g[p])))).collect();
         let dw: Vec<DimWeights> = (0..g.len()).map(|p| {
             let leaves = self.model.dim(cube, p).leaves.len();
             match (&sparse[p], &full[p]) {
@@ -4030,9 +4088,26 @@ impl<K: Key> Engine<K> {
     /// write_batch_dec's checks and conversion: each value as the stored integer of the cell
     /// that holds the input, exactly as parse_writes gives it for the value's text.
     fn parse_decs(&self, writes: Vec<(usize, Vec<u32>, Option<crate::dec::Dec>)>) -> Result<Vec<(usize, Vec<u32>, i64)>, String> {
-        use num_traits::ToPrimitive;
+        if writes.len() >= par_store_min() && !serial_store() {
+            // Dec 26 (0.2 item 2): a big batch is checked on every core; the first refused cell in
+            // the batch's order is the error, as one at a time.
+            let parsed: Vec<Result<(usize, Vec<u32>, i64), String>> = writes.into_par_iter().map(|(ci, coord, d)| self.parse_dec(ci, coord, d)).collect();
+            if let Some(i) = parsed.iter().position(|r| r.is_err()) {
+                return Err(parsed.into_iter().nth(i).unwrap().unwrap_err());
+            }
+            return Ok(parsed.into_par_iter().map(|r| r.unwrap()).collect());
+        }
         let mut parsed = Vec::with_capacity(writes.len());
         for (ci, coord, d) in writes {
+            parsed.push(self.parse_dec(ci, coord, d)?);
+        }
+        Ok(parsed)
+    }
+
+    /// One write of parse_decs.
+    fn parse_dec(&self, ci: usize, coord: Vec<u32>, d: Option<crate::dec::Dec>) -> Result<(usize, Vec<u32>, i64), String> {
+        use num_traits::ToPrimitive;
+        {
             let (hc, t) = self.input_cell(ci, &coord)?;
             if t.float {
                 return Err("float inputs are not supported by the spike".into());
@@ -4053,9 +4128,8 @@ impl<K: Key> Engine<K> {
                     }
                 }
             };
-            parsed.push((hc, coord, v));
+            Ok((hc, coord, v))
         }
-        Ok(parsed)
     }
 
     /// The cell an input to (ci, coord) is held in, and its type; refused off a leaf or under a
@@ -4065,8 +4139,8 @@ impl<K: Key> Engine<K> {
             return Err(format!("{} is not a leaf cell", self.model.names(ci, coord)));
         }
         let hc = match self.model.winning(ci, coord, true) {
-            Some(ri) if self.model.cubes[ci].rules[ri].stet_ref.is_some() => self.model.cubes[ci].held.expect("a companion"),
-            Some(ri) => return Err(format!("{} is calculated by rule {}", self.model.names(ci, coord), self.model.cubes[ci].rules[ri].name)),
+            Some(ri) if self.model.rule(ci, ri).stet_ref.is_some() => self.model.cubes[ci].held.expect("a companion"),
+            Some(ri) => return Err(format!("{} is calculated by rule {}", self.model.names(ci, coord), self.model.rule(ci, ri).name)),
             None => ci,
         };
         Ok((hc, self.model.cell_type(hc, coord)))
@@ -4091,7 +4165,29 @@ impl<K: Key> Engine<K> {
             // state as cell by cell.
             let bulk = applied.len() >= bulk_store_min() && !no_bulk_store(); // the same switches as a sandbox's bulk store
             let mut recs: Vec<(K, Option<i64>)> = Vec::new();
-            for (k, old, new) in applied {
+            // Dec 26: with no sandbox open (nothing to pin, no shared steps), a big batch's old
+            // values, differences and changed cells are taken on every core, in the batch's order.
+            let par = bulk && self.overlays.is_empty() && self.steps.is_empty() && !serial_store();
+            if par {
+                recs = applied.par_iter().filter(|a| a.1 != a.2).map(|&(k, old, _)| (k, old)).collect();
+                if let Some(o) = olds.as_mut() {
+                    o.par_extend(applied.par_iter().filter(|a| a.1 != a.2).map(|&(k, old, _)| (ci, k, old)));
+                }
+                let (d, c): (Vec<_>, Vec<_>) = applied
+                    .par_iter()
+                    .filter_map(|&(k, old, new)| {
+                        let delta = new.unwrap_or(0) - old.unwrap_or(0);
+                        (delta != 0).then(|| {
+                            let mut c = [0u32; MAXD];
+                            k.unpack(packer, &mut c[..n]);
+                            ((c, delta, leaf.chunk_id(k)), (ci, k))
+                        })
+                    })
+                    .unzip();
+                deltas = d;
+                changed.extend(c);
+            }
+            for (k, old, new) in applied.into_iter().filter(|_| !par) {
                 if old != new {
                     if bulk {
                         recs.push((k, old));
@@ -4174,9 +4270,28 @@ impl<K: Key> Engine<K> {
         let start = Instant::now();
         // Per cube, in one batch (apply_base): the last write to a cell wins, as one at a time.
         let mut by_cube: BTreeMap<usize, Vec<(usize, K, Option<i64>)>> = BTreeMap::new();
-        for (i, (ci, coord, v)) in parsed.into_iter().enumerate() {
-            let k = K::pack(&self.cubes[ci].packer, &coord);
-            by_cube.entry(ci).or_default().push((i, k, if v == 0 { None } else { Some(v) }));
+        let par = parsed.len() >= par_store_min() && !serial_store();
+        if par {
+            // Dec 26: a big batch's keys are packed on every core, in the batch's order.
+            let cubes = &self.cubes;
+            let packed: Vec<(usize, (usize, K, Option<i64>))> = parsed
+                .into_par_iter()
+                .enumerate()
+                .map(|(i, (ci, coord, v))| (ci, (i, K::pack(&cubes[ci].packer, &coord), if v == 0 { None } else { Some(v) })))
+                .collect();
+            let first = packed[0].0;
+            if packed.iter().all(|x| x.0 == first) {
+                by_cube.insert(first, packed.into_par_iter().map(|x| x.1).collect());
+            } else {
+                for (ci, w) in packed {
+                    by_cube.entry(ci).or_default().push(w);
+                }
+            }
+        } else {
+            for (i, (ci, coord, v)) in parsed.into_iter().enumerate() {
+                let k = K::pack(&self.cubes[ci].packer, &coord);
+                by_cube.entry(ci).or_default().push((i, k, if v == 0 { None } else { Some(v) }));
+            }
         }
         let mut changed = Vec::new();
         let mut old = Vec::new();
@@ -4184,7 +4299,8 @@ impl<K: Key> Engine<K> {
         for (ci, mut writes) in by_cube {
             writes.par_sort_by_key(|w| (w.1, std::cmp::Reverse(w.0)));
             writes.dedup_by_key(|w| w.1);
-            let batch: Vec<(K, Option<i64>)> = writes.into_iter().map(|(_, k, v)| (k, v)).collect();
+            let batch: Vec<(K, Option<i64>)> =
+                if par { writes.into_par_iter().map(|(_, k, v)| (k, v)).collect() } else { writes.into_iter().map(|(_, k, v)| (k, v)).collect() };
             let (_, store_us, views_us) = self.apply_base(ci, batch, &mut changed, Some(&mut old));
             stats.store_us += store_us;
             stats.views_us += views_us;
@@ -4266,8 +4382,8 @@ impl<K: Key> Engine<K> {
             }
             // An input under a rule that stets is held in the cube's companion (4b.2c).
             let ci = match self.model.winning(ci, coord, true) {
-                Some(ri) if self.model.cubes[ci].rules[ri].stet_ref.is_some() => self.model.cubes[ci].held.expect("a companion"),
-                Some(ri) => return Err(format!("{} is calculated by rule {}", self.model.names(ci, coord), self.model.cubes[ci].rules[ri].name)),
+                Some(ri) if self.model.rule(ci, ri).stet_ref.is_some() => self.model.cubes[ci].held.expect("a companion"),
+                Some(ri) => return Err(format!("{} is calculated by rule {}", self.model.names(ci, coord), self.model.rule(ci, ri).name)),
                 None => ci,
             };
             let t = self.model.cell_type(ci, coord);
@@ -4310,7 +4426,7 @@ impl<K: Key> Engine<K> {
                 return Err(TooLarge); // the caller puts the write back (`refused`)
             }
             let Some((_, (ci, ri, cells))) = dirty.pop_first() else { break };
-            if test_skip_rule().is_some_and(|r| r == self.model.cubes[ci].rules[ri].name) {
+            if test_skip_rule().is_some_and(|r| r == self.model.rule(ci, ri).name) {
                 continue; // tests: a planted bug, the rule's cells left stale (tests/test_plain_check.py)
             }
             let cells: Vec<K> = cells.into_iter().collect();
@@ -4360,7 +4476,7 @@ impl<K: Key> Engine<K> {
                 return Err(None);
             }
             let Some((_, (ci, ri, cells))) = dirty.pop_first() else { break };
-            if test_skip_rule().is_some_and(|r| r == self.model.cubes[ci].rules[ri].name) {
+            if test_skip_rule().is_some_and(|r| r == self.model.rule(ci, ri).name) {
                 continue; // tests: a planted bug, the rule's cells left stale (tests/test_plain_check.py)
             }
             let cells: Vec<K> = cells.into_iter().collect();
@@ -4495,7 +4611,7 @@ impl<K: Key> Engine<K> {
         } else if self.allocate_refs(ci, ri).is_some() {
             // allocate (docs/allocations.md): the batch holds whole groups (a change that can move
             // a group's rounding changes its pool or total, whose readers are all scheduled).
-            let rule = &self.model.cubes[ci].rules[ri];
+            let rule = &self.model.rule(ci, ri);
             let live: Vec<(K, bool, bool)> = cells.par_iter().map(|&k| {
                 let mut c = [0u32; MAXD];
                 k.unpack(&self.cubes[ci].packer, &mut c[..n]);
@@ -4543,7 +4659,7 @@ impl<K: Key> Engine<K> {
                 .min()
                 .unwrap();
             let mut reads: Vec<(usize, Vec<u32>, Option<Q>)> = Vec::new();
-            for (fi, rf) in self.model.cubes[ci].rules[ri].refs.iter().enumerate() {
+            for (fi, rf) in self.model.rule(ci, ri).refs.iter().enumerate() {
                 let Some(cell) = self.ref_cell(ov, ci, ri, fi, &coord) else { continue };
                 if self.model.cell_type(rf.cube, &cell).text {
                     continue;
@@ -4560,119 +4676,156 @@ impl<K: Key> Engine<K> {
 
     /// Find rule cells that read the changed cells. Returns the number of batched scans run.
     /// `only`: the rule whose cells to find (all rules reading the changed cells when None).
+    /// `schedule`'s work for one changed cell: each rule cell it reaches, through `push` (rule
+    /// cube, rule, cell, rank), or the scan that will find them, in `scans`.
+    fn schedule_one(&self, ov: Option<&Overlay<K>>, cc: usize, k: K, n_changed: usize, only: Option<(usize, usize)>,
+                    push: &mut dyn FnMut(usize, usize, K, usize), scans: &mut Scans<K>) {
+        let mut c = [0u32; MAXD];
+        let nc = self.model.ndims(cc);
+        k.unpack(&self.cubes[cc].packer, &mut c[..nc]);
+        for &(rc, ri, fi, is_driver) in &self.refs_into[cc] {
+            if only.is_some_and(|o| o != (rc, ri)) {
+                continue;
+            }
+            let rule = &self.model.cubes[rc].rules[ri];
+            if !rule.materialise {
+                continue;
+            }
+            let rf = &rule.refs[fi];
+            if !rf.overrides.iter().all(|&(p, e)| self.model.dim(cc, p).is_under(c[p], e)) {
+                continue;
+            }
+            let nr = self.model.ndims(rc);
+            let mut base = [0u32; MAXD];
+            let mut fixed = [false; MAXD];
+            let mut fan: Vec<(usize, &[u32])> = Vec::new();
+            // A prev() or next() read along pos (4b.4) reaches the changed cell only from the
+            // cells whose shifted element is its element: one step along, not the whole fan
+            // (5a: a roll's settle recalculated every period on every step).
+            let mut shifted: Vec<(usize, Vec<u32>)> = Vec::new();
+            for (lp, l) in &rf.lookups {
+                if let (true, Expr::Parent(q, up, Some(_))) = (rf.same_cube, l) {
+                    if q == lp {
+                        let at: Vec<u32> = rule.fan[*lp].iter().copied().filter(|&t| up.get(t as usize) == Some(&c[*lp])).collect();
+                        shifted.push((*lp, at));
+                    }
+                }
+            }
+            if shifted.iter().any(|(_, at)| at.is_empty()) {
+                continue;
+            }
+            let mut fan_free = 0;
+            for pos in 0..nr {
+                if let Some((_, at)) = shifted.iter().find(|s| s.0 == pos) {
+                    if let [e] = at[..] {
+                        base[pos] = e;
+                        fixed[pos] = true;
+                    } else {
+                        fan.push((pos, at.as_slice()));
+                    }
+                    continue;
+                }
+                let value = if rf.same_cube {
+                    if rf.overrides.iter().any(|o| o.0 == pos) || rf.lookups.iter().any(|l| l.0 == pos) { None } else { Some(c[pos]) }
+                } else {
+                    rf.shared.iter().find(|s| s.1 == pos).map(|s| c[s.0])
+                };
+                match value {
+                    Some(e) => {
+                        base[pos] = e;
+                        fixed[pos] = true;
+                    }
+                    None => {
+                        fan.push((pos, rule.fan[pos].as_slice()));
+                        fan_free += 1;
+                    }
+                }
+            }
+            if (0..nr).any(|p| fixed[p] && rule.target[p].as_ref().map_or(false, |b| !b[base[p] as usize])) {
+                continue;
+            }
+            // An attribute cube's cell at a total element feeds no leaf rule cell (4b.0).
+            if !rf.same_cube && (0..nr).any(|p| fixed[p] && !self.model.dim(rc, p).is_leaf[base[p] as usize]) {
+                continue;
+            }
+            let size = fan.iter().fold(1usize, |a, (_, v)| a.saturating_mul(v.len()));
+            let cs = &self.cubes[rc];
+            // An atom the compiler did not choose as a driver (it is in an AND with a cheaper
+            // part) can fan out past max_rule_fan_cells: a change there rechecks the cells that
+            // exist and finds new ones from the rest of its AND, never its whole fan.
+            let small = size <= ENUM_LIMIT_OVERRIDE.load(Ordering::Relaxed);
+            let discover = is_driver && !small && !rule.chosen[fi] && rule.cond.bounded_without(fi);
+            // A reference that only rechecks existing cells looks each one up; for many changes
+            // one scan of the cube costs less (5a: a roll settling changes 135k cells, each
+            // reaching 2,000 customers' cells). A shift naming several elements is enumerated.
+            let scan_instead = !is_driver && n_changed.saturating_mul(size) > cs.leaf.len() && fan.len() == fan_free;
+            if ((is_driver && !discover) || small) && !scan_instead {
+                for_each_combo(&fan, &mut base[..nr], &mut |t| {
+                    let tk = K::pack(&cs.packer, t);
+                    // A cell that only holds an input under a rule that stets (4b.2c) is not
+                    // stored until the rule stets there: it is rechecked too.
+                    if !is_driver && self.leaf_get(ov, rc, tk).is_none() && !(rule.stet_ref.is_some() && self.held_raw(ov, rc, t) != 0) {
+                        return;
+                    }
+                    if self.model.winning(rc, t, true) == Some(ri) {
+                        push(rc, ri, tk, rule.rank);
+                    }
+                });
+            } else {
+                let mut mask_coord = [0u32; MAXD];
+                for p in 0..nr {
+                    if fixed[p] {
+                        mask_coord[p] = cs.packer.masks[p] as u32;
+                    }
+                }
+                let mask = K::pack(&cs.packer, &mask_coord[..nr]);
+                // The scan can skip chunks when every chunk dimension is fixed by the change.
+                let prune = cs.leaf.chunk_pos.iter().all(|&p| fixed[p]);
+                let entry = scans.entry((rc, ri, fi)).or_insert_with(|| (mask, prune, FxHashSet::default(), discover));
+                entry.2.insert(K::pack(&cs.packer, &base[..nr]).and(mask));
+            }
+        }
+    }
+
     fn schedule(&self, ov: Option<&Overlay<K>>, changed: &[(usize, K)], dirty: &mut BTreeMap<usize, (usize, usize, FxHashSet<K>)>,
                 only: Option<(usize, usize)>) -> usize {
         // Per (rule cube, rule, reference): the mask of the positions a change fixes, whether the
         // scan can skip chunks, the masked keys wanted, and whether to discover new cells too.
-        let mut scans: FxHashMap<(usize, usize, usize), (K, bool, FxHashSet<K>, bool)> = FxHashMap::default();
+        let mut scans: Scans<K> = FxHashMap::default();
         let add = |dirty: &mut BTreeMap<usize, (usize, usize, FxHashSet<K>)>, rc: usize, ri: usize, k: K, rank: usize| {
             dirty.entry(rank).or_insert_with(|| (rc, ri, FxHashSet::default())).2.insert(k);
         };
-        for &(cc, k) in changed {
-            let mut c = [0u32; MAXD];
-            let nc = self.model.ndims(cc);
-            k.unpack(&self.cubes[cc].packer, &mut c[..nc]);
-            for &(rc, ri, fi, is_driver) in &self.refs_into[cc] {
-                if only.is_some_and(|o| o != (rc, ri)) {
-                    continue;
-                }
-                let rule = &self.model.cubes[rc].rules[ri];
-                if !rule.materialise {
-                    continue;
-                }
-                let rf = &rule.refs[fi];
-                if !rf.overrides.iter().all(|&(p, e)| self.model.dim(cc, p).is_under(c[p], e)) {
-                    continue;
-                }
-                let nr = self.model.ndims(rc);
-                let mut base = [0u32; MAXD];
-                let mut fixed = [false; MAXD];
-                let mut fan: Vec<(usize, &[u32])> = Vec::new();
-                // A prev() or next() read along pos (4b.4) reaches the changed cell only from the
-                // cells whose shifted element is its element: one step along, not the whole fan
-                // (5a: a roll's settle recalculated every period on every step).
-                let mut shifted: Vec<(usize, Vec<u32>)> = Vec::new();
-                for (lp, l) in &rf.lookups {
-                    if let (true, Expr::Parent(q, up, Some(_))) = (rf.same_cube, l) {
-                        if q == lp {
-                            let at: Vec<u32> = rule.fan[*lp].iter().copied().filter(|&t| up.get(t as usize) == Some(&c[*lp])).collect();
-                            shifted.push((*lp, at));
-                        }
+        if changed.len() >= par_schedule_min() && !serial_schedule() {
+            // Dec 26 (0.2 item 2): many changed cells are scheduled on every core, in parts of the
+            // batch's order. The rule cells they reach are sorted and each added once (a set's
+            // order is no order), and each part's scans join in part order, so the scan of a
+            // reference keeps the mask of the first change that wanted it, as one at a time.
+            let n_changed = changed.len();
+            let parts: Vec<(Vec<(usize, K, usize, usize)>, Scans<K>)> = changed
+                .par_chunks(SCHEDULE_PART)
+                .map(|part| {
+                    let (mut adds, mut sc) = (Vec::new(), FxHashMap::default());
+                    for &(cc, k) in part {
+                        self.schedule_one(ov, cc, k, n_changed, only, &mut |rc, ri, tk, rank| adds.push((rank, tk, rc, ri)), &mut sc);
                     }
+                    (adds, sc)
+                })
+                .collect();
+            let mut adds: Vec<(usize, K, usize, usize)> = Vec::with_capacity(parts.iter().map(|p| p.0.len()).sum());
+            for (part, sc) in parts {
+                adds.extend(part);
+                for (key, (mask, prune, wanted, discover)) in sc {
+                    scans.entry(key).or_insert_with(|| (mask, prune, FxHashSet::default(), discover)).2.extend(wanted);
                 }
-                if shifted.iter().any(|(_, at)| at.is_empty()) {
-                    continue;
-                }
-                let mut fan_free = 0;
-                for pos in 0..nr {
-                    if let Some((_, at)) = shifted.iter().find(|s| s.0 == pos) {
-                        if let [e] = at[..] {
-                            base[pos] = e;
-                            fixed[pos] = true;
-                        } else {
-                            fan.push((pos, at.as_slice()));
-                        }
-                        continue;
-                    }
-                    let value = if rf.same_cube {
-                        if rf.overrides.iter().any(|o| o.0 == pos) || rf.lookups.iter().any(|l| l.0 == pos) { None } else { Some(c[pos]) }
-                    } else {
-                        rf.shared.iter().find(|s| s.1 == pos).map(|s| c[s.0])
-                    };
-                    match value {
-                        Some(e) => {
-                            base[pos] = e;
-                            fixed[pos] = true;
-                        }
-                        None => {
-                            fan.push((pos, rule.fan[pos].as_slice()));
-                            fan_free += 1;
-                        }
-                    }
-                }
-                if (0..nr).any(|p| fixed[p] && rule.target[p].as_ref().map_or(false, |b| !b[base[p] as usize])) {
-                    continue;
-                }
-                // An attribute cube's cell at a total element feeds no leaf rule cell (4b.0).
-                if !rf.same_cube && (0..nr).any(|p| fixed[p] && !self.model.dim(rc, p).is_leaf[base[p] as usize]) {
-                    continue;
-                }
-                let size = fan.iter().fold(1usize, |a, (_, v)| a.saturating_mul(v.len()));
-                let cs = &self.cubes[rc];
-                // An atom the compiler did not choose as a driver (it is in an AND with a cheaper
-                // part) can fan out past max_rule_fan_cells: a change there rechecks the cells that
-                // exist and finds new ones from the rest of its AND, never its whole fan.
-                let small = size <= ENUM_LIMIT_OVERRIDE.load(Ordering::Relaxed);
-                let discover = is_driver && !small && !rule.chosen[fi] && rule.cond.bounded_without(fi);
-                // A reference that only rechecks existing cells looks each one up; for many changes
-                // one scan of the cube costs less (5a: a roll settling changes 135k cells, each
-                // reaching 2,000 customers' cells). A shift naming several elements is enumerated.
-                let scan_instead = !is_driver && changed.len().saturating_mul(size) > cs.leaf.len() && fan.len() == fan_free;
-                if ((is_driver && !discover) || small) && !scan_instead {
-                    for_each_combo(&fan, &mut base[..nr], &mut |t| {
-                        let tk = K::pack(&cs.packer, t);
-                        // A cell that only holds an input under a rule that stets (4b.2c) is not
-                        // stored until the rule stets there: it is rechecked too.
-                        if !is_driver && self.leaf_get(ov, rc, tk).is_none() && !(rule.stet_ref.is_some() && self.held_raw(ov, rc, t) != 0) {
-                            return;
-                        }
-                        if self.model.winning(rc, t, true) == Some(ri) {
-                            add(dirty, rc, ri, tk, rule.rank);
-                        }
-                    });
-                } else {
-                    let mut mask_coord = [0u32; MAXD];
-                    for p in 0..nr {
-                        if fixed[p] {
-                            mask_coord[p] = cs.packer.masks[p] as u32;
-                        }
-                    }
-                    let mask = K::pack(&cs.packer, &mask_coord[..nr]);
-                    // The scan can skip chunks when every chunk dimension is fixed by the change.
-                    let prune = cs.leaf.chunk_pos.iter().all(|&p| fixed[p]);
-                    let entry = scans.entry((rc, ri, fi)).or_insert_with(|| (mask, prune, FxHashSet::default(), discover));
-                    entry.2.insert(K::pack(&cs.packer, &base[..nr]).and(mask));
-                }
+            }
+            adds.par_sort_unstable_by_key(|a| (a.0, a.1));
+            adds.dedup_by_key(|a| (a.0, a.1));
+            for (rank, tk, rc, ri) in adds {
+                add(dirty, rc, ri, tk, rank);
+            }
+        } else {
+            for &(cc, k) in changed {
+                self.schedule_one(ov, cc, k, changed.len(), only, &mut |rc, ri, tk, rank| add(dirty, rc, ri, tk, rank), &mut scans);
             }
         }
         let count = scans.len();
@@ -5827,7 +5980,7 @@ pub fn max_rss_bytes() -> u64 {
     unsafe {
         let mut usage: libc::rusage = std::mem::zeroed();
         libc::getrusage(libc::RUSAGE_SELF, &mut usage);
-        usage.ru_maxrss as u64 // bytes on macOS
+        usage.ru_maxrss as u64 * if cfg!(target_os = "macos") { 1 } else { 1024 } // KB on Linux
     }
 }
 

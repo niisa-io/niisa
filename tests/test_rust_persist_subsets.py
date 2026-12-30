@@ -5,8 +5,9 @@ restore_structure), checkpoints fold them into state.json, and a restart restore
 their history (revert, diff_sandbox) and owner and scope.
 
 A durable Rust server and the reference run the same random calls; the Rust server is closed,
-killed, or crashed at the persistence crash points between segments. Open sandboxes do not
-survive a restart (not yet durable), so the reference discards its own at each restart. Sandbox
+killed, or crashed at the persistence crash points between segments. Open sandboxes with their
+subsets come back after a restart (durable sandboxes, steps 2 and 3; refreshed when the base's
+structure changed since they opened) and stay open on both sides. Sandbox
 numbers differ after a restart (the log reserves blocks), so Rust's are mapped to the
 reference's before comparing."""
 
@@ -116,8 +117,11 @@ class Pair:
             probe = self.rust_raw("create_sandbox", {"name": "probe"})
         probe = body_of(probe)
         rust_version = probe["context"]["base_version"]
+        self.cut = None
         if self.in_flight is not None:
             tool, py_args, handle = self.in_flight
+            if tool == "commit_sandbox" and rust_version == self.api.version:
+                self.cut = self.in_flight
             if rust_version == self.api.version + 1:
                 assert tool == "commit_sandbox", self.in_flight
                 py_handle(self.py, message(self.i, tool, py_args))
@@ -126,10 +130,38 @@ class Pair:
                 self.count("in_flight_lost")
             self.in_flight = None
         assert rust_version == self.api.version, (rust_version, self.api.version)
-        for sid in list(self.api.sandboxes):
+        # Durable sandboxes (docs/durable-sandboxes.md, steps 1 to 2): sandboxes with saved subsets
+        # come back too, on their own version. They stay open on both sides and the calls after
+        # compare them; a sandbox the restart did not bring back is discarded in the reference.
+        for h, (pid, rid) in list(self.handles.items()):
+            got = body_of(self.rust_raw("diff_sandbox", {"sandbox": rid}))
+            if "error" in got:
+                py_handle(self.py, message(self.i, "discard_sandbox", {"sandbox": pid}))
+                self.handles.pop(h)
+                continue
+            branched, was = got["context"]["branched_at_version"], self.api.sandboxes[pid].base_version
+            if branched == self.api.version != was and any(x["version"] > was for x in self.api.structure_history):
+                # step 3: the base's structure changed since it opened, so it came back refreshed onto
+                # the base as it is now; the reference refreshes it too
+                py_handle(self.py, message(self.i, "refresh_sandbox", {"sandbox": pid}))
+                self.count("refreshed_back")
+            elif branched != was and self.cut is not None and self.cut[2] == h:
+                # a commit cut short after it refreshed this sandbox and refused for a clash (8a.5c):
+                # its file kept the refresh; the reference runs the call too
+                py_handle(self.py, message(self.i, self.cut[0], self.cut[1]))
+                self.count("in_flight_refreshed")
+            assert got["context"]["branched_at_version"] == self.api.sandboxes[pid].base_version, (rid, got["context"], self.api.sandboxes[pid].base_version)
+            self.count("sandboxes_back")
+            if self.api.sandboxes[pid].structure:
+                self.count("structure_back")
+        kept = {pid for pid, _ in self.handles.values()}
+        for sid in [x for x in self.api.sandboxes if x not in kept]:
             py_handle(self.py, message(self.i, "discard_sandbox", {"sandbox": sid}))
-        self.handles.clear()
-        self.rust_raw("discard_sandbox", {"sandbox": probe["sandbox"]})
+        kept = {rid for _, rid in self.handles.values()}
+        for sb in body_of(self.rust_raw("describe_model", {})).get("open_sandboxes", []):
+            if sb["id"] not in kept:
+                self.rust_raw("discard_sandbox", {"sandbox": sb["id"]})
+        self.cut = None
         self.check_base()
 
     def check_base(self):
@@ -195,6 +227,7 @@ def test_saved_subsets_survive_restarts_and_crashes(binary, tmp_path, seed):
     # Guard against a vacuous pass: subsets were committed, and crashes cut some calls short.
     assert p.api.version >= 3 and any(h["op"] == "save_subset" for h in p.api.structure_history), p.stats
     assert p.stats.get("ended_in_a_call", 0) >= 1, p.stats
+    assert p.stats.get("structure_back", 0) >= 1, p.stats  # sandboxes with subsets came back (step 2)
 
 
 def test_resolved_definitions_survive_alias_changes(binary, tmp_path):

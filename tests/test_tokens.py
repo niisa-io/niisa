@@ -181,11 +181,12 @@ def test_the_access_tools_are_for_server_admins(binary, tmp_path):  # noqa: F811
         assert call(drone, "describe_model")[0]["error"] == "TokenInvalid"
     finally:
         s.close()
-    # no store: nothing is checked, and the tools are not offered
+    # no store: nothing is checked; only the tools that see that and turn it on are offered (Dec 29)
     bare = model_folder(binary, tmp_path / "bare")
     s = Socket(binary, bare)
     try:
-        assert "list_access" not in tools(s.session())
+        offered = tools(s.session())
+        assert {"list_access", "create_principal"} <= offered and not {"grant", "create_token", "revoke", "revoke_token"} & offered
     finally:
         s.close()
 

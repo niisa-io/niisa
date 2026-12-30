@@ -68,7 +68,7 @@ group = "structure"
 tier = "open"
 state = "built"
 reason = 3
-tools = ["add_dimension", "add_elements", "add_attribute", "add_cube", "save_rule", "set_metadata", "rename",
+tools = ["add_dimension", "add_elements", "add_attribute", "add_cube", "save_rule", "save_grant", "save_rights", "check_rights", "set_metadata", "rename",
          "move_element", "delete_element", "delete_attribute", "delete_dimension", "delete_cube",
          "apply_model_document", "undo_structure", "restructure_cube"]
 
@@ -111,6 +111,15 @@ tier = "open"
 state = "built"
 reason = 1
 tools = ["server_log", "activity"]
+
+[[feature]]
+name = "Reporting an issue: report_issue and niisa report"
+group = "server"
+tier = "open"
+state = "built"
+reason = 1
+tools = ["report_issue"]
+commands = ["report"]
 
 [[feature]]
 name = "Access administration: principals, roles, grants and tokens"
@@ -177,7 +186,7 @@ state = "built"
 reason = 1
 env = ["NIISA_MODELS", "NIISA_IMPORT_DIR", "NIISA_CALL_BUDGET_S", "NIISA_CALL_THREADS", "NIISA_MEMORY_LIMIT",
        "NIISA_SANDBOX_MAX_CELLS", "NIISA_STOP_GRACE_SECS", "NIISA_MIN_FREE_MB", "NIISA_OPENING_WAIT_SECS", "NIISA_REOPEN_INLINE_MB", "NIISA_UI_TOKEN", "NIISA_TOKEN", "NIISA_CONTROL_CONFIG",
-       "NIISA_CHECKPOINT_BYTES", "NIISA_HISTORY_DAYS", "NIISA_SOURCE_URL", "NIISA_COMMIT", "NIISA_THEME_FILE", "NIISA_NO_PROC"]
+       "NIISA_CHECKPOINT_BYTES", "NIISA_CHECKPOINT_QUIET_MS", "NIISA_HISTORY_DAYS", "NIISA_SOURCE_URL", "NIISA_COMMIT", "NIISA_THEME_FILE", "NIISA_LOCALE_FILE", "NIISA_NO_PROC"]
 note = "NIISA_HISTORY_DAYS can only shorten the 90-day window. NIISA_COMMIT is read when building (build.rs); NIISA_SOURCE_URL when building or starting."
 
 [[feature]]
@@ -195,7 +204,8 @@ kind = "diagnostic"
 env = ["NIISA_AUDIT", "NIISA_CHECK", "NIISA_CHECK_BASE_PARSE", "NIISA_CHECK_CLEARS", "NIISA_CHECK_EXPORT", "NIISA_CHECK_GRID_WEIGHTS", "NIISA_CHECK_PICK", "NIISA_CHECK_PLAN",
        "NIISA_CHECK_HOLDS", "NIISA_CHECK_RULE_SCAN", "NIISA_CHECK_FOLD", "NIISA_SORTED_BATCH",
        "NIISA_CHECK_RENAME_FILTER", "NIISA_CHECK_VIEWS", "NIISA_CHECKPOINT_VERIFY", "NIISA_LINK_VERIFY",
-       "NIISA_DERIVE_LOG", "NIISA_CHECK_LEAF_COPY", "NIISA_ADAPT_EVERY", "NIISA_PREFER_VIEWS", "NIISA_VIEW_BUDGET_PCT", "NIISA_GRID_MIN"]
+       "NIISA_DERIVE_LOG", "NIISA_CHECK_LEAF_COPY", "NIISA_CHECK_CHANGES", "NIISA_CHECK_MOVE", "NIISA_CHECK_NAMES", "NIISA_CHECK_DIM_PATCH", "NIISA_CHECK_RIGHTS", "NIISA_ADAPT_EVERY", "NIISA_PREFER_VIEWS", "NIISA_VIEW_BUDGET_PCT", "NIISA_GRID_MIN",
+       "NIISA_CHECK_PAR_PLAN", "NIISA_PAR_PLAN_MIN", "NIISA_PAR_STORE_MIN", "NIISA_PAR_SCHEDULE_MIN", "NIISA_PAR_HIST_MIN", "NIISA_BULK_APPLY_MIN", "NIISA_CHECK_STRUCTURE_CACHE"]
 
 [[internal]]
 name = "Ways back to older paths"
@@ -203,7 +213,8 @@ kind = "way-back"
 env = ["NIISA_BULK_STORE", "NIISA_NO_LINK_CARRY", "NIISA_FOLD_IN_MEMORY", "NIISA_START_INSERT", "NIISA_MERGE_COPY", "NIISA_CHECKPOINT_BEFORE_ANSWER", "NIISA_CHECKPOINT_INLINE", "NIISA_COMMIT_RECALC",
        "NIISA_CREATE_ALONE", "NIISA_NO_NEW_ONLY", "NIISA_NO_PLAN", "NIISA_NO_TOTAL_MEMO", "NIISA_NO_VIEW_REUSE",
        "NIISA_REFRESH_REPLAY", "NIISA_SANDBOX_WRITES_ALONE", "NIISA_TEXTS_AFTER", "NIISA_KEEP_FREED",
-       "NIISA_OLD_PINS", "NIISA_REBUILD", "NIISA_NO_LEAF_COPY"]
+       "NIISA_OLD_PINS", "NIISA_REBUILD", "NIISA_NO_LEAF_COPY", "NIISA_FULL_CHANGES", "NIISA_FULL_MOVE", "NIISA_FULL_NAMES", "NIISA_FULL_DIM_PATCH", "NIISA_NO_RENAME_KEEP", "NIISA_NO_FAST_DELETE", "NIISA_NO_CACHED_ESTIMATE",
+       "NIISA_SERIAL_PLAN", "NIISA_SERIAL_STORE", "NIISA_SERIAL_SCHEDULE", "NIISA_SERIAL_HIST", "NIISA_SERIAL_APPLY", "NIISA_OLD_TEXT_SEGMENTS", "NIISA_NO_STRUCTURE_CACHE", "NIISA_NO_SANDBOX_FILES"]
 
 [[internal]]
 name = "Test hooks"

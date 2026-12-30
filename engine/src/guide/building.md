@@ -23,6 +23,7 @@ Several structure calls that do not depend on each other's answers go in one `ba
 - Adding is cheap and keeps every commit: new elements, totals, attributes, cubes, rules.
 - `rename`, `move_element`, `delete_element`, `restructure_cube` and the other deletes work in a sandbox and are checked against everything that uses the object. On a large model they take longer; do them together in one sandbox.
 - `export` writes a cube, dimension, attributes or rules as CSV, in the shapes `load_data` and `load_dimension` read back.
+- A load that should run on a schedule, from a pipeline rather than an agent, calls the same tools over the REST API (`POST /v1/tools/load_data`, or the Python client's `load` and `write`), with a token of its own that may write only that model.
 
 ## Common mistakes
 

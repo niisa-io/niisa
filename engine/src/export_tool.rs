@@ -81,7 +81,21 @@ impl<K: Key> Api<K> {
                 let live = |e: &crate::meta::ElemMeta| !e.deleted;
                 let has_parent: std::collections::HashSet<u32> = d.elements.iter().filter(|e| live(e)).flat_map(|e| e.children.iter().map(|c| c.0)).collect();
                 let mut table: Vec<Vec<String>> = Vec::new();
-                for (i, el) in d.elements.iter().enumerate().filter(|(_, e)| live(e)) {
+                let weight = |w| crate::meta::weight_json(w).to_string().trim_matches('"').to_string();
+                let limited = crate::rights::limited(d);
+                if limited {
+                    // Security step 1c: readable elements, each under its nearest readable ancestors.
+                    for (i, el) in d.elements.iter().enumerate().filter(|(i, e)| live(e) && crate::rights::sees(d, *i as u32)) {
+                        let ups = crate::rights::seen_parents(d, i as u32);
+                        if ups.is_empty() {
+                            table.push(vec![el.name.clone(), String::new(), String::new(), ty(el)]);
+                        }
+                        for (p, w) in ups {
+                            table.push(vec![el.name.clone(), d.elements[p as usize].name.clone(), weight(w), ty(el)]);
+                        }
+                    }
+                }
+                for (i, el) in d.elements.iter().enumerate().filter(|(_, e)| live(e) && !limited) {
                     if !has_parent.contains(&(i as u32)) {
                         table.push(vec![el.name.clone(), String::new(), String::new(), ty(el)]);
                     }
@@ -168,6 +182,7 @@ impl<K: Key> Api<K> {
         texts.sort();
         texts.dedup();
         let n = cm.dims.len();
+        let rights = crate::rights::cube_rights(&cm.name, &cm.dims.iter().map(|&d| &meta.dimensions[d]).collect::<Vec<_>>());
         let mut k = vec![0u32; n];
         let (mut t, mut rows) = (0usize, 0usize);
         loop {
@@ -189,6 +204,10 @@ impl<K: Key> Api<K> {
             // A cell under a deleted element cannot be read or loaded back: never exported (a
             // rule filled such cells before Dec 21, and stored files may still hold them).
             if coord.iter().enumerate().any(|(p, &e)| meta.dimensions[cm.dims[p]].elements[e as usize].deleted) {
+                continue;
+            }
+            // Security step 2: a cell the caller may not read.
+            if rights.as_ref().is_some_and(|r| r.level(&coord) == 0) {
                 continue;
             }
             let Some(v) = self.value(None, c, &coord) else { continue };

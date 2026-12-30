@@ -10,14 +10,13 @@
 </head>
 <body>
 <header>
-  <button class="hbtn" id="toggle-tree" aria-label="Hide the sidebar" title="Hide the sidebar">☰</button>
+  <button class="hbtn icon" id="toggle-tree" aria-label="Hide the sidebar" title="Hide the sidebar"></button>
   <div class="brand"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" style="stroke: var(--logo)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20c0-9 6-15 16-16-1 10-7 16-16 16z"></path><path d="M4 20 14 10"></path></svg>Niisa Explorer</div>
   <button class="search" id="open-palette">Search every connected server… <span style="float: right; opacity: .7">⌘K</span></button>
   <span style="flex: 1"></span>
   <span class="live hidden" id="live" role="status" aria-live="polite"></span>
-  <button class="hbtn" id="theme" title="Colour theme (Niisa Control has it too)" aria-haspopup="menu">Theme</button>
-  <button class="hbtn" id="refresh" title="Read the models again (after data or structure changed)">Refresh</button>
-  <span class="who" tabindex="0" title="This page opened from its server's link, which carries a key: anyone with the link can use it. Accounts and sign-in come with the security work."><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path></svg>Opened by link</span>
+  <button class="hbtn icon" id="refresh" aria-label="Refresh" title="Refresh: read the models again (after data or structure changed)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"></path><path d="M20 4v7h-7"></path></svg></button>
+  <button class="hbtn icon" id="more" aria-label="Menu" aria-haspopup="menu" title="Docs, colour theme, numbers and dates, how this page was opened"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="2"></circle><circle cx="12" cy="12" r="2"></circle><circle cx="12" cy="19" r="2"></circle></svg></button>
 </header>
 <div class="banner hidden" id="banner"></div>
 <div class="body">

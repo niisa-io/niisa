@@ -37,7 +37,28 @@ STAGES = ["hierarchy", "text", "where", "data", "picklist", "sort"]
 # Keys an agent may use for a fixed list of members, refused with the picklist form to use instead.
 LIST_KEYS = ["elements", "members", "list"]
 SUBSET_KEYS = ["description"] + STAGES + ["scope", "owner"]
-SCOPES = ["shared", "private"]  # who sees a subset: everyone, or its owner (enforced from milestone 10)
+SCOPES = ["shared", "private"]  # who sees a subset: everyone, or its owner (security step 5d)
+# step 5d: a private subset saved by its owner is held under this key prefix, its owner and its name,
+# so two owners' subsets of one name are apart and no shared name is ever such a key
+PRIVATE_PREFIX = "#_private:"
+
+
+def private_key(owner: str, name: str) -> str:
+    return f"{PRIVATE_PREFIX}{owner}:{name}"
+
+
+def private_key_ok(name: str, spec: object) -> bool:
+    """Whether `name` is the key of a private subset with this definition (step 5d)."""
+    owner = spec.get("owner") if isinstance(spec, Mapping) else None
+    return (isinstance(spec, Mapping) and spec.get("scope") == "private" and isinstance(owner, str)
+            and normalise(name).startswith(normalise(private_key(owner, ""))) and len(name) > len(private_key(owner, "")))
+
+
+def subset_label(s: "Subset") -> str:
+    """The name its owner knows a subset by: a private subset's key without its prefix and owner."""
+    if s.scope == "private" and s.owner is not None and normalise(s.name).startswith(normalise(private_key(s.owner, ""))):
+        return s.name[len(private_key(s.owner, "")):]
+    return s.name
 HIERARCHY_KEYS = ["below", "above", "depth", "leaves", "totals", "level", "hierarchy"]
 TEXT_KEYS = ["regex", "on"]
 DATA_KEYS = ["cube", "cell", "top", "above", "below"]
@@ -701,7 +722,7 @@ def define_subsets(model: Model, dim: Dimension, specs: object) -> None:
         name = " ".join(str(name).split())
         if not name:
             raise ModelError(f"Dimension '{dim.name}' has a subset with an empty name.", None, "Give every subset a name.")
-        if is_system_name(name):
+        if is_system_name(name) and not private_key_ok(name, spec):
             raise ModelError(f"Subset '{name}' of '{dim.name}' starts with '{SYSTEM_PREFIX}', which is reserved for the standard subsets.",
                              list(standard_specs(dim)), f"Choose a name that does not start with '{SYSTEM_PREFIX}'; the standard subsets are generated for you.")
         if any(normalise(n) == normalise(name) for n in dim.subsets):

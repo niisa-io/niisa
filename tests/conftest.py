@@ -4,11 +4,16 @@
 from __future__ import annotations
 
 import copy
+import os
 from decimal import Decimal
 
 import pytest
 
 from niisa_ref import Evaluator, Model
+
+# Checkpoints right after the answer, as before Dec 29, so tests know when files are written; the
+# ones that test checkpoints giving way to writes set it themselves (test_checkpoints_give_way.py).
+os.environ.setdefault("NIISA_CHECKPOINT_QUIET_MS", "0")
 
 RULES = [
     "rule alloc_overhead at leaf_only: [Allocated Overhead, Reporting Amt] = "

@@ -85,8 +85,13 @@ class Durable:
         """Both servers, compared. None when the Rust server ended during the call."""
         self.i += 1
         msg = message(self.i, tool, args)
-        self.rust.proc.stdin.write(json.dumps(msg) + "\n")
-        self.rust.proc.stdin.flush()
+        try:
+            self.rust.proc.stdin.write(json.dumps(msg) + "\n")
+            self.rust.proc.stdin.flush()
+        except BrokenPipeError:
+            # A crash point in the checkpoint after the last call's answer (made after the
+            # answer, as the socket server does): this call never reached the server.
+            return None
         line = self.rust.proc.stdout.readline()
         if not line:
             return None
@@ -134,14 +139,41 @@ class Durable:
         elif in_flight is not None and committing(*in_flight):
             self.restarts["in_flight_lost"] = self.restarts.get("in_flight_lost", 0) + 1
         assert version == self.script.version, ("base version after restart", version, self.script.version)
-        # Open sandboxes do not survive a restart (not yet durable): every one the reference
-        # holds, including private ones a failed direct write left open.
+        if in_flight is not None and in_flight[0] == "commit_sandbox" and in_flight[1].get("sandbox") in self.api.sandboxes:
+            # A commit cut short after it refreshed its sandbox and refused for a clash (8a.5c): the
+            # refresh was answered to no one but the sandbox's file kept it. The reference runs it too.
+            sid = in_flight[1]["sandbox"]
+            got = self.rust_only("diff_sandbox", {"sandbox": sid})
+            if "error" not in got and got["context"]["branched_at_version"] != self.api.sandboxes[sid].base_version:
+                tool, args = in_flight
+                self.i += 1
+                self.script.observe(tool, args, body_of(py_handle(self.py, message(self.i, tool, args))))
+                self.restarts["in_flight_refreshed"] = self.restarts.get("in_flight_refreshed", 0) + 1
+        # Durable sandboxes (docs/durable-sandboxes.md): a sandbox the restarted server brought
+        # back stays open in the reference too, and the calls after compare it; one it did not
+        # (its base moved on, which step 1b restores) is discarded in the reference as well.
         for sid in list(self.api.sandboxes):
+            # (private sandboxes a failed direct write leaves open in the reference only, never
+            # opened by the script, are discarded there)
+            back = sid in self.script.open and "error" not in self.rust_only("diff_sandbox", {"sandbox": sid})
+            same_base = self.api.sandboxes[sid].base_version == version
+            # Durable sandboxes: every open one comes back, on its own base version even when the base
+            # moved on since (step 1b: the base's view at that version rebuilt from the history), unless
+            # structure changed (its own, or the base's since it opened). The reads and commits that
+            # follow are checked against the reference, which kept it all along.
+            assert back <= (sid in self.script.open), ("restored but not open", sid)
+            if same_base and sid in self.script.open:
+                assert back, ("not restored", sid, "base version", self.api.sandboxes[sid].base_version, version)
+            if back:
+                self.restarts["sandboxes_back"] = self.restarts.get("sandboxes_back", 0) + 1
+                if not same_base:
+                    self.restarts["moved_back"] = self.restarts.get("moved_back", 0) + 1
+                continue
             self.i += 1
             body = body_of(py_handle(self.py, message(self.i, "discard_sandbox", {"sandbox": sid})))
             if sid in self.script.open:
                 self.script.observe("discard_sandbox", {"sandbox": sid}, body)
-        assert not self.script.open, self.script.open
+        assert all(sid in self.api.sandboxes for sid in self.script.open), self.script.open
         # Sandbox numbers continue after the block the log reserved; follow them.
         number = int(probe["sandbox"][2:])
         assert number >= self.api._next, (probe["sandbox"], self.api._next)
@@ -217,6 +249,9 @@ def test_commits_survive_restarts_and_crashes(binary, tmp_path, seed, graph):
     # Guard against a vacuous pass: commits happened and crashes cut some of them.
     assert d.script.version >= 20, d.script.version
     assert stops.get("ended_in_a_call", 0) >= 3, stops
+    # and open sandboxes came back across stops, then read and committed as without one
+    assert d.restarts.get("sandboxes_back", 0) >= 3, d.restarts
+    assert d.restarts.get("moved_back", 0) >= 1, d.restarts  # some on a base that moved on since (step 1b)
 
 
 @pytest.mark.parametrize("seed,graph", [(34, False), (35, True)])

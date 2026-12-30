@@ -22,13 +22,15 @@ button { font: inherit; }
 .hidden { display: none !important; }
 
 /* header */
-header { display: flex; align-items: center; gap: 12px; padding: 8px 16px; background: var(--bar); color: var(--on-bar); flex-wrap: wrap; }
+header { display: flex; align-items: center; gap: 10px; padding: 8px 16px; background: var(--bar); color: var(--on-bar); flex-wrap: nowrap; }
+header .brand { white-space: nowrap; }
+/* icon buttons (Refresh, the menu): the room goes to the live line */
+.hbtn.icon { padding: 6px 9px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px; }
 .hbtn { background: transparent; border: 1px solid var(--bar-line); color: var(--on-bar); border-radius: 8px; padding: 6px 12px; cursor: pointer; min-height: 36px; }
 .hbtn:hover { background: var(--bar-2); }
-.search { flex: 1 1 220px; max-width: 460px; background: var(--bar-2); border: 1px solid var(--bar-line-2); color: var(--on-bar); border-radius: 8px; padding: 8px 10px; text-align: left; cursor: pointer; min-height: 36px; }
-.who { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--on-bar-soft); padding: 6px 2px; cursor: help; }
-.who svg { flex: none; }
+a.hbtn { display: inline-flex; align-items: center; box-sizing: border-box; text-decoration: none; }
+.search { flex: 0 1 340px; min-width: 120px; max-width: 460px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--bar-2); border: 1px solid var(--bar-line-2); color: var(--on-bar); border-radius: 8px; padding: 8px 10px; text-align: left; cursor: pointer; min-height: 36px; }
 .about { font-size: 12px; color: var(--on-bar-soft); text-decoration: none; white-space: nowrap; } .about:hover { text-decoration: underline; }
 .banner { display: flex; align-items: center; gap: 12px; background: var(--warn); color: var(--x-713f12); padding: 8px 16px; border-bottom: 1px solid var(--on-bar-warn); flex-wrap: wrap; }
 
@@ -197,7 +199,8 @@ table.pv td.error { color: var(--error); }
 .expsp { display: inline-block; width: 28px; flex: none; }
 .legend { display: inline-flex; gap: 12px; align-items: center; flex-wrap: wrap; font-size: 12px; }
 .sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 4px; vertical-align: -2px; border: 1px solid var(--x-cbd5e1); background: var(--card); }
-body.maxed nav.tree, body.maxed .crumbs, body.maxed h2.title, body.maxed p.sub { display: none !important; }
+body.maxed nav.tree, body.maxed h2.title, body.maxed p.sub { display: none !important; } /* the breadcrumb stays: where you are */
+body.maxed { --maphead: 200px; } /* the map's room in full view: only the tabs and its own heading above it */
 
 /* the element picker */
 .ib { border: 1px solid var(--g-cfe3d6); background: var(--card); border-radius: 7px; min-width: 32px; height: 32px; font-size: 13px; cursor: pointer; color: var(--deep); padding: 0 8px; }
@@ -341,14 +344,70 @@ table.logs td.logdetail { font-size: 12px; word-break: break-word; max-width: 64
   padding: 8px 14px; border-radius: 999px; font-size: 13px; box-shadow: 0 6px 20px var(--g-14532d-25); max-width: calc(100vw - 32px); }
 
 /* the header's live line (Nov 30): what runs now on the connected servers; hidden when idle */
-.live { font-size: 12px; color: var(--on-bar-pale); margin-right: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 46vw; }
+.live { font-size: 12px; color: var(--on-bar-pale); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
 .live b { color: var(--on-bar-strong); font-weight: 600; }
 .live .live-wait { color: var(--on-bar-warn); }
 .live-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--logo); margin-right: 6px; vertical-align: middle; animation: livepulse 1.2s ease-in-out infinite; }
 @keyframes livepulse { 50% { opacity: .35; } }
-@media (max-width: 700px) { .live { max-width: 40vw; } }
+@media (max-width: 700px) { header .brand, .search span { display: none; } }
 
 /* Cell properties: an element's type beside it (consolidated, numeric, string) */
 .etype { font-size: 11px; color: var(--muted, var(--g-6b7c72)); border: 1px solid currentColor; border-radius: 6px; padding: 0 5px; margin-left: 4px; opacity: .85; }
 .etype:empty { display: none; }
 .rightbadge { display: inline-block; padding: 0 6px; border: 1px solid var(--line); border-radius: 9px; font-size: 12px; background: var(--soft); }
+/* Security tab: a right at a glance (write, read, none), in every theme */
+.rightbadge.r-write { border-color: var(--accent); color: var(--accent); }
+.rightbadge.r-none { border-color: var(--error); color: var(--error); }
+.rightbadge.r-read, .rightbadge.r-maintain { border-color: var(--mid); }
+/* The grid shaded by a role's right (Security tab): write, read only, no access. */
+table.rgrid { border-collapse: collapse; font-size: 12px; }
+table.rgrid th { font-weight: 600; text-align: left; padding: 3px 8px; white-space: nowrap; }
+table.rgrid td.c { width: 56px; height: 22px; border: 1px solid var(--card); text-align: center; }
+table.rgrid td.l2 { background: color-mix(in srgb, var(--accent) 45%, var(--card)); }
+table.rgrid td.l1 { background: color-mix(in srgb, var(--muted) 30%, var(--card)); }
+table.rgrid td.l0 { background: repeating-linear-gradient(45deg, var(--soft), var(--soft) 4px, color-mix(in srgb, var(--error) 22%, var(--card)) 4px, color-mix(in srgb, var(--error) 22%, var(--card)) 8px); }
+.rkey { display: inline-block; width: 14px; height: 12px; vertical-align: -2px; margin: 0 4px 0 10px; border-radius: 2px; }
+/* Map tab (roadmap 0.2 item 6): models as islands, links as tracks */
+.mapwrap { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+.mapmain { flex: 3 1 640px; min-width: 0; }
+.mapside { flex: 1 1 300px; min-width: 0; box-sizing: border-box; padding: 16px 18px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; display: flex; flex-direction: column; gap: 12px; }
+/* The details pane folds away from its corner (») and comes back from a bare « beside Maximise (the user, Dec 29). */
+.mapsidehead { display: flex; align-items: center; justify-content: space-between; margin: -10px -10px -4px 0; }
+.mapsidehead span { font-size: 12px; color: var(--muted); }
+.mapsidebody { display: flex; flex-direction: column; gap: 12px; }
+.mapfold { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted);
+  font-size: 22px; line-height: 1; cursor: pointer; }
+.mapfold:hover { background: var(--soft); color: var(--ink); }
+.mapfold:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.maphead { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 8px; }
+.maptitle { margin: 0; font-size: 26px; line-height: 1.15; letter-spacing: -0.01em; }
+.mapscroll { overflow-x: auto; border-radius: 12px; }
+/* The whole map in the window: its height at most what shows below the tabs, its width to match. */
+/* Its size, set on the page from the islands' extent: the window's height at most, never below 0.9 of full size so labels keep clear of each other (it scrolls instead). */
+.mapstage { position: relative; margin: 0 auto; }
+.mapbtns { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; align-items: center; }
+.mapstage svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.mapface { cursor: pointer; }
+.maptag { position: absolute; transform: translate(-50%, -50%); min-height: 44px; padding: 3px 9px; border: 0; border-radius: 10px; text-align: center; white-space: nowrap; cursor: pointer; line-height: 1.25; }
+.maptag b { display: block; font-size: 15px; }
+.maptag span { display: block; font-size: 12px; }
+.mappill { position: absolute; transform: translate(-50%, -50%); min-height: 44px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.mappill span { display: block; padding: 2px 10px; border-radius: 13px; border: 1.5px solid; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.mapkind { margin: 0; font-weight: 600; color: var(--muted); }
+.maph2 { margin: 0; font-size: 22px; line-height: 1.2; overflow-wrap: anywhere; }
+.mapside p { margin: 0; }
+.maph3 { margin: 0 0 4px; font-size: 12px; font-weight: 400; color: var(--muted); }
+.mapitem { display: flex; width: 100%; min-height: 40px; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0; border: 0; border-top: 1px solid var(--line); background: transparent; color: var(--ink); text-align: left; cursor: pointer; font: inherit; }
+.mapitem > span:first-child { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.mapitem i { flex: none; width: 10px; height: 10px; border-radius: 3px; }
+.mapitem .muted { font-size: 13px; white-space: nowrap; }
+.maprules { max-height: 480px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.maprule { padding: 8px 10px; border-radius: 10px; background: var(--soft); font-size: 13px; }
+.maprule > div:first-child { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px; }
+.maprule .code { overflow-wrap: anywhere; }
+@keyframes mapflow { to { stroke-dashoffset: -28; } }
+.mapflow { animation: mapflow 1.1s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .mapflow { animation: none; } }
+
+/* Access control off (Dec 29): the Access and Security tabs say so. */
+.card.offbanner { border-left: 4px solid var(--x-f59e0b); }

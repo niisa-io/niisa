@@ -5,7 +5,7 @@
 | Command | What it does |
 |---|---|
 | `niisa start DIR [serve options]` | Starts the server for DIR (a models folder, or one model's engine directory) in the background on the socket `DIR/niisa.sock`, and returns once it answers: how long it took, the models it serves, any it could not open, and the Explorer's link when `--ui` is given. Its output is appended to `DIR/logs/server.out`; `DIR/niisa.pid` records how it was started. If it stops while starting, the last lines it printed say why. |
-| `niisa stop DIR` | Stops it cleanly with SIGTERM: the call in flight finishes and is answered, then it exits. Committed work is always safe; open sandboxes are lost. |
+| `niisa stop DIR` | Stops it cleanly with SIGTERM: the call in flight finishes and is answered, then it exits. Committed work is always safe; open sandboxes come back at the next start, refreshed onto the model if its structure changed since they opened ([sandboxes](sandboxes.md#stops-and-restarts)). |
 | `niisa restart DIR [serve options \| --normal]` | Stops and starts it again: with the options given, else those it was started with. A newly installed build takes over. `--normal` starts it as before without `--safe`, `--only` and `--skip`. |
 | `niisa status DIR` | Whether it runs (exit status 0, or 3 if not), its process, uptime and arguments, whether a newer build is installed than the one running, and its models (with any unavailable, and safe mode). |
 
@@ -39,6 +39,7 @@ The commands find a server by its command line, so they also work for one starte
 - **Tokens on every request.** A client sends `Authorization: Bearer niisa_pat_...`; without a valid token the answer is a bare 401. Make one with `niisa token create --principal NAME` ([access.md](access.md)); the session acts for that principal, within the token's models and ceiling. The server will not start on a folder without an access store holding a server admin (`niisa init` makes one, with a first token in `access/admin.token`).
 - **Sessions.** `initialize` answers with an `Mcp-Session-Id` header; send it on every later request. A session is used only with the token that started it, ends with `DELETE /mcp`, and is dropped after an hour unused. `GET /mcp` answers 405: niisa sends nothing unasked.
 - **TLS.** On 127.0.0.1 plain HTTP is allowed (an agent on the same machine, or a reverse proxy in front). On any other address niisa refuses to start without `--tls-cert FILE --tls-key FILE` (PEM; rustls).
+- **REST.** The same server answers each tool at `POST /v1/tools/{tool}`, with an OpenAPI description at `GET /v1/openapi.json`, under the same tokens, rights and rate ([rest-api.md](rest-api.md)).
 - **Limits.** `--http-rate N` requests a minute per token (default 3000); a request over that answers 429 with `Retry-After`. Bodies up to 64 MB; one JSON-RPC message per request.
 - **Browsers.** A request with an `Origin` header is refused (403) unless `--http-allow-origin ORIGIN` names it; this stops a web page (or a DNS-rebinding trick) from calling a local server.
 - **Logging.** Each request is logged with its principal and token id (refusals at info, others at debug); the token and the `Authorization` header never are.

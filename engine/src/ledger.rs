@@ -43,23 +43,94 @@ fn order(names: &[String], ledger: &[String], what: &str) -> Vec<usize> {
 }
 
 /// Element ids by normalised name only (aliases are not the element they name here).
+/// Element ids by normalised name: a map built for the purpose, or a dimension's own index (its
+/// live names and aliases, then its deleted elements), which answers the same where no two
+/// elements share a name (`Aligned::of` checks that).
+enum Names<'a> {
+    Map(HashMap<String, u32>),
+    Indexed(&'a Dim, HashMap<String, u32>),
+}
+
+impl<'a> Names<'a> {
+    fn indexed(d: &'a Dim) -> Names<'a> {
+        Names::Indexed(d, d.elements.iter().enumerate().filter(|(_, e)| e.deleted).map(|(i, e)| (normalise(&e.name), i as u32)).collect())
+    }
+
+    fn get(&self, key: &str) -> Option<u32> {
+        match self {
+            Names::Map(m) => m.get(key).copied(),
+            Names::Indexed(d, deleted) => d.by_name.get(key).copied().filter(|&e| !d.has_aliases || crate::meta::normalises_to(&d.elements[e as usize].name, key))
+                .or_else(|| deleted.get(key).copied()),
+        }
+    }
+}
+
+/// A changed dimension whose existing elements all keep their ids and names (no element renamed,
+/// each old id holding the same name in the new dimension, no two elements of either sharing a
+/// name): an old element can then be told unchanged by id alone, and `differ` lists the ones that
+/// are not (deleted flag, type, children or weights).
+struct Aligned {
+    differ: Vec<u32>,
+}
+
+impl Aligned {
+    fn of(od: &Dim, nd: &Dim, r: &crate::renames::Renames) -> Option<Aligned> {
+        if r.steps.iter().any(|s| s.0 == "element") || nd.elements.len() < od.elements.len() {
+            return None;
+        }
+        if od.elements.iter().zip(&nd.elements).any(|(a, b)| a.name != b.name) {
+            return None;
+        }
+        // Names are unique among live elements (each has its index entry); a deleted element may
+        // share one with another element, live or deleted, and then ids by name are not ids.
+        let unique = |d: &Dim| {
+            let deleted: Vec<String> = d.elements.iter().filter(|e| e.deleted).map(|e| normalise(&e.name)).collect();
+            let distinct: std::collections::HashSet<&String> = deleted.iter().collect();
+            distinct.len() == deleted.len()
+                && deleted.iter().all(|k| !d.by_name.get(k).is_some_and(|&e| normalise(&d.elements[e as usize].name) == *k))
+        };
+        if !unique(od) || !unique(nd) {
+            return None;
+        }
+        let differ = od.elements.iter().zip(&nd.elements).enumerate().filter(|(_, (a, b))| {
+            a.deleted != b.deleted || type_text(a.ntype) != type_text(b.ntype) || a.children.len() != b.children.len()
+                || a.children.iter().zip(&b.children).any(|(x, y)| x.0 != y.0 || (x.1.n, x.1.d) != (y.1.n, y.1.d))
+        }).map(|(i, _)| i as u32).collect();
+        Some(Aligned { differ })
+    }
+}
+
+/// NIISA_FULL_CHANGES=1: the ways before Dec 24 (structure_changes by name, renumber by an index of every name).
+fn full_changes() -> bool {
+    std::env::var("NIISA_FULL_CHANGES").is_ok_and(|v| v == "1")
+}
+
 fn names_of(dim: &Dim) -> HashMap<String, u32> {
     dim.elements.iter().enumerate().map(|(i, e)| (normalise(&e.name), i as u32)).collect()
 }
 
 /// Give the ledger's elements their ids, then the rest in id order. The old-to-new id map, or
 /// None when nothing moves.
-fn renumber(dim: &mut Dim, names: &[String]) -> Option<Vec<u32>> {
-    let by_name = names_of(dim);
-    let mut order: Vec<u32> = Vec::new();
+fn renumber(dim: &mut Dim, names: &[Value]) -> Option<Vec<u32>> {
+    // Dec 25: where no two elements share a name, the dimension's own index finds them (names_of
+    // made one of every name each compile, 0.3 s at 1M elements). NIISA_FULL_CHANGES=1: names_of.
+    let by_name = if dim.names_distinct() && !full_changes() { Names::indexed(dim) } else { Names::Map(names_of(dim)) };
+    let mut order: Vec<u32> = Vec::with_capacity(dim.elements.len());
+    let mut listed = vec![false; dim.elements.len()];
+    let mut key = String::new();
     for n in names {
-        match by_name.get(&normalise(n)) {
-            Some(&e) => order.push(e),
+        let n = n.as_str().unwrap_or_default();
+        crate::meta::normalise_into(n, &mut key);
+        match by_name.get(&key) {
+            Some(e) => {
+                order.push(e);
+                listed[e as usize] = true;
+            }
             None => panic!("the ledger's element '{n}' is not in '{}' (the additive check should have refused this)", dim.name),
         }
     }
-    let listed: std::collections::HashSet<u32> = order.iter().copied().collect();
-    order.extend((0..dim.elements.len() as u32).filter(|e| !listed.contains(e)));
+    drop(by_name);
+    order.extend((0..dim.elements.len() as u32).filter(|&e| !listed[e as usize]));
     if order.iter().enumerate().all(|(i, &e)| i as u32 == e) {
         return None;
     }
@@ -67,8 +138,24 @@ fn renumber(dim: &mut Dim, names: &[String]) -> Option<Vec<u32>> {
     for (new, &old) in order.iter().enumerate() {
         new_id[old as usize] = new as u32;
     }
-    let mut old_elems: Vec<Option<super::Elem>> = std::mem::take(&mut dim.elements).into_iter().map(Some).collect();
-    dim.elements = order.iter().map(|&old| old_elems[old as usize].take().unwrap()).collect();
+    // Dec 25: in place, a cycle at a time (each element moved once, not copied into a list of
+    // options and out again): position `new` takes the element at `order[new]`.
+    let mut done = vec![false; order.len()];
+    for start in 0..order.len() {
+        if done[start] {
+            continue;
+        }
+        let mut at = start;
+        loop {
+            done[at] = true;
+            let from = order[at] as usize;
+            if from == start {
+                break;
+            }
+            dim.elements.swap(at, from);
+            at = from;
+        }
+    }
     for e in &mut dim.elements {
         for c in &mut e.children {
             c.0 = new_id[c.0 as usize];
@@ -93,8 +180,8 @@ type AttrData = Vec<(usize, Vec<(Vec<u32>, AttrVal)>)>;
 
 /// Dimensions, cubes and element ids in ledger order, new ones after (parse_model, after the
 /// attribute cubes are generated and before anything else holds an id).
-pub(super) fn apply(dims: Vec<Dim>, cubes: Vec<Cube>, attr_data: AttrData, ledger: &Value) -> (Vec<Dim>, Vec<Cube>, AttrData) {
-    let specs = ledger["dimensions"].as_array().cloned().unwrap_or_default();
+pub(super) fn apply(dims: Vec<Dim>, cubes: Vec<Cube>, attr_data: AttrData, ledger: &Value, kept: &std::collections::HashSet<String>) -> (Vec<Dim>, Vec<Cube>, AttrData) {
+    let specs = ledger["dimensions"].as_array().map(|a| a.as_slice()).unwrap_or(&[]);
     let dim_names: Vec<String> = dims.iter().map(|d| d.name.clone()).collect();
     let dim_order = order(&dim_names, &specs.iter().map(|s| s["name"].as_str().unwrap_or_default().to_string()).collect::<Vec<_>>(), "dimension");
     let cube_names: Vec<String> = cubes.iter().map(|c| c.name.clone()).collect();
@@ -121,10 +208,13 @@ pub(super) fn apply(dims: Vec<Dim>, cubes: Vec<Cube>, attr_data: AttrData, ledge
         c.of = c.of.map(|d| dim_new[d]);
     }
     let mut attr_data: AttrData = attr_data.into_iter().map(|(c, v)| (cube_new[c], v)).collect();
-    for spec in &specs {
+    for spec in specs {
         let name = spec["name"].as_str().unwrap_or_default();
+        if kept.contains(&normalise(name)) {
+            continue; // Dec 25: taken from a model parsed with this ledger (parse_model_from)
+        }
         let di = dims.iter().position(|d| normalise(&d.name) == normalise(name)).unwrap();
-        let Some(new_id) = renumber(&mut dims[di], &strs(&spec["elements"])) else { continue };
+        let Some(new_id) = renumber(&mut dims[di], spec["elements"].as_array().map(|a| a.as_slice()).unwrap_or(&[])) else { continue };
         for (ci, values) in &mut attr_data {
             let at: Vec<usize> = cubes[*ci].dims.iter().enumerate().filter(|(_, &d)| d == di).map(|(p, _)| p).collect();
             if at.is_empty() {
@@ -228,6 +318,17 @@ pub fn retyped(ops: &[serde_json::Value]) -> Retyped {
 /// structure_changes_moved, where `types` (retyped) are elements and cubes whose types may change.
 pub fn structure_changes_typed(old: &Model, new: &Model, r: &crate::renames::Renames, moves: &std::collections::HashSet<(String, String)>,
                                types: &Retyped) -> Vec<String> {
+    let fast = !full_changes();
+    let out = changes_with(old, new, r, moves, types, fast);
+    if fast && std::env::var("NIISA_CHECK_CHANGES").is_ok_and(|v| v == "1") {
+        let full = changes_with(old, new, r, moves, types, false);
+        assert!(out == full, "structure changes by id differ from those by name: {out:?} against {full:?}");
+    }
+    out
+}
+
+fn changes_with(old: &Model, new: &Model, r: &crate::renames::Renames, moves: &std::collections::HashSet<(String, String)>, types: &Retyped,
+                fast: bool) -> Vec<String> {
     let is_retyped = |dname: &str, name: &str| {
         [dname.to_string(), r.dimension(dname, false)].iter().any(|d| {
             [name.to_string(), r.element(dname, name, false)].iter().any(|n| types.elements.contains(&(normalise(d), normalise(n))))
@@ -260,20 +361,34 @@ pub fn structure_changes_typed(old: &Model, new: &Model, r: &crate::renames::Ren
                     && a.children.iter().zip(&b.children).all(|(x, y)| x.0 == y.0 && (x.1.n, x.1.d) == (y.1.n, y.1.d))
             });
         if !same {
-            let old_names: HashMap<String, u32> = od.elements.iter().enumerate().map(|(i, e)| (normalise(&r.element(dname, &e.name, false)), i as u32)).collect();
-            let new_names = names_of(nd);
+            // Dec 24 (0.2: a one-element change in a 1M-element dimension took 5 s here): where
+            // every existing element keeps its id and name, look names up through the dimensions'
+            // own indexes and look only at elements that differ (`Aligned`); otherwise by name, in
+            // full. NIISA_CHECK_CHANGES=1 does both and compares.
+            let aligned = if fast { Aligned::of(od, nd, r) } else { None };
+            if fast && std::env::var("NIISA_DERIVE_LOG").is_ok() {
+                match &aligned {
+                    Some(a) => eprintln!("changes: '{dname}' by id, {} of {} elements differ", a.differ.len(), od.elements.len()),
+                    None => eprintln!("changes: '{dname}' by name"),
+                }
+            }
+            let (old_names, new_names) = match aligned {
+                Some(_) => (Names::indexed(od), Names::indexed(nd)),
+                None => (Names::Map(od.elements.iter().enumerate().map(|(i, e)| (normalise(&r.element(dname, &e.name, false)), i as u32)).collect()),
+                         Names::Map(names_of(nd))),
+            };
             // 8b: deleted before or after: its places are free to change (ledger.py gone).
             let gone = |name: &str| {
                 let renamed = normalise(&r.element(dname, name, false));
-                old_names.get(&renamed).is_some_and(|&i| od.elements[i as usize].deleted) || new_names.get(&renamed).is_some_and(|&j| nd.elements[j as usize].deleted)
+                old_names.get(&renamed).is_some_and(|i| od.elements[i as usize].deleted) || new_names.get(&renamed).is_some_and(|j| nd.elements[j as usize].deleted)
             };
             for (h, root) in &od.hierarchies {
                 if !nd.hierarchies.iter().any(|(x, _)| x == h) && !gone(&od.elements[*root as usize].name) {
                     out.push(format!("Hierarchy '{h}' of '{dname}' was removed."));
                 }
             }
-            for oe in &od.elements {
-                let Some(&ni) = new_names.get(&normalise(&r.element(dname, &oe.name, false))) else {
+            for oe in aligned.as_ref().map_or_else(|| od.elements.iter().collect::<Vec<_>>(), |a| a.differ.iter().map(|&i| &od.elements[i as usize]).collect()) {
+                let Some(ni) = new_names.get(&normalise(&r.element(dname, &oe.name, false))) else {
                     out.push(format!("Element '{}' of '{dname}' was removed.", oe.name));
                     continue;
                 };
@@ -327,7 +442,7 @@ pub fn structure_changes_typed(old: &Model, new: &Model, r: &crate::renames::Ren
                     }
                 }
                 for (n, _) in new_children.iter().zip(&met).filter(|(_, met)| !**met).map(|(x, _)| x) {
-                    if old_names.contains_key(&normalise(n)) {
+                    if old_names.get(&normalise(n)).is_some() {
                         if is_moved(dname, n) || gone(n) {
                             continue;
                         }
@@ -335,7 +450,7 @@ pub fn structure_changes_typed(old: &Model, new: &Model, r: &crate::renames::Ren
                         continue;
                     }
                     // A new total may bring existing elements with it.
-                    for x in existing_below(nd, new_names[&normalise(n)], |x| old_names.contains_key(&normalise(x))) {
+                    for x in existing_below(nd, new_names.get(&normalise(n)).expect("a new child is in the new dimension"), |x| old_names.get(&normalise(x)).is_some()) {
                         let xname = &nd.elements[x as usize].name;
                         if !is_moved(dname, xname) && !gone(xname) {
                             out.push(format!("Existing element '{xname}' was placed under existing total '{}' in '{dname}' (through new element '{n}').", oe.name));

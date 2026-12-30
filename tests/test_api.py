@@ -55,7 +55,7 @@ def assert_matches_oracle(api, engine):
 # ----- the surface ---------------------------------------------------------------------------
 def test_fourteen_operations_and_one_tool_each():
     assert len(OPERATIONS) == 14
-    assert [t["name"] for t in TOOLS] == ["guide"] + OPERATIONS + STRUCTURE_OPERATIONS + DATA_OPERATIONS + ["copy_slice", "create_model", "rename_model", "delete_model", "restore_model", "copy_to_model", "export_model", "import_model", "server_log", "list_access", "create_principal", "create_token", "revoke_token", "grant", "revoke", "activity", "batch"]  # the server's own
+    assert [t["name"] for t in TOOLS] == ["guide"] + OPERATIONS + STRUCTURE_OPERATIONS + DATA_OPERATIONS + ["copy_slice", "create_model", "rename_model", "delete_model", "restore_model", "copy_to_model", "export_model", "import_model", "server_log", "report_issue", "list_access", "create_principal", "create_token", "revoke_token", "grant", "revoke", "activity", "batch"]  # the server's own
     for op in OPERATIONS + STRUCTURE_OPERATIONS + DATA_OPERATIONS:
         assert callable(getattr(Api, op))
 
@@ -365,7 +365,7 @@ def test_mcp_session_over_stdio(tmp_path):
         init = rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}})
         assert init["result"]["protocolVersion"] == "2025-06-18" and "tools" in init["result"]["capabilities"]
         rpc("notifications/initialized", notify=True)
-        assert len(rpc("tools/list")["result"]["tools"]) == 48  # guide, 14 planning tools, 19 structure tools, load_cube, load_data, copy_slice, export, 7 model tools, server_log, activity and batch
+        assert len(rpc("tools/list")["result"]["tools"]) == 52  # guide, 14 planning tools, 22 structure tools, load_cube, load_data, copy_slice, export, 7 model tools, server_log, report_issue, activity and batch
         err, model = call("describe_model")
         assert not err and model["model"] == "hand_built"
         err, sb = call("create_sandbox", name="budget")

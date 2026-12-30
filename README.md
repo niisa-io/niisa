@@ -8,7 +8,7 @@ It has what planning engines have long had: sparse in-memory cubes, hierarchical
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 
-> **Early release (0.x).** niisa 0.1 is early software: until 1.0 it may change incompatibly, lose data or calculate wrongly. Check its outputs independently before relying on them for financial reporting, budgeting, tax or any other decision. niisa is provided under its licence without warranty (AGPL-3.0, sections 15 and 16). Nothing in this README or the documentation excludes or limits any right or liability that cannot lawfully be excluded or limited.
+> **Early release (0.x).** niisa 0.2 is early software: until 1.0 it may change incompatibly, lose data or calculate wrongly. Check its outputs independently before relying on them for financial reporting, budgeting, tax or any other decision. niisa is provided under its licence without warranty (AGPL-3.0, sections 15 and 16). Nothing in this README or the documentation excludes or limits any right or liability that cannot lawfully be excluded or limited.
 >
 > **Outside code contributions are not accepted yet:** please don't open pull requests. Bug reports and ideas are welcome in [issues](https://github.com/niisa-io/niisa/issues) and [Discussions](https://github.com/niisa-io/niisa/discussions) ([CONTRIBUTING.md](CONTRIBUTING.md)).
 
@@ -109,9 +109,9 @@ A controller splits the work (by entity, region or product), workers each plan t
 The full list, with measured times, is in [docs/limits.md](docs/limits.md).
 
 - **In memory, on one machine.** About 16 bytes a stored cell (a billion cells in under 16 GB); the machine's memory bounds model size. One server per models folder.
-- **Restarts take minutes at size** (124 s at a billion cells), and **open sandboxes are lost on a restart.** Committed work survives any stop of the server process, including a crash; commit what you want to keep ([sandboxes](docs/sandboxes.md)).
+- **Restarts take minutes at size** (124 s at a billion cells), and **an open sandbox whose model changed structure since it opened comes back refreshed onto the model as it is now** (others come back as they were). Committed work survives any stop of the server process, including a crash; commit what you want to keep ([sandboxes](docs/sandboxes.md)).
 - **Structure changes on a big model are slow:** deleting an element that holds data takes minutes at 87 million cells. Settle the design before agents work in it.
-- **Rights stop at models and cubes.** Principals, roles and tokens decide who may read or write each model and cube ([who may do what](docs/access.md)); there are no element or cell rights. Anyone with shell access to the models folder can read it directly: [SECURITY.md](SECURITY.md).
+- **Rights reach models, cubes, dimensions, attributes, elements and cells.** Principals, roles and tokens decide who may read or write each model and cube; inside a model, grants and rights rules limit dimensions, attributes, elements and cells ([who may do what](docs/access.md), [rights for agents](engine/src/guide/rights.md)). They protect what agents see and change through niisa. Anyone with shell access to the models folder can read it directly: [SECURITY.md](SECURITY.md).
 - **Over the network, bearer tokens only.** MCP over HTTP needs a token on every request and TLS on any address but 127.0.0.1 ([running.md](docs/running.md#mcp-over-http)); there is no sign-in (OAuth).
 - **History reaches back 90 days**, and **every call has a work budget** (300 s by default): a call over it is refused and changes nothing.
 - **No encryption at rest.**
@@ -121,6 +121,7 @@ The full list, with measured times, is in [docs/limits.md](docs/limits.md).
 | Interface | Use it for |
 |---|---|
 | **MCP server** (`niisa serve DIR`; over HTTP with `--http`) | Agents: Claude, Claude Code, and any MCP-compatible client |
+| **REST API** (with `--http`: `POST /v1/tools/{tool}`, OpenAPI at `/v1/openapi.json`) and a one-file Python client | Scripts, data pipelines and integration tools that do not speak MCP ([rest-api.md](docs/rest-api.md)) |
 | **CLI** (`niisa --help`) | Setting up (`init`, `mcp-config`), compiling, checking and dumping models |
 | **Niisa Explorer** (`niisa ui FOLDER --models --open`) | People: browse cubes, rules and dimensions, pivot and drill down, explain any cell (read-only; [docs/ui.md](docs/ui.md)) |
 | **Niisa Control** (`niisa control`) | People: the server's own page on 127.0.0.1:8764, there even when the server is not: status, Start, Stop, Restart, logs, start-up options ([docs/control.md](docs/control.md)) |

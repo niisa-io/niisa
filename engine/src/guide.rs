@@ -6,13 +6,14 @@
 use serde_json::{json, Map, Value};
 
 const TOPICS: &str = include_str!("guide/topics.json");
-const TEXTS: [(&str, &str); 6] = [
+const TEXTS: [(&str, &str); 7] = [
     ("start", include_str!("guide/start.md")),
     ("design", include_str!("guide/design.md")),
     ("rules", include_str!("guide/rules.md")),
     ("performance", include_str!("guide/performance.md")),
     ("building", include_str!("guide/building.md")),
     ("swarm", include_str!("guide/swarm.md")),
+    ("rights", include_str!("guide/rights.md")),
 ];
 
 /// The answer to `guide`: the topic's text (start when none is named) and the list of topics;

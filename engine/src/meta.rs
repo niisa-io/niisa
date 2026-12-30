@@ -24,6 +24,9 @@ pub struct Meta {
     /// Links (4b.5): cubes of kind link, filled from other models by the hub.
     #[serde(default)]
     pub links: Vec<LinkMeta>,
+    /// Security step 4a: the rights rules as describe_model lists them (compile.rs api_json).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rights: Vec<serde_json::Value>,
 }
 
 /// links.py Link: a link cube's source and how its cells map (4b.5).
@@ -102,8 +105,9 @@ pub struct DimMeta {
     #[serde(default)]
     pub subsets: Vec<crate::subsets::SubsetDef>,
     /// Normalised name or alias -> element.
+    /// Dec 25: Fx hashing (built for a million names each structure change at 1M elements).
     #[serde(skip)]
-    by_name: HashMap<String, u32>,
+    by_name: rustc_hash::FxHashMap<String, u32>,
     /// 8b: deleted elements' ids by normalised name (not in by_name; cells move by name).
     #[serde(skip)]
     pub deleted_elements: HashMap<String, u32>,
@@ -125,6 +129,9 @@ pub struct ElemMeta {
     pub unit: Option<String>,
     #[serde(rename = "type")]
     pub ntype: Option<String>,
+    /// Display format (docs/display-formats.md).
+    #[serde(default)]
+    pub format: Option<String>,
     #[serde(default)]
     pub aliases: Vec<String>,
     pub hierarchy: Option<String>,
@@ -196,6 +203,9 @@ pub struct CubeMeta {
     pub type_dims: Vec<usize>,
     #[serde(default = "default_type_name")]
     pub default_type: String,
+    /// The format of cells no type-dimension element formats.
+    #[serde(default)]
+    pub default_format: Option<String>,
     pub rules: Vec<String>,
     /// Each rule's description (format 1), aligned with `rules`; absent when none has one.
     #[serde(default)]
@@ -243,6 +253,42 @@ pub const RESERVED_SUGGESTION: &str = "Choose a name that does not start with '#
 '#_<Dimension>' over the dimension and '#_<Dimension>_'.";
 
 /// Names are compared case-insensitively with whitespace collapsed.
+/// Dec 25: ASCII with no whitespace but single inner spaces: normalise only lowercases it.
+pub fn plain_ascii(name: &str) -> bool {
+    let b = name.as_bytes();
+    name.is_ascii() && b.first() != Some(&b' ') && b.last() != Some(&b' ')
+        && !b.iter().any(|&c| matches!(c, b'\t'..=b'\r')) && !b.windows(2).any(|w| w == b"  ")
+}
+
+/// Dec 25: normalise(name) == key, for a `key` that normalise gave, without making a copy when
+/// `name` is plain ASCII (then normalise only lowercases it).
+pub fn normalises_to(name: &str, key: &str) -> bool {
+    if plain_ascii(name) {
+        return name.len() == key.len() && name.eq_ignore_ascii_case(key);
+    }
+    normalise(name) == key
+}
+
+/// Dec 25: normalise into `out` (cleared first), so a lookup by name need not make a new String.
+pub fn normalise_into(name: &str, out: &mut String) {
+    out.clear();
+    if name.is_ascii() {
+        let mut gap = false;
+        for b in name.bytes() {
+            if matches!(b, b'\t'..=b'\r' | b' ') {
+                gap = !out.is_empty();
+            } else {
+                if std::mem::take(&mut gap) {
+                    out.push(' ');
+                }
+                out.push(b.to_ascii_lowercase() as char);
+            }
+        }
+        return;
+    }
+    out.push_str(&normalise(name));
+}
+
 pub fn normalise(name: &str) -> String {
     if name.is_ascii() {
         let mut out = String::with_capacity(name.len());
@@ -323,7 +369,8 @@ impl DimMeta {
         let aliases: usize = std_map_bytes::<u32, Vec<(String, String)>>(self.alias_values.capacity())
             + self.alias_values.values().map(|v| vec_bytes(v) + v.iter().map(|(a, b)| str_bytes(a) + str_bytes(b)).sum::<usize>()).sum::<usize>();
         let leaves: usize = self.leaves_cache.try_lock().map_or(0, |c| c.values().map(|v| vec_bytes(v) + 32).sum());
-        elements + index(&self.by_name) + index(&self.deleted_elements) + index(&self.attr_aliases) + aliases + leaves
+        let fx = |m: &rustc_hash::FxHashMap<String, u32>| std_map_bytes::<String, u32>(m.capacity()) + m.keys().map(|k| str_bytes(k)).sum::<usize>();
+        elements + fx(&self.by_name) + index(&self.deleted_elements) + index(&self.attr_aliases) + aliases + leaves
             + vec_bytes(&self.subsets) * 4
     }
 
@@ -337,6 +384,11 @@ impl DimMeta {
             }
         }
         &self.elements[eid as usize].name
+    }
+
+    /// Whether `name` is an element's own name (not an alias).
+    pub fn has_name(&self, name: &str) -> bool {
+        self.by_name.contains_key(&normalise(name))
     }
 
     pub fn find(&self, name: &str) -> Option<u32> {
@@ -691,6 +743,21 @@ fn matching_blocks(a: &[char], b: &[char], b2j: &HashMap<char, Vec<usize>>) -> V
 
 #[cfg(test)]
 mod tests {
+    /// Dec 25: normalises_to answers as normalise(name) == key, for every key normalise gives.
+    #[test]
+    fn normalises_to_is_normalise_then_compare() {
+        let names: Vec<String> = (0..128u8).flat_map(|b| {
+            let c = b as char;
+            vec![format!("A{c}B"), format!("{c}A B{c}"), format!("{c}{c}"), format!("A {c} b"), format!("{c}"), format!("i{c}0001")]
+        }).chain(["", "  ", "Ünit  Ä", "ΣΑΣ", "a\u{a0}b", "İ x", "I0000001", "i0000001", "G0001", "Group Four", "group  four"].map(String::from)).collect();
+        let keys: Vec<String> = names.iter().map(|n| super::normalise(n)).collect();
+        for n in &names {
+            for k in &keys {
+                assert_eq!(super::normalises_to(n, k), super::normalise(n) == *k, "{n:?} {k:?}");
+            }
+        }
+    }
+
     /// The quick path for plain names answers as the general one.
     #[test]
     fn normalise_is_the_same_for_every_ascii_gap() {

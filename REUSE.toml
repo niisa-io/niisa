@@ -14,7 +14,7 @@ SPDX-License-Identifier = "AGPL-3.0-only"
 # examples and sample models, the tool schemas and the agent guide; any client library or API
 # description niisa publishes is added here.
 [[annotations]]
-path = ["examples/**", "engine/src/tools.json", "engine/src/guide/**"]
+path = ["examples/**", "clients/**", "engine/src/tools.json", "engine/src/guide/**"]
 precedence = "override"
 SPDX-FileCopyrightText = "2026 The niisa authors"
 SPDX-License-Identifier = "Apache-2.0"

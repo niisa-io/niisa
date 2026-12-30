@@ -42,8 +42,8 @@ pub(crate) fn plan_stdio() -> bool {
     std::env::var("NIISA_PLAN_STDIO").is_ok_and(|v| v == "1")
 }
 
-pub(crate) const READS_IN_SANDBOX: [&str; 23] = ["describe_model", "read_slice", "read_cells", "write_cells", "copy_slice", "explain_cell", "drill_through", "validate_sandbox", "diff_sandbox",
-                                      "search_elements", "save_subset", "save_rule", "set_metadata", "restructure_cube", "add_elements", "add_dimension", "add_attribute",
+pub(crate) const READS_IN_SANDBOX: [&str; 26] = ["describe_model", "read_slice", "read_cells", "write_cells", "copy_slice", "explain_cell", "drill_through", "validate_sandbox", "diff_sandbox",
+                                      "search_elements", "save_subset", "save_grant", "save_rights", "check_rights", "save_rule", "set_metadata", "restructure_cube", "add_elements", "add_dimension", "add_attribute",
                                       "add_cube", "apply_model_document", "undo_structure",
                                       // Dec 10: they name elements, which a rename taken as a label renames in the sandbox's view
                                       "rename", "move_element", "delete_element"];
@@ -299,6 +299,9 @@ impl<K: Key> Server<K> {
             "save_subset" => a.save_subset(args),
             "save_rule" => a.save_rule(args),
             "set_metadata" => a.set_metadata(args),
+            "save_grant" => a.save_grant(args),
+            "save_rights" => a.save_rights(args),
+            "check_rights" => a.check_rights(args),
             "restructure_cube" => a.restructure_cube(args),
             "add_elements" => a.add_elements(args),
             "add_dimension" => a.add_dimension(args),
@@ -321,6 +324,21 @@ impl<K: Key> Server<K> {
     }
 
     /// Arguments checked against the tool's schema, as Python checks a call's keywords.
+    /// What the caller may see in this call (security step 1c): none for a tool that needs model
+    /// admin, which works on the whole model.
+    fn viewer_for(&self, name: &str, args: &Map<String, Value>) -> Res<Option<crate::rights::Viewer>> {
+        if self.spec["access"][name].as_str() == Some("admin") && !self.maintain_call(name, args) && !crate::rights::private_save(name, args) {
+            return Ok(None);
+        }
+        self.api.viewer(args.get("sandbox"))
+    }
+
+    /// Security step 5b: a model writer let in by a right of maintain, on a call maintain covers.
+    fn maintain_call(&self, name: &str, args: &Map<String, Value>) -> bool {
+        self.spec["access"][name].as_str() == Some("admin") && crate::rights::roles().is_some() && !crate::rights::is_model_admin()
+            && crate::rights::maintain_dimension(name, args).is_some()
+    }
+
     fn check_args(&self, name: &str, args: &Map<String, Value>) -> Option<Value> {
         check_args(&self.spec, name, args)
     }
@@ -352,6 +370,10 @@ impl<K: Key> Server<K> {
                         self.api.enter(sid);
                     }
                 }
+                let _seen = crate::rights::enter(self.viewer_for(name, &resolved)?);
+                if self.maintain_call(name, &resolved) {
+                    self.api.maintain_check(name, &resolved)?;
+                }
                 self.dispatch(name, &resolved)
             })
         }))
@@ -361,6 +383,9 @@ impl<K: Key> Server<K> {
             Err(broken_error(msg))
         });
         self.api.leave(); // even after a panic: the base's meta goes back in place
+        if self.broken.is_none() {
+            self.api.save_sandboxes(); // durable sandboxes: their files, before the answer
+        }
         self.outcome(name, args, start, r)
     }
 
@@ -376,7 +401,16 @@ impl<K: Key> Server<K> {
         let _budget = crate::engine::budget::start(name);
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut resolved = args.clone();
-            self.api.resolve_sandbox_names(&mut resolved).and_then(|_| self.dispatch_read(name, &resolved))
+            self.api.resolve_sandbox_names(&mut resolved).and_then(|_| {
+                let _seen = crate::rights::enter(self.viewer_for(name, &resolved)?);
+                let r = self.dispatch_read(name, &resolved)?;
+                // durable sandboxes: the sandbox's file, before the answer
+                let changed = if name == "create_sandbox" { r["sandbox"].as_str() } else if SHARED_WRITES.contains(&name) { resolved.get("sandbox").and_then(|s| s.as_str()) } else { None };
+                if let Some(sid) = changed {
+                    self.api.save_sandbox(sid);
+                }
+                Ok(r)
+            })
         }))
         .unwrap_or_else(|p| {
             let msg = panic_message(p.as_ref());
@@ -430,7 +464,8 @@ impl<K: Key> Server<K> {
         if self.tool(&name).is_none() {
             return Err(RpcError(-32602, format!("Unknown tool '{name}'.")));
         }
-        let args = params["arguments"].as_object().cloned().unwrap_or_default();
+        let mut args = params["arguments"].as_object().cloned().unwrap_or_default();
+        let _roles = crate::rights::take_roles(&mut args); // security step 1c: the hub's, for this call
         let (answer, is_error, error) = if name == "batch" { self.batch(&args) } else { self.one(&name, &args) };
         Ok(self.finish(&name, &args, start, ts, answer, is_error, error))
     }
@@ -443,7 +478,8 @@ impl<K: Key> Server<K> {
         if self.tool(&name).is_none() {
             return Err(RpcError(-32602, format!("Unknown tool '{name}'.")));
         }
-        let args = params["arguments"].as_object().cloned().unwrap_or_default();
+        let mut args = params["arguments"].as_object().cloned().unwrap_or_default();
+        let _roles = crate::rights::take_roles(&mut args);
         let (answer, is_error, error) = self.one_read(&name, &args);
         Ok(self.finish(&name, &args, start, ts, answer, is_error, error))
     }
@@ -632,7 +668,7 @@ pub(crate) fn check_args(spec: &Value, name: &str, args: &Map<String, Value>) ->
     let schema = &spec["tools"].as_array()?.iter().find(|t| t["name"] == name)?["inputSchema"];
     let props = schema["properties"].as_object().unwrap();
     let required: Vec<&str> = schema["required"].as_array().unwrap().iter().filter_map(|r| r.as_str()).collect();
-    let problem = if let Some(bad) = args.keys().find(|k| !props.contains_key(*k)) {
+    let problem = if let Some(bad) = args.keys().find(|k| !props.contains_key(*k) && k.as_str() != crate::rights::VIEWER_KEY && k.as_str() != crate::rights::ADMIN_KEY) {
         Some(format!("{name}() got an unexpected keyword argument '{bad}'"))
     } else {
         let missing: Vec<&str> = required.iter().copied().filter(|r| !args.contains_key(*r)).collect();

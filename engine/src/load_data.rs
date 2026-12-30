@@ -113,6 +113,54 @@ struct Item {
 /// Refused rows by reason, with up to SHOW of each (file, row, fields).
 /// One load item's rows, compact (item 5, Dec 13): each number cell's coordinate (`nd` a cell)
 /// and value; text cells and refused rows as checked.
+/// Rows from which a load is planned on every core (par_plan); NIISA_PAR_PLAN_MIN sets it (tests).
+fn par_plan_min() -> usize {
+    std::env::var("NIISA_PAR_PLAN_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(100_000)
+}
+
+/// NIISA_SERIAL_PLAN=1: every load planned one row at a time, as before Dec 26.
+fn serial_plan() -> bool {
+    std::env::var("NIISA_SERIAL_PLAN").is_ok_and(|v| v == "1")
+}
+
+/// NIISA_CHECK_PAR_PLAN=1: a load planned on every core is planned one row at a time too, and
+/// the two must be the same cells in the same order with the same values (tests).
+fn check_par_plan() -> bool {
+    std::env::var("NIISA_CHECK_PAR_PLAN").is_ok_and(|v| v == "1")
+}
+
+/// A set-mode load's number rows planned as `Ordered::insert` one row at a time plans them: each
+/// cell once, at its first row's place, holding its last row's value (0 clears). The rows are
+/// sorted by coordinate on every core to find a cell's rows, then each cell is built on any core.
+fn par_plan(model: &crate::model::Model, c: usize, nd: usize, coords: &[u32], vals: &[i128]) -> Vec<(CellKey, Option<In>)> {
+    let n = vals.len();
+    let coord = |i: usize| &coords[i * nd..(i + 1) * nd];
+    let mut idx: Vec<u32> = (0..n as u32).collect();
+    idx.par_sort_unstable_by(|&a, &b| coord(a as usize).cmp(coord(b as usize)).then(a.cmp(&b)));
+    // For a cell's first row, its last row; u32::MAX for every other row.
+    let mut last_of = vec![u32::MAX; n];
+    let mut i = 0;
+    while i < n {
+        let mut j = i;
+        while j + 1 < n && coord(idx[j + 1] as usize) == coord(idx[i] as usize) {
+            j += 1;
+        }
+        last_of[idx[i] as usize] = idx[j];
+        i = j + 1;
+    }
+    drop(idx);
+    (0..n)
+        .into_par_iter()
+        .filter(|&i| last_of[i] != u32::MAX)
+        .map(|i| {
+            let k = coord(i).to_vec();
+            let scale = model.cell_type(c, &k).scale;
+            let v = vals[last_of[i] as usize];
+            ((c, k), if v == 0 { None } else { Some(In::Num(Dec::scaled(v, scale))) })
+        })
+        .collect()
+}
+
 #[derive(Default)]
 struct ItemRows {
     nd: usize,
@@ -188,7 +236,7 @@ impl<K: Key> Api<K> {
     fn load_plan(&self, args: &Map<String, Value>) -> Res<LoadStep> {
         let loads = args.get("loads").filter(|l| !l.is_null());
         if loads.is_none() && !truthy(args.get("cube")) {
-            return Err(api_err("load_data needs a cube.", self.cube_names(), "Name the cube to load into."));
+            return Err(api_err("load_data needs a cube.", self.seen_cube_names(), "Name the cube to load into."));
         }
         let given = |k: &str| args.get(k).is_some_and(|v| !v.is_null());
         if loads.is_some() && (truthy(args.get("cube")) || given("file") || args.get("mode").is_some_and(|m| m != "set") || given("clear")) {
@@ -332,19 +380,32 @@ impl<K: Key> Api<K> {
             let mut sums: Ordered<(Option<V>, i128, u32)> = if add { Ordered::with_capacity(mine.n) } else { Ordered::default() };
             let mut cleared: std::collections::HashSet<Vec<u32>> = Default::default();
             if let Some(slice) = &item.clear {
-                for coord in self.clear_cells(c, slice)? {
+                let cells = self.clear_cells(c, slice)?;
+                // Security step 2b: clear empties only cells the caller may write.
+                let unwritten = self.cube_rights_of(c).map_or(0, |r| cells.iter().filter(|k| r.level(k) < 2).count());
+                if unwritten > 0 {
+                    return Err(api_err(format!("You may not write {unwritten} of the cells clear would empty."), vec!["clear".into()], "Narrow clear to cells your roles may write, or ask a model admin to change the grants."));
+                }
+                for coord in cells {
                     cleared.insert(coord.clone());
                     planned.insert((c, coord), None);
                 }
             }
             let t = std::time::Instant::now();
+            // Dec 26 (0.2 item 2): a big load that only sets numbers is planned on every core, the
+            // same cells in the same order (see par_plan); the rest one row at a time, below.
+            let par = (!add && item.clear.is_none() && mine.vals.len() >= par_plan_min() && !serial_plan()
+                && !mine.other.iter().any(|(_, r)| matches!(r.res, Ok(Cell::Text(..)))))
+                .then(|| par_plan(self.model(), c, nd, &mine.coords, &mine.vals));
             // Number cells, then text cells: a cell is one or the other, so each keeps its file order.
             let texts = mine.other.iter().filter_map(|(_, r)| match &r.res {
                 Ok(Cell::Text(k, t)) => Some((k, t)),
                 _ => None,
             });
             let nums = mine.coords.chunks_exact(nd.max(1)).zip(&mine.vals).map(|(k, v)| (k, v));
-            for cell in nums.map(Either::Num).chain(texts.map(Either::Text)) {
+            let check_par = par.is_some() && check_par_plan();
+            let one_by_one = par.is_none() || check_par;
+            for cell in nums.map(Either::Num).chain(texts.map(Either::Text)).filter(|_| one_by_one) {
                 match cell {
                     Either::Num((k, v)) => {
                         let coord = k[..nd].to_vec();
@@ -387,6 +448,12 @@ impl<K: Key> Api<K> {
                     }
                 }
             }
+            if check_par {
+                let a: Vec<String> = planned.iter().map(|(k, v)| format!("{k:?}={v:?}")).collect();
+                let b: Vec<String> = par.as_ref().unwrap().iter().map(|(k, v)| format!("{k:?}={v:?}")).collect();
+                assert!(a == b, "NIISA_CHECK_PAR_PLAN: the parallel plan differs ({} cells against {})", b.len(), a.len());
+                planned = Ordered::default();
+            }
             rows_s += t.elapsed().as_secs_f64();
             let t = std::time::Instant::now();
             // A sum is checked as check_input checks a value: at most 18 digits at the store scale.
@@ -413,6 +480,15 @@ impl<K: Key> Api<K> {
             drop(mine);
             let t = std::time::Instant::now();
             let before = entries.len();
+            if let Some(par) = par {
+                // Each cell's old value on every core (reads take no lock), kept in plan order.
+                let olds: Vec<Option<V>> = par.par_iter().map(|(k, _)| self.value(None, c, &k.1)).collect();
+                for ((k, new), old) in par.into_iter().zip(olds) {
+                    if !same_value(old, new.as_ref()) {
+                        entries.push((k, old, new));
+                    }
+                }
+            }
             for (k, new) in planned.into_entries() {
                 let old = match sums.get(&k) {
                     Some((old, ..)) => *old,
@@ -754,7 +830,7 @@ impl<K: Key> Api<K> {
                                    "Give each entry a cube and a file, and optionally a mode and a clear slice; the other options apply to the whole call."));
             }
             if !truthy(e.get("cube")) {
-                return Err(api_err("Each entry in loads needs a cube.", self.cube_names(), example));
+                return Err(api_err("Each entry in loads needs a cube.", self.seen_cube_names(), example));
             }
             items.push(Item {
                 cube: e["cube"].clone(),

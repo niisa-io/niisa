@@ -27,7 +27,7 @@ pub struct UiConfig {
     pub started: std::time::Instant,
 }
 /// The tools the page may call: reads only. Writes come later, in a sandbox, on request.
-pub const READ_TOOLS: [&str; 7] = ["describe_model", "search_elements", "read_slice", "read_cells", "explain_cell", "drill_through", "server_log"];
+pub const READ_TOOLS: [&str; 8] = ["describe_model", "search_elements", "read_slice", "read_cells", "explain_cell", "drill_through", "server_log", "check_rights"];
 const MAX_BODY: usize = 64 << 20; // an imported CSV file travels in the body
 
 /// A token for this run: 128 bits from the system's random source.
@@ -66,7 +66,7 @@ fn call(hub: &Arc<parking_lot::RwLock<Hub>>, config: &UiConfig, body: &[u8]) -> 
         return json!({"ok": true, "result": v});
     }
     // A model still opening is worth a moment; the server page itself shows what is opening.
-    if !matches!(tool, "access_info" | "restart" | "open_model") {
+    if !matches!(tool, "access_info" | "access_on" | "restart" | "open_model") {
         crate::opening::wait(hub, tool, req["arguments"]["model"].as_str(), std::time::Duration::from_secs(1));
     }
     if tool == "server_info" {
@@ -79,6 +79,13 @@ fn call(hub: &Arc<parking_lot::RwLock<Hub>>, config: &UiConfig, body: &[u8]) -> 
                       "open_sandboxes": open, "models": models, "details": hub.details(),
                       "safe": hub.safe(), "unavailable": hub.unavailable_list(), "trash": if hub.has_trash() { json!(hub.trash_names().len()) } else { Value::Null },
                       "sessions": crate::sessions::list(&hub.open_pairs()), "series": crate::sessions::series()});
+    }
+    if tool == "rights_grid" {
+        let hub = crate::sessions::hold_read(hub, None, tool, req["arguments"]["model"].as_str());
+        return match hub.rights_grid(&req["arguments"]) {
+            Ok(v) => json!({"ok": true, "result": v}),
+            Err(e) => json!({"ok": false, "result": e}),
+        };
     }
     if tool == "dimension_children" {
         let a = &req["arguments"];
@@ -126,8 +133,17 @@ fn call(hub: &Arc<parking_lot::RwLock<Hub>>, config: &UiConfig, body: &[u8]) -> 
         if cells.is_empty() || cells.len() > 500 {
             return json!({"ok": false, "result": {"problem": format!("read_grid takes 1 to 500 cells, not {}.", cells.len())}});
         }
+        // Display formats (step 3): with a locale, each value's display text too.
+        let locale = match a.get("locale").filter(|l| !l.is_null()) {
+            None => None,
+            Some(l) => match l.as_str().and_then(crate::locale::known_or_none) {
+                Some(crate::locale::NONE) => None, // values exactly as stored
+                Some(k) => Some(k),
+                None => return json!({"ok": false, "result": {"problem": format!("{l} is not a locale niisa shows."), "valid_options": crate::formats::locale_names()}}),
+            },
+        };
         let hub = crate::sessions::hold_read(hub, None, tool, req["arguments"]["model"].as_str());
-        return match hub.read_grid(a.get("model"), a["cube"].as_str().unwrap_or(""), &cells) {
+        return match hub.read_grid(a.get("model"), a["cube"].as_str().unwrap_or(""), &cells, locale) {
             Ok(v) => json!({"ok": true, "result": v}),
             Err(e) => json!({"ok": false, "result": e}),
         };
@@ -192,13 +208,14 @@ fn call(hub: &Arc<parking_lot::RwLock<Hub>>, config: &UiConfig, body: &[u8]) -> 
         };
     }
     // Restart: the server runs its binary again, as it was started (a newer installed build takes
-    // over). Refused while sandboxes are open (they live in memory only); waits for a busy call.
+    // over). Open sandboxes come back (durable sandboxes): refused only while one is open that
+    // would not (Api::lost_on_restart); waits for a busy call.
     // Agents' `niisa connect` sessions reconnect by themselves; the page waits and reconnects.
     if tool == "restart" {
         let hub_guard = crate::sessions::hold_read(hub, None, tool, None);
-        let open = hub_guard.open_list();
+        let open = hub_guard.lost_list();
         if !open.is_empty() {
-            return json!({"ok": false, "result": {"problem": format!("Restart refused: {} open sandbox(es) would be lost ({}).", open.len(), open.join(", ")),
+            return json!({"ok": false, "result": {"problem": format!("Restart refused: {} open sandbox(es) would not come back ({}).", open.len(), open.join(", ")),
                                                   "valid_options": open, "suggestion": "Commit or discard them, then restart."}});
         }
         drop(hub_guard);
@@ -270,7 +287,22 @@ fn call(hub: &Arc<parking_lot::RwLock<Hub>>, config: &UiConfig, body: &[u8]) -> 
         let lines = std::fs::read_to_string(crate::access::log_path(&folder)).unwrap_or_default();
         let log: Vec<Value> = lines.lines().rev().take(30).filter_map(|l| serde_json::from_str::<Value>(l).ok())
             .map(|e| json!({"ts": e["ts"], "by": e["by"], "what": e["what"]})).collect();
-        return json!({"ok": true, "result": {"folder": true, "store": has, "access": store, "log": log}});
+        return json!({"ok": true, "result": {"folder": true, "store": has, "access": store, "log": log, "server_principal": crate::sessions::server_principal()}});
+    }
+    // Turn access control on from the Access tab (the user, Dec 29): a store with the principal
+    // the server runs as (the one local sessions act for) as server admin, as niisa access on.
+    if tool == "access_on" {
+        let Some(folder) = crate::access::folder() else {
+            return json!({"ok": false, "result": {"error": "ApiError", "problem": "This server serves one model, so it has no access store."}});
+        };
+        let admin = crate::sessions::server_principal();
+        return match crate::access::turn_on(&folder, &admin) {
+            Ok(what) => {
+                crate::log::event(crate::log::Level::Info, "access_turned_on", json!({"by": "explorer", "server_admin": admin}));
+                json!({"ok": true, "result": {"done": what}})
+            }
+            Err(problem) => json!({"ok": false, "result": {"error": "ApiError", "problem": problem}}),
+        };
     }
     // Revoke a token from the Access tab: the revoke_token tool, as a server admin calls it.
     if tool == "revoke_token" {
@@ -420,6 +452,9 @@ fn session(hub: Arc<parking_lot::RwLock<Hub>>, config: &UiConfig, stream: TcpStr
                 Err(e) => respond(&mut out, "400 Bad Request", "application/json", json!({"error": e}).to_string().as_bytes()),
             }
         }
+        // The server's default locale (locale.rs): the Explorer shows it until a person chooses
+        // their own (kept in their browser); it is chosen in Niisa Control.
+        ("GET", "/locale") => respond(&mut out, "200 OK", "application/json", crate::locale::json().to_string().as_bytes()),
         ("GET", "/ui.js") => respond(&mut out, "200 OK", "text/javascript; charset=utf-8", SCRIPT.as_bytes()),
         ("GET", "/ui.css") => respond(&mut out, "200 OK", "text/css; charset=utf-8", STYLE.as_bytes()),
         ("OPTIONS", "/call") if !cors.is_empty() => respond_with(&mut out, "204 No Content", "text/plain", b"",
@@ -591,10 +626,10 @@ fn restart_soon(hub: Arc<parking_lot::RwLock<Hub>>, normal: bool) {
         std::thread::sleep(std::time::Duration::from_millis(300));
         let held = crate::sessions::write_absorbed(&hub);
         let _busy = log::IN_CALL.read().unwrap_or_else(|p| p.into_inner());
-        let open = held.open_list();
+        let open = held.lost_list();
         if !open.is_empty() {
             log::event(log::Level::Warn, "restart_cancelled", json!({"open_sandboxes": open}));
-            return; // a sandbox opened meanwhile: it would be lost
+            return; // a sandbox meanwhile became one a restart would lose
         }
         // Answers of calls that just finished are written after their locks are released: let
         // them go out, so a session reconnecting resends only calls that never ran.

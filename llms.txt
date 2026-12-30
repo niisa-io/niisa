@@ -10,19 +10,25 @@ Key facts for agents:
 - Keep reads bounded: `read_slice` with a parent and `top`/`limit`, not whole hierarchies.
 - Build models through MCP: `create_model`, `add_dimension`, `load_dimension`, `add_cube`, `save_rule`, `load_data` (files in the import folder), in a sandbox, then commit.
 - Swarms: many agents can work one model at once on one shared server. Give each worker its own slice and named sandbox; workers report, a manager reviews (`diff_sandbox`; with access control on, a sandbox's opener and a model admin can read it) and commits. Your runner starts the agents. See docs/swarms.md.
+- Rights: a session acts for a principal whose roles may be limited on models and cubes, and inside a model on dimensions, attributes, elements and cells (grants and rights rules). What it may not read answers as unknown; a cell it may not read is `{"access": "none"}`, one it may not write is marked read only. Call `guide` with topic `rights`.
 - Errors carry a stable type (`error`), what was wrong (`problem`), the valid choices (`valid_options`) and how to fix the request (`suggestion`).
-- Limits: models live in memory on one machine (about 16 bytes a cell); open sandboxes are lost on a restart, committed work is not; restarts and structure changes take minutes on large models; rights stop at models and cubes; over HTTP, a bearer token on every request and TLS off 127.0.0.1; history reaches back 90 days; each call has a work budget (300 s by default) and is refused, changing nothing, if it goes over. All of them: docs/limits.md.
+- Limits: models live in memory on one machine (about 16 bytes a cell); committed work and open sandboxes survive a restart (a sandbox whose model changed structure since it opened comes back refreshed); restarts and structure changes take minutes on large models; over HTTP, a bearer token on every request and TLS off 127.0.0.1; history reaches back 90 days; each call has a work budget (300 s by default) and is refused, changing nothing, if it goes over. All of them: docs/limits.md.
 
 ## Docs
 
+- [Reference site](https://www.niisa.io/docs/): every page below, for the latest release
 - [README](https://github.com/niisa-io/niisa/blob/main/README.md): what niisa is, install, quick start, limits
 - [AGENTS.md](https://github.com/niisa-io/niisa/blob/main/AGENTS.md): how agents use niisa (tools, workflow, building a model) and contribute to it
 - [Tools](https://github.com/niisa-io/niisa/blob/main/docs/tools.md): every MCP tool and its parameters
+- [REST API](https://github.com/niisa-io/niisa/blob/main/docs/rest-api.md): every tool as `POST /v1/tools/{tool}`, a cube as a flat table (JSON or CSV) for report tools, the OpenAPI description, and a one-file Python client
 - [Limits](https://github.com/niisa-io/niisa/blob/main/docs/limits.md): what niisa does not do, and where it slows down, as measured
+- [Reporting an issue](https://github.com/niisa-io/niisa/blob/main/docs/reporting-issues.md): `report_issue` and `niisa report` write an issue ready to file; nothing is sent
 - [Model format](https://github.com/niisa-io/niisa/blob/main/docs/model-format.md): dimensions, cubes, rules and functions
 - [Loading data](https://github.com/niisa-io/niisa/blob/main/docs/loading.md): `load_data`, `load_dimension` and the import folder
 - [Sandboxes](https://github.com/niisa-io/niisa/blob/main/docs/sandboxes.md): planning, committing and undoing
 - [Many agents at once](https://github.com/niisa-io/niisa/blob/main/docs/swarms.md): running a swarm on one model
+- [Who may do what](https://github.com/niisa-io/niisa/blob/main/docs/access.md): principals, roles, tokens, and rights from models down to cells
+- [Rights for agents](https://github.com/niisa-io/niisa/blob/main/engine/src/guide/rights.md): what a limited agent sees, and how a model admin sets grants and rights rules
 - [Security](https://github.com/niisa-io/niisa/blob/main/SECURITY.md): the trust model and how to report a vulnerability
 
 ## Examples

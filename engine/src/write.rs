@@ -387,8 +387,13 @@ fn at_type_scale(raw: i64, store_scale: u32, scale: u32) -> Dec {
     Dec::from_big(Dec::scaled(raw as i128, store_scale).quantize(scale), scale)
 }
 
+/// The key an op_id's answer is kept under: the caller's own, so another principal giving the
+/// same op_id neither gets that answer nor has its call skipped (security review, Dec 28).
 pub(crate) fn op_key(op_id: &Value) -> String {
-    op_id.to_string()
+    match crate::rights::principal() {
+        Some(p) => format!("{}\u{1f}{op_id}", p.to_lowercase()),
+        None => op_id.to_string(),
+    }
 }
 
 /// Python's sort key for a cell key: (cube name, coordinate).
@@ -501,7 +506,7 @@ impl<K: Key> Api<K> {
         ))
     }
 
-    fn label(&self, cube: usize, coord: &[u32]) -> String {
+    pub(crate) fn label(&self, cube: usize, coord: &[u32]) -> String {
         coord
             .iter()
             .enumerate()
@@ -713,7 +718,9 @@ impl<K: Key> Api<K> {
         if let Some(o) = overlay {
             return self.apply_in(o, items);
         }
-        let (batch, texts) = self.split_inputs(items);
+        let mut cells: Vec<(usize, Option<Vec<Vec<u32>>>)> = Vec::new();
+        let (batch, texts) = self.split_inputs(items.inspect(|(k, _)| crate::rights::log_cell(&mut cells, k)));
+        self.note_cells_changed(cells);
         if !batch.is_empty() {
             let inputs = batch.len();
             let start = std::time::Instant::now();
@@ -788,6 +795,11 @@ impl<K: Key> Api<K> {
         m.into_iter().collect()
     }
 
+    /// Durable sandboxes: a restored sandbox's overlay (sandbox_files.rs).
+    pub(crate) fn build_overlay(&mut self, writes: &Ordered<Write>) -> Res<u32> {
+        self.build(writes)
+    }
+
     /// A new overlay over the current base with the writes replayed.
     fn build(&mut self, writes: &Ordered<Write>) -> Res<u32> {
         let id = self.new_overlay();
@@ -801,7 +813,7 @@ impl<K: Key> Api<K> {
     /// A sandbox's overlay over the current base with `writes` replayed: in the base's engine,
     /// or, given a Side (8a.3), an empty overlay in that Side's engine (which already holds the
     /// writes' numbers) with the text writes in the text store. Returns (overlay, side id).
-    fn install_overlay(&mut self, writes: &Ordered<Write>, side: Option<Side<K>>) -> Res<(u32, Option<u32>)> {
+    pub(crate) fn install_overlay(&mut self, writes: &Ordered<Write>, side: Option<Side<K>>) -> Res<(u32, Option<u32>)> {
         let Some(mut side) = side else { return Ok((self.build(writes)?, None)) };
         let id = self.engine.reserve_overlay_id();
         self.text.create_overlay(id);
@@ -1117,7 +1129,14 @@ impl<K: Key> Api<K> {
             Some(f) => self.sandboxes[self.sandbox_index(f)?].work().brought.as_ref().map(|b| b.0.clone()),
             None => back,
         };
-        let mut built = self.replay_ops_with(&ops, &writes, old, from_engine, None, false, back.as_ref())?;
+        // Dec 26: a revert putting deleted elements back (with no rule to work out again) brings
+        // them back empty on the derive path; their values are written after (Api::write_back).
+        let fast_back = from.is_none() && revert.is_some() && back.is_none() && deleted.is_empty() && self.put_back_fast(&ops, &writes);
+        let none = Ordered::default();
+        let built = if fast_back { self.replay_ops_with(&ops, &none, old, true, None, false, None) } else { self.replay_ops_with(&ops, &writes, old, from_engine, None, false, back.as_ref()) };
+        *self.compiled.ahead.lock().unwrap() = None;
+        let mut built = built?;
+        let back_values = if fast_back { Some(built.mv.writes(&writes).0) } else { None };
         let (brought, brought_texts) = (built.brought, built.brought_texts);
         let mut copied = std::mem::take(&mut built.writes);
         // Dec 5 (api.py): a copy of a sandbox opened before deletes the base committed since leaves
@@ -1164,6 +1183,14 @@ impl<K: Key> Api<K> {
             opened: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()),
             by: crate::sessions::caller().0,
         });
+        if let Some(values) = back_values {
+            let si = self.sandboxes.len() - 1;
+            let op_id = json!(format!("revert-v{}", revert.map(py_str).unwrap_or_default().unwrap_or_default()));
+            if let Err(e) = self.write_back(si, &values, &op_id) {
+                let _ = self.discard_sandbox(&json!(sid));
+                return Err(e);
+            }
+        }
         let n_writes = self.sandboxes.last().unwrap().work().writes.len();
         let mut result = Map::new();
         result.insert("context".into(), self.context(None, Some(&sid))?);
@@ -1379,7 +1406,7 @@ impl<K: Key> Api<K> {
     // ----- 6. write_cells ----------------------------------------------------------------------
     pub fn write_cells(&mut self, args: &Map<String, Value>) -> Res<Value> {
         if !truthy(args.get("cube")) {
-            return Err(api_err("write_cells needs a cube.", self.cube_names(), "Name the cube to write to."));
+            return Err(api_err("write_cells needs a cube.", self.seen_cube_names(), "Name the cube to write to."));
         }
         match args.get("sandbox") {
             None | Some(Value::Null) => self.write_and_commit(args),
@@ -1414,9 +1441,9 @@ impl<K: Key> Api<K> {
     pub fn write_shared(&self, tool: &str, args: &Map<String, Value>) -> Res<Value> {
         if !truthy(args.get("cube")) {
             return Err(if tool == "copy_slice" {
-                api_err("copy_slice needs a cube.", self.cube_names(), "Name the cube to copy in.")
+                api_err("copy_slice needs a cube.", self.seen_cube_names(), "Name the cube to copy in.")
             } else {
-                api_err("write_cells needs a cube.", self.cube_names(), "Name the cube to write to.")
+                api_err("write_cells needs a cube.", self.seen_cube_names(), "Name the cube to write to.")
             });
         }
         let sid = as_str(args.get("sandbox").unwrap_or(&Value::Null));
@@ -1473,12 +1500,16 @@ or 'scale' to multiply what is there by the value.",
         let mut planned: Ordered<Option<In>> = Ordered::default();
         let mut spreads: Vec<Map<String, Value>> = Vec::new();
         let mut patterns: Vec<(CellKey, Pattern)> = Vec::new();
+        let rights = self.cube_rights_of(c); // security step 2: every cell written needs write
         for item in cells {
             let Some(obj) = item.as_object().filter(|o| o.contains_key("cell") && o.contains_key("value")) else {
                 return Err(api_err("Each item must have 'cell' and 'value'.", vec!["cell".into(), "value".into()],
                                    r#"Give items like {"cell": {"Account": "Sales", ...}, "value": "100.00"}."#));
             };
             let coord = self.coord(c, &obj["cell"])?;
+            if let Some(r) = rights.as_ref().filter(|r| r.level(&coord) < 2) {
+                return Err(self.unwritable_cell(c, &coord, r));
+            }
             let value = &obj["value"];
             let key: CellKey = (c, coord.clone());
             if self.model().cell_type(c, &coord).text {
@@ -1514,6 +1545,11 @@ or 'scale' to multiply what is there by the value.",
             } else {
                 let sb = &self.sandboxes[si];
                 let (parts, shares, filled) = self.spread(sb, c, &coord, value, &spread, mode, shape_from)?;
+                let denied = rights.as_ref().map_or(0, |r| parts.iter().filter(|(k, _)| r.level(k) < 2).count());
+                if denied > 0 {
+                    return Err(api_err(format!("The spread onto {} would change {denied} cells you may not write.", self.label(c, &coord)), vec![],
+                                       "A spread changes every cell under the total, so it needs write on all of them. Write the cells you may write instead, or ask a model admin to change the grants."));
+                }
                 if let Some(shares) = shares {
                     patterns.push((key, Pattern { shares, version: None, method: spread.clone(), op_id: op_id.clone(), shape_from: shape_from.cloned() }));
                 }
@@ -1721,7 +1757,7 @@ or 'scale' to multiply what is there by the value.",
     // ----- copy_slice (8a.5d) ------------------------------------------------------------------
     pub fn copy_slice(&mut self, args: &Map<String, Value>) -> Res<Value> {
         if !truthy(args.get("cube")) {
-            return Err(api_err("copy_slice needs a cube.", self.cube_names(), "Name the cube to copy in."));
+            return Err(api_err("copy_slice needs a cube.", self.seen_cube_names(), "Name the cube to copy in."));
         }
         match args.get("sandbox") {
             None | Some(Value::Null) => self.direct("copy slice", args, |api, sid| api.copy_in(sid, args, true)),
@@ -1880,6 +1916,17 @@ or 'scale' to multiply what is there by the value.",
                                "Narrow it with filter (for example one entity or version at a time), or load a file with load_data."));
         }
         let _ = order;
+        if let Some(r) = self.cube_rights_of(c) {
+            // Security step 2: sources need read, every cell written needs write.
+            let unread = sources.iter().filter(|(k, _)| r.level(k) < 1).count();
+            if unread > 0 {
+                return Err(api_err(format!("You may not read {unread} of the source cells."), vec![], "Narrow the copy with filter to cells your roles may read and write, or ask a model admin to change the grants."));
+            }
+            let unwritten = planned.keys().filter(|k| r.level(k) < 2).count();
+            if unwritten > 0 {
+                return Err(api_err(format!("You may not write {unwritten} of the cells this copy would change."), vec![], "Narrow the copy with filter to cells your roles may read and write, or ask a model admin to change the grants."));
+            }
+        }
         let mut ordered: Ordered<Option<In>> = Ordered::default();
         for (k, v) in planned {
             ordered.insert((c, k), v.map(In::Num));
@@ -2335,12 +2382,24 @@ or write leaf cells directly.", self.meta.settings.max_new_spread_cells),
         let mut written: Vec<(CellKey, Write)> = merged.iter().map(|(k, w)| (k.clone(), w.clone())).collect();
         sort_keys(&cube_names, &mut written);
         // Every changed input is counted; only those shown are named.
+        // Security step 3: cells the caller may not read are counted, never named or valued.
+        let limited_view = crate::rights::active();
+        let rights_by_cube: Vec<Option<crate::rights::CubeRights>> =
+            if limited_view { (0..self.meta.cubes.len()).map(|c| self.cube_rights_of(c)).collect() } else { Vec::new() };
+        let hidden_in = |meta: &crate::meta::Meta, c: usize, coord: &[u32]| -> bool {
+            limited_view
+                && (meta.cubes[c].dims.iter().zip(coord).any(|(&d, &e)| !crate::rights::sees(&meta.dimensions[d], e))
+                    || rights_by_cube.get(c).and_then(Option::as_ref).is_some_and(|r| r.level(coord) == 0))
+        };
         let mut changes = Vec::new();
         let mut total = 0;
+        let mut unread = 0;
         for ((c, coord), w) in &written {
             let mine = self.value(Some(sb.overlay), *c, coord);
             let theirs = theirs_at(*c, coord);
-            if !v_eq(mine, theirs) {
+            if !v_eq(mine, theirs) && hidden_in(&self.meta, *c, coord) {
+                unread += 1;
+            } else if !v_eq(mine, theirs) {
                 total += 1;
                 if changes.len() < limit {
                     changes.push(json!({"cube": cube_names[*c], "cell": self.names(*c, coord), "sandbox": out(mine),
@@ -2351,8 +2410,11 @@ or write leaf cells directly.", self.meta.settings.max_new_spread_cells),
         let mut result = Map::new();
         result.insert("context".into(), self.context(None, Some(&sid))?);
         result.insert("against".into(), json!(against.clone().unwrap_or_else(|| "base".into())));
-        result.insert("changed_inputs".into(), json!(total));
+        result.insert("changed_inputs".into(), json!(total + unread));
         result.insert("changes".into(), Value::Array(changes));
+        if unread > 0 {
+            result.insert("changes_you_cannot_read".into(), json!(unread));
+        }
         let mut result = crate::api::with_fixed(result, "changes");
         if total > limit {
             result.insert("truncated".into(), json!(format!("{total} changed inputs, showing {limit}. Raise limit (up to {MAX_ROWS}).")));
@@ -2361,10 +2423,14 @@ or write leaf cells directly.", self.meta.settings.max_new_spread_cells),
             let moved = self.base_changes_since(sb.base_version)?;
             let in_base = self.writes_in_base(self.sandbox_index(&sid)?);
             let base_names = |c: usize, coord: &[u32]| names_in(self.base_meta(), c, coord);
+            let shown_moved: Vec<_> = moved.iter().filter(|(k, _)| !hidden_in(self.base_meta(), k.0, &k.1)).collect();
+            if shown_moved.len() < moved.len() {
+                result.insert("base_changes_you_cannot_read".into(), json!(moved.len() - shown_moved.len()));
+            }
             result.insert(
                 "base_changes_since_branch".into(),
                 Value::Array(
-                    moved
+                    shown_moved
                         .iter()
                         .take(limit)
                         .map(|(k, e)| json!({"cube": base_cubes[k.0], "cell": base_names(k.0, &k.1), "now": out_in(e.new.as_ref()), "version": e.version}))
@@ -2375,12 +2441,18 @@ or write leaf cells directly.", self.meta.settings.max_new_spread_cells),
             let met_cells = met.len();
             result.insert(
                 "conflicts".into(),
-                Value::Array(met.iter().take(limit).map(|k| json!({"cube": base_cubes[k.0], "cell": base_names(k.0, &k.1)})).collect()),
+                Value::Array(met.iter().filter(|k| !hidden_in(self.base_meta(), k.0, &k.1)).take(limit)
+                    .map(|k| json!({"cube": base_cubes[k.0], "cell": base_names(k.0, &k.1)})).collect()),
             );
             let mine: Vec<Vec<String>> = sb.structure.iter().filter(|op| !crate::structure::is_add_op(op)).map(crate::structure::op_key).collect();
             let base_ops = self.structure_since(sb.base_version);
+            let op_hidden = |h: &Value| (limited_view && crate::rights::label_hidden(self.base_meta(), &crate::structure::op_label(h))) || crate::rights::private_hidden(h);
+            let hidden_ops = base_ops.iter().filter(|h| op_hidden(h)).count();
+            if hidden_ops > 0 {
+                result.insert("base_structure_you_cannot_read".into(), json!(hidden_ops));
+            }
             if !base_ops.is_empty() {
-                result.insert("base_structure_since_branch".into(), Value::Array(base_ops.iter().take(limit)
+                result.insert("base_structure_since_branch".into(), Value::Array(base_ops.iter().filter(|h| !op_hidden(h)).take(limit)
                     .map(|h| {
                         let mut m = Map::new();
                         m.insert("version".into(), h["version"].clone());
@@ -2392,7 +2464,9 @@ or write leaf cells directly.", self.meta.settings.max_new_spread_cells),
             let mut ops_met = 0;
             if let Some(Value::Array(c)) = result.get_mut("conflicts") {
                 for h in base_ops.iter().filter(|h| mine.contains(&crate::structure::op_key(h))) {
-                    c.push(crate::structure::op_label(h));
+                    if !op_hidden(h) {
+                        c.push(crate::structure::op_label(h));
+                    }
                     ops_met += 1;
                 }
             }
@@ -2417,16 +2491,24 @@ or write leaf cells directly.", self.meta.settings.max_new_spread_cells),
             result.insert("summed".into(), json!({"cells": summed, "note": SUMMED_NOTE}));
         }
         if !sb.structure.is_empty() {
-            result.insert("structure".into(), Value::Array(sb.structure.iter().take(limit).cloned().collect()));
+            let ops: Vec<&Value> = sb.structure.iter().filter(|op| !(limited_view && crate::rights::label_hidden(&self.meta, op))).collect();
+            result.insert("structure".into(), Value::Array(ops.iter().take(limit).map(|op| (*op).clone()).collect()));
+            if ops.len() < sb.structure.len() {
+                result.insert("structure_you_cannot_read".into(), json!(sb.structure.len() - ops.len()));
+            }
         }
         if let Some(cells) = args.get("cells").filter(|x| truthy(Some(x))) {
             let Some(cube) = args.get("cube").filter(|x| truthy(Some(x))) else {
-                return Err(api_err("Comparing cells needs the cube they belong to.", self.cube_names(), "Pass cube as well as cells."));
+                return Err(api_err("Comparing cells needs the cube they belong to.", self.seen_cube_names(), "Pass cube as well as cells."));
             };
             let c = self.cube(cube)?;
             let mut compared = Vec::new();
             for cell in cells.as_array().cloned().unwrap_or_default().iter().take(100) {
                 let coord = self.coord(c, cell)?;
+                if hidden_in(&self.meta, c, &coord) {
+                    compared.push(json!({"cell": self.names(c, &coord), "sandbox": {"access": "none"}, "against": {"access": "none"}}));
+                    continue;
+                }
                 let (a, b) = (self.value(Some(sb.overlay), c, &coord), theirs_at(c, &coord));
                 let mut entry = Map::new();
                 entry.insert("cell".into(), self.names(c, &coord));
@@ -2450,7 +2532,7 @@ or write leaf cells directly.", self.meta.settings.max_new_spread_cells),
         done
     }
 
-    fn refresh_sandbox_now(&mut self, sandbox: &Value) -> Res<Value> {
+    pub(crate) fn refresh_sandbox_now(&mut self, sandbox: &Value) -> Res<Value> {
         let _accepted = crate::engine::budget::pause(); // finishes work already accepted
         let sid = as_str(sandbox);
         let si = self.sandbox_index(&sid)?;
@@ -2715,11 +2797,30 @@ or write leaf cells directly.", self.meta.settings.max_new_spread_cells),
         let warnings: Vec<&str> =
             if n == 0 && sb.structure.is_empty() { vec!["The sandbox has no writes; committing it changes nothing."] } else { vec![] };
         self.sandboxes[si].work_mut().validated = if violations.is_empty() { Some(n) } else { None };
-        let found = self.rule_warnings(si);
+        let mut found = self.rule_warnings(si);
+        let mut unread = 0;
+        if crate::rights::active() {
+            // Security step 3: counted, never named or valued.
+            let before = violations.len();
+            violations.retain(|v| !self.hidden_cell(&v["cube"], &v["cell"]));
+            unread = before - violations.len();
+            for w in found.iter_mut() {
+                let cube = w["cube"].clone();
+                let Some(examples) = w["examples"].as_array().cloned() else { continue };
+                let shown: Vec<Value> = examples.iter().filter(|x| !self.hidden_cell(&cube, &x["cell"]) && !self.names_hidden(x)).cloned().collect();
+                if shown.len() < examples.len() {
+                    w["examples_you_cannot_read"] = json!(examples.len() - shown.len());
+                    w["examples"] = Value::Array(shown);
+                }
+            }
+        }
         let mut result = Map::new();
         result.insert("context".into(), self.context(None, Some(&sid))?);
-        result.insert("valid".into(), json!(violations.is_empty()));
+        result.insert("valid".into(), json!(violations.is_empty() && unread == 0));
         result.insert("violations".into(), json!(violations));
+        if unread > 0 {
+            result.insert("violations_you_cannot_read".into(), json!(unread));
+        }
         result.insert("warnings".into(), json!(warnings));
         if !found.is_empty() {
             result.insert("rule_warnings".into(), Value::Array(found));
@@ -2931,6 +3032,17 @@ or write leaf cells directly.", self.meta.settings.max_new_spread_cells),
         let sid = as_str(sandbox);
         let mut si = self.sandbox_index(&sid)?;
         self.check_peer_cycles(si)?;
+        // Security step 2b: every cell written is checked again, against the grants as they are now.
+        if self.sandboxes[si].structure.is_empty() {
+            let mut rights: HashMap<usize, Option<crate::rights::CubeRights>> = HashMap::new();
+            let n = self.sandboxes[si].work().writes.iter()
+                .filter(|(k, _)| rights.entry(k.0).or_insert_with(|| self.cube_rights_of(k.0)).as_ref().is_some_and(|r| r.level(&k.1) < 2))
+                .count();
+            if n > 0 {
+                return Err(api_err(format!("Sandbox '{sid}' wrote {n} cells you may no longer write, so it was not committed."),
+                                   vec!["discard_sandbox".into()], "The grants, the rights rules or the cells they read changed since those writes. Discard the sandbox and write again, or ask a model admin."));
+            }
+        }
         // A cell's record is about 200 bytes and 4 a dimension (JSON, with its history entry).
         self.disk_room(self.sandboxes[si].work().writes.len() as u64 * 300)?;
         let mut refreshed = None;
@@ -3157,6 +3269,9 @@ or write leaf cells directly.", self.meta.settings.max_new_spread_cells),
                 self.apply(None, texts.iter().map(|k| (k, work.writes.get(k).unwrap().value.as_ref())))?;
             }
         }
+        let mut cells: Vec<(usize, Option<Vec<Vec<u32>>>)> = Vec::new();
+        logged.iter().for_each(|k| crate::rights::log_cell(&mut cells, k));
+        self.note_cells_changed(cells); // folded numbers skip apply
         crate::structure::phase("commit swap", t);
         // Dec 8 (load back directly): the number cells the sandbox brought back are in the base's
         // engine now (it is the sandbox's); their history goes to load files, as load_data's does.
@@ -3195,6 +3310,7 @@ or write leaf cells directly.", self.meta.settings.max_new_spread_cells),
                 if crate::structure::is_name_label(op) {
                     // Dec 10: and the name (its ledger, which every later compile reads).
                     crate::structure::rename_in_engine(&mut self.engine, op);
+                    *self.compiled.ledger.lock().unwrap() = None; // the base's names changed in place
                 }
                 for other in self.sandboxes.iter_mut().filter(|o| o.side.is_none()) {
                     other.work_mut().labels_back.push(back.clone());

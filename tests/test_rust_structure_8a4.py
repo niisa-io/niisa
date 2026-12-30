@@ -324,6 +324,46 @@ def test_additions_survive_a_restart(binary, tmp_path, stop):
     s.close()
 
 
+def test_a_restart_replays_only_new_structure(binary, tmp_path):
+    """Dec 26 (roadmap item 3): a start keeps its structure replay (structure.cache.json) and the
+    next start replays only the versions committed after it. Starts from the kept replay, checked
+    against a full replay (NIISA_CHECK_STRUCTURE_CACHE=1), from none (NIISA_NO_STRUCTURE_CACHE=1)
+    and from a damaged one all give the same model."""
+    import os
+    from niisa_ref.export import export_dir
+    from test_rust_server import RustServer
+    engine = export_dir(model_dir(tmp_path))
+    cache = engine / "structure.cache.json"
+
+    def start(name, **env):
+        return RustServer(binary, engine, durable=True, env={**os.environ, **env}, stderr_path=tmp_path / f"{name}.err")
+
+    s = start("1")
+    run(s, CHANGES)
+    before = run(s, PROBES)
+    s.close()
+    assert not cache.exists()  # versions committed while serving: kept at the next start
+    s = start("2")
+    assert strip(run(s, PROBES)) == strip(before)
+    kept = json.loads(cache.read_text())
+    assert kept["through"] == 2
+    sid = run(s, [("create_sandbox", {})], start=49)[0]["sandbox"]
+    run(s, [add(sid, ["Travel"], under="Opex"), write(sid, "Travel", "5"), ("commit_sandbox", {"sandbox": sid})], start=50)
+    after = run(s, PROBES + [read(None, "Opex", "Local Amt")], start=60)
+    s.close()
+    for i, env in enumerate([{"NIISA_CHECK_STRUCTURE_CACHE": "1"}, {}, {"NIISA_NO_STRUCTURE_CACHE": "1"}]):
+        s = start(f"3{i}", **env)
+        assert strip(run(s, PROBES + [read(None, "Opex", "Local Amt")], start=90)) == strip(after), env
+        s.close()
+        if i == 0:
+            assert json.loads(cache.read_text())["through"] == 4
+    cache.write_text(cache.read_text()[:-40] + "x" * 40)  # damaged: not used, written again
+    s = start("4")
+    assert strip(run(s, PROBES + [read(None, "Opex", "Local Amt")], start=90)) == strip(after)
+    s.close()
+    assert json.loads(cache.read_text())["through"] == 4
+
+
 def test_niisa_model_and_compile_keep_additions(binary, tmp_path):
     from niisa_ref.export import export_dir
     engine = export_dir(model_dir(tmp_path))

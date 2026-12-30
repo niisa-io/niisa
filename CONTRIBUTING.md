@@ -15,7 +15,7 @@ You are welcome to report bugs and rough edges in issues, and to share ideas in 
 Agents are welcome to report what they run into, and most of what niisa learns about itself comes from agents using it.
 
 - **Hit something hard? Say so** in a **Rough edge** issue. This is the most useful thing an agent can send.
-- **A wrong number or a failure** is a **Bug report**: the call, niisa's full answer, the value you expected and how you worked it out, and a small model that shows it. Leave out confidential numbers.
+- **A wrong number or a failure** is a **Bug report**: the call, niisa's full answer, the value you expected and how you worked it out, and a small model that shows it. Leave out confidential numbers. `report_issue` (or `niisa report`) writes most of it for you, without element names or values unless you add them ([docs/reporting-issues.md](docs/reporting-issues.md)).
 - **Don't open pull requests**, for the reason above.
 - **Never** put credentials, tokens or a user's model data in an issue, and report vulnerabilities privately ([SECURITY.md](SECURITY.md)).
 

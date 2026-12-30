@@ -416,3 +416,14 @@ def test_random_parity_large_files(binary, setup, seed):
     long runs and set mode keeps the last of many (load planning on every core, Nov 28)."""
     d, imp = setup
     check_parity(binary, d, random_calls(random.Random(seed), imp, 12, most_rows=2000), guard=False)
+
+
+@pytest.mark.parametrize("seed", [4, 6])
+def test_parallel_plan_matches_row_by_row(binary, setup, seed, monkeypatch):
+    """A set-mode load planned on every core (Dec 26; from 100,000 rows) plans the same cells as
+    one row at a time: forced on every load here, each checked against the row-by-row plan
+    (NIISA_CHECK_PAR_PLAN), and the responses at parity with the reference."""
+    monkeypatch.setenv("NIISA_PAR_PLAN_MIN", "1")
+    monkeypatch.setenv("NIISA_CHECK_PAR_PLAN", "1")
+    d, imp = setup
+    check_parity(binary, d, random_calls(random.Random(seed), imp, 12, most_rows=2000), guard=False)

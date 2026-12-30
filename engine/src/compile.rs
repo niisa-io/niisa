@@ -14,7 +14,7 @@ use crate::meta::{attribute_cube_name, attribute_dimension_name, closest, is_sys
 use crate::functions::Existence;
 use crate::write::{py_repr, py_str_repr};
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 #[path = "ledger.rs"]
@@ -39,6 +39,18 @@ impl CompileError {
 }
 
 type Res<T> = Result<T, CompileError>;
+
+/// model.py checked_format: a display format from a model document, checked (docs/display-formats.md).
+fn checked_format(value: &Value, whose: &str) -> Res<()> {
+    let Some(text) = value.as_str() else {
+        return Err(model_err(format!("{whose} has format {}, but a format is text.", py_repr(value)), crate::formats::options(),
+                             Some(crate::formats::FORMAT_SUGGESTION)));
+    };
+    match crate::formats::format_problem(text) {
+        Some(problem) => Err(model_err(format!("{whose}: {problem}"), crate::formats::options(), Some(crate::formats::FORMAT_SUGGESTION))),
+        None => Ok(()),
+    }
+}
 
 fn model_err(problem: impl Into<String>, options: Vec<String>, suggestion: Option<&str>) -> CompileError {
     CompileError { kind: "ModelError", problem: problem.into(), options, suggestion: suggestion.map(String::from) }
@@ -67,6 +79,11 @@ fn py_str(v: &Value) -> String {
 
 /// Python's " ".join(name.split()).
 fn collapse(name: &str) -> String {
+    // Dec 25: a name with no whitespace but single inner spaces is already collapsed (most are):
+    // copied as it is, without the list and join (a million elements a compile).
+    if crate::meta::plain_ascii(name) {
+        return name.to_string();
+    }
     name.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -151,6 +168,12 @@ fn fraction(text: &str) -> Option<W> {
 
 /// model.parse_weight: from a JSON value or outline text.
 pub(crate) fn parse_weight(spec: &Value, place: &str) -> Res<W> {
+    weight_at(spec, || place.to_string())
+}
+
+/// parse_weight, naming the place only when the weight is refused (a dimension's load parses a
+/// weight per child: 1M children made 1M place texts).
+fn weight_at(spec: &Value, place: impl FnOnce() -> String) -> Res<W> {
     let parsed = match spec {
         Value::Bool(_) => None,
         Value::Number(n) => {
@@ -165,7 +188,7 @@ pub(crate) fn parse_weight(spec: &Value, place: &str) -> Res<W> {
     };
     parsed.ok_or_else(|| {
         model_err(
-            format!("Weight {} for {place} is not a number.", py_repr(spec)),
+            format!("Weight {} for {} is not a number.", py_repr(spec), place()),
             ["1", "-1", "0", "0.5", "1/24"].map(String::from).to_vec(),
             Some("Give an integer, a decimal or a fraction such as 1/24."),
         )
@@ -237,6 +260,7 @@ fn parse_type(spec: &str) -> Res<NT> {
 
 // ----- dimensions ------------------------------------------------------------------------------
 
+#[derive(Clone, PartialEq, Debug)]
 struct Elem {
     /// Values of attributes given in the model document, in the order written.
     attr_values: Vec<(String, Value)>,
@@ -244,6 +268,8 @@ struct Elem {
     description: String,
     unit: Value,
     ntype: Option<NT>,
+    /// Display format (docs/display-formats.md); None: the cube's, then the type's.
+    format: Option<String>,
     aliases: Vec<String>,
     hierarchy: Option<String>,
     children: Vec<(u32, W)>,
@@ -260,7 +286,8 @@ struct Dim {
     description: String,
     elements: Vec<Elem>,
     hierarchies: Vec<(String, u32)>,
-    by_name: HashMap<String, u32>,
+    /// Dec 25: Fx hashing (a million names a compile; std's SipHash was a third of get_or_add).
+    by_name: rustc_hash::FxHashMap<String, u32>,
     default: Option<u32>,
     /// An alias attribute shown in place of element names in explanations.
     display_alias: Option<String>,
@@ -276,6 +303,11 @@ struct Dim {
     attr_deleted: Vec<String>,
     /// What an attribute means, by its name as declared (the user, Dec 3).
     attr_descriptions: Vec<(String, String)>,
+    /// Dec 25: some element has an alias in by_name; while none has, every by_name key is the
+    /// normalised name of the element it gives (ledger::Names reads it without checking).
+    has_aliases: bool,
+    /// Dec 25: get_or_add's key buffer.
+    key: String,
 }
 
 impl crate::subsets::Tree for Dim {
@@ -294,24 +326,50 @@ impl crate::subsets::Tree for Dim {
 }
 
 impl Dim {
+    /// Dec 25: what parse_dims made of this dimension, for parse_model_from: without the
+    /// aliases rules see (set after the dimensions) and the caches.
+    fn copy(&self) -> Dim {
+        Dim { attributes: self.attributes.clone(), name: self.name.clone(), description: self.description.clone(), elements: self.elements.clone(),
+              hierarchies: self.hierarchies.clone(), by_name: self.by_name.clone(), default: self.default, display_alias: self.display_alias.clone(),
+              closed_through: self.closed_through, leafset: Default::default(), aliases: HashMap::new(), desc: Default::default(), deleted: self.deleted,
+              attr_deleted: self.attr_deleted.clone(), attr_descriptions: self.attr_descriptions.clone(), has_aliases: self.has_aliases, key: String::new() }
+    }
+
     fn new(name: String, description: String) -> Dim {
-        Dim { attributes: Vec::new(), name, description, elements: Vec::new(), hierarchies: Vec::new(), by_name: HashMap::new(), default: None,
-              display_alias: None, closed_through: None, leafset: Default::default(), desc: Default::default(), aliases: HashMap::new(), deleted: false, attr_deleted: Vec::new(), attr_descriptions: Vec::new() }
+        Dim { attributes: Vec::new(), name, description, elements: Vec::new(), hierarchies: Vec::new(), by_name: Default::default(), default: None,
+              display_alias: None, closed_through: None, leafset: Default::default(), desc: Default::default(), aliases: HashMap::new(), deleted: false, attr_deleted: Vec::new(), attr_descriptions: Vec::new(), has_aliases: false, key: String::new() }
     }
 
     fn n(&self) -> usize {
         self.elements.len()
     }
 
+    /// Dec 25: whether no two elements, deleted ones included, share a normalised name. Live
+    /// names are distinct (each has its own entry in by_name, aliases aside); only a deleted
+    /// element can share one, with another deleted one or with a live element.
+    pub(crate) fn names_distinct(&self) -> bool {
+        let deleted: Vec<String> = self.elements.iter().filter(|e| e.deleted).map(|e| normalise(&e.name)).collect();
+        let distinct: std::collections::HashSet<&String> = deleted.iter().collect();
+        distinct.len() == deleted.len()
+            && deleted.iter().all(|k| !self.by_name.get(k).is_some_and(|&e| normalise(&self.elements[e as usize].name) == *k))
+    }
+
     fn get_or_add(&mut self, name: &str) -> u32 {
-        let key = normalise(name);
-        if let Some(&i) = self.by_name.get(&key) {
-            return i;
-        }
-        let id = self.elements.len() as u32;
-        self.elements.push(Elem { attr_values: Vec::new(), name: collapse(name), description: String::new(), unit: Value::Null, ntype: None, aliases: Vec::new(),
-                                  hierarchy: None, children: Vec::new(), parents: Vec::new(), deleted: false });
-        self.by_name.insert(key, id);
+        // Dec 25: the key is made in a buffer kept between calls; a new String only for a new name.
+        let mut key = std::mem::take(&mut self.key);
+        crate::meta::normalise_into(name, &mut key);
+        let found = self.by_name.get(key.as_str()).copied();
+        let id = match found {
+            Some(i) => i,
+            None => {
+                let id = self.elements.len() as u32;
+                self.elements.push(Elem { attr_values: Vec::new(), name: collapse(name), description: String::new(), unit: Value::Null, ntype: None, format: None, aliases: Vec::new(),
+                                          hierarchy: None, children: Vec::new(), parents: Vec::new(), deleted: false });
+                self.by_name.insert(key.clone(), id);
+                id
+            }
+        };
+        self.key = key;
         id
     }
 
@@ -444,43 +502,59 @@ impl Dim {
     }
 
     fn add_consolidations(&mut self, spec: &Map<String, Value>) -> Res<()> {
+        let one = json!(1);
         for (parent_name, children) in spec {
             let parent = self.get_or_add(parent_name);
-            let items: Vec<Vec<Value>> = match children {
-                Value::Object(o) => o.iter().map(|(k, v)| vec![json!(k), v.clone()]).collect(),
-                Value::Array(a) => a.iter().map(|c| match c {
-                    Value::String(_) => vec![c.clone(), json!(1)],
-                    Value::Array(x) => x.clone(),
-                    other => vec![other.clone()],
-                }).collect(),
-                _ => vec![],
+            // (child name, weight) borrowed from the spec: no copy of each child's values (Dec 24).
+            let mut items: Vec<(std::borrow::Cow<'_, str>, &Value)> = Vec::new();
+            let bad = |item: Value, me: &Self| {
+                Err(model_err(format!("Child {} of '{}' in '{}' is not a name or [name, weight].", py_repr(&item), me.elements[parent as usize].name, me.name),
+                              vec![], None))
             };
-            let mut pairs = Vec::new();
-            for item in items {
-                if item.len() != 2 {
-                    return Err(model_err(
-                        format!("Child {} of '{}' in '{}' is not a name or [name, weight].", py_repr(&Value::Array(item)),
-                                self.elements[parent as usize].name, self.name), vec![], None));
+            match children {
+                Value::Object(o) => items.extend(o.iter().map(|(k, v)| (std::borrow::Cow::Borrowed(k.as_str()), v))),
+                Value::Array(a) => {
+                    for c in a {
+                        match c {
+                            Value::String(name) => items.push((std::borrow::Cow::Borrowed(name.as_str()), &one)),
+                            Value::Array(x) if x.len() == 2 => items.push((match &x[0] {
+                                Value::String(name) => std::borrow::Cow::Borrowed(name.as_str()),
+                                other => std::borrow::Cow::Owned(py_str(other)),
+                            }, &x[1])),
+                            Value::Array(x) => return bad(Value::Array(x.clone()), self),
+                            other => return bad(Value::Array(vec![other.clone()]), self),
+                        }
+                    }
                 }
-                let child = self.get_or_add(&py_str(&item[0]));
-                pairs.push((child, item[1].clone()));
+                _ => {}
             }
-            self.set_children(parent, pairs, None)?;
+            let mut pairs = Vec::with_capacity(items.len());
+            for (name, w) in items {
+                let child = self.get_or_add(&name);
+                pairs.push((child, w));
+            }
+            self.set_children_ref(parent, pairs, None)?;
         }
         Ok(())
     }
 
     fn set_children(&mut self, parent: u32, children: Vec<(u32, Value)>, hierarchy: Option<&str>) -> Res<()> {
+        let refs: Vec<(u32, &Value)> = children.iter().map(|(c, w)| (*c, w)).collect();
+        self.set_children_ref(parent, refs, hierarchy)
+    }
+
+    fn set_children_ref(&mut self, parent: u32, children: Vec<(u32, &Value)>, hierarchy: Option<&str>) -> Res<()> {
         let place = format!("'{}' in '{}'", self.elements[parent as usize].name, self.name);
-        let mut exact = Vec::new();
+        let mut exact = Vec::with_capacity(children.len());
         for (c, w) in children {
             let w = match w.get("exact") {
                 Some(Value::Array(nd)) => W::new(nd[0].as_str().unwrap().parse().unwrap(), nd[1].as_str().unwrap().parse().unwrap()),
-                _ => parse_weight(&w, &format!("'{}' under {place}", self.elements[c as usize].name))?,
+                _ => weight_at(w, || format!("'{}' under {place}", self.elements[c as usize].name))?,
             };
             exact.push((c, w));
         }
-        let mut seen = std::collections::HashSet::new();
+        let mut seen: rustc_hash::FxHashSet<u32> = rustc_hash::FxHashSet::default(); // Dec 25: Fx (a million children a compile)
+        seen.reserve(exact.len());
         for (c, _) in &exact {
             if !seen.insert(*c) {
                 return Err(model_err(format!("Element '{}' is listed twice under {place}.", self.elements[*c as usize].name), vec![],
@@ -496,13 +570,13 @@ impl Dim {
             }
             return Ok(());
         }
-        el.children = exact.clone();
         if el.hierarchy.is_none() {
             el.hierarchy = hierarchy.map(String::from);
         }
-        for (c, w) in exact {
+        for &(c, w) in &exact {
             self.elements[c as usize].parents.push((parent, w));
         }
+        self.elements[parent as usize].children = exact;
         Ok(())
     }
 
@@ -551,6 +625,10 @@ impl Dim {
         if let Some(t) = meta.get("type") {
             self.elements[e as usize].ntype = Some(parse_type(&py_str(t))?);
         }
+        if let Some(f) = meta.get("format").filter(|f| !f.is_null()) {
+            checked_format(f, &format!("Element '{}' in '{}'", self.elements[e as usize].name, self.name))?;
+            self.elements[e as usize].format = f.as_str().map(String::from);
+        }
         if let Some(Value::Object(values)) = meta.get("attributes") {
             let el = &mut self.elements[e as usize];
             for (k, v) in values {
@@ -573,6 +651,7 @@ impl Dim {
                     }
                 }
                 self.by_name.insert(key, e);
+                self.has_aliases = true;
                 self.elements[e as usize].aliases.push(a);
             }
         }
@@ -724,7 +803,7 @@ fn parse_links(specs: Option<&Value>, dims: &[Dim], cubes: &mut Vec<Cube>) -> Re
         }
         let source = format!("{}::{}", link["model"].as_str().unwrap(), link["cube"].as_str().unwrap());
         cubes.push(Cube { kind: "link", of: None, source: Some(source.clone()), name, description: format!("Linked from {source} (read only)."),
-                          dims: cube_dims, type_dims: vec![], default_type, rules_text: vec![], rule_descriptions: vec![], deleted: gone, rules: vec![], order: vec![], added_at: vec![], removed_at: vec![] });
+                          dims: cube_dims, type_dims: vec![], default_type, default_format: None, rules_text: vec![], rule_descriptions: vec![], deleted: gone, rules: vec![], order: vec![], added_at: vec![], removed_at: vec![] });
         if !gone {
             out.push(link); // 8b: a deleted link keeps its cube's id, hidden, and is filled no more
         }
@@ -743,6 +822,8 @@ struct Cube {
     dims: Vec<usize>,
     type_dims: Vec<usize>,
     default_type: NT,
+    /// The format of cells no type-dimension element formats (docs/display-formats.md).
+    default_format: Option<String>,
     rules_text: Vec<String>,
     rule_descriptions: Vec<Option<String>>,
     rules: Vec<Rule>,
@@ -839,6 +920,10 @@ pub struct Model {
     rule_subsets: std::sync::Mutex<std::collections::HashSet<(usize, usize)>>,
     /// The links (4b.5), as api.json carries them for the server that fills them.
     links: Vec<Value>,
+    /// Security step 1a: each dimension's grants, checked (grants.py check_grants).
+    pub(crate) grants: Vec<Vec<Value>>,
+    /// Security step 4a: the rights rules, checked and compiled (rights_rules.py).
+    pub(crate) rights_rules: Vec<RightsRule>,
 }
 
 /// model.py SETTINGS: the model settings and their defaults.
@@ -892,6 +977,26 @@ pub enum AttrVal {
 }
 
 impl Model {
+    /// Dec 25: an element renamed in a parsed model, as a commit of renames that are labels
+    /// changes the document (the element keeps its id; no rule, subset or link names it, or the
+    /// rename was not a label). False, and nothing changed, where the rename cannot be applied
+    /// so (then the caller parses again). Api::commit_structure keeps the base's parse with it.
+    pub(crate) fn rename_element(&mut self, dim: &str, from: &str, to: &str) -> bool {
+        let Some(d) = self.dims.iter_mut().find(|d| !d.deleted && normalise(&d.name) == normalise(dim)) else { return false };
+        let (old, new) = (normalise(from), normalise(to));
+        let Some(&id) = d.by_name.get(&old) else { return false };
+        if normalise(&d.elements[id as usize].name) != old || d.elements[id as usize].deleted {
+            return false; // an alias, or a deleted element's name
+        }
+        if old != new && d.by_name.contains_key(&new) {
+            return false;
+        }
+        d.by_name.remove(&old);
+        d.by_name.insert(new, id);
+        d.elements[id as usize].name = collapse(to);
+        true
+    }
+
     fn dim(&self, c: usize, p: usize) -> &Dim {
         &self.dims[self.cubes[c].dims[p]]
     }
@@ -1074,7 +1179,7 @@ fn attribute_cubes(dims: &mut Vec<Dim>, cubes: &mut Vec<Cube>) -> Res<Vec<(usize
         adim.deleted = gone;
         dims.push(adim);
         cubes.push(Cube { kind: "attribute", of: Some(di), source: None, name: cube_name, description: format!("The attributes of {dname}."), dims: vec![di, ai],
-                          type_dims: vec![1], default_type: FIXED2, rules_text: vec![], rule_descriptions: vec![], deleted: gone, rules: vec![], order: vec![], added_at: vec![], removed_at: vec![] });
+                          type_dims: vec![1], default_type: FIXED2, default_format: None, rules_text: vec![], rule_descriptions: vec![], deleted: gone, rules: vec![], order: vec![], added_at: vec![], removed_at: vec![] });
         let dim = &dims[di];
         let attrs = &dim.attributes;
         let mut values: Vec<(Vec<u32>, AttrVal)> = Vec::new();
@@ -1110,11 +1215,11 @@ fn attribute_cubes(dims: &mut Vec<Dim>, cubes: &mut Vec<Cube>) -> Res<Vec<(usize
 
 /// model.py FORMATS and the keys format 1 allows.
 const FORMATS: [u64; 2] = [0, 1];
-const DOC_KEYS: [&str; 7] = ["format", "name", "description", "settings", "dimensions", "cubes", "links"];
-const DIMENSION_KEYS: [&str; 12] = ["name", "description", "hierarchies", "consolidations", "elements", "attributes", "default", "display_alias", "closed_through",
-                                     "subsets", "deleted_elements", "deleted"];
-const ELEMENT_KEYS: [&str; 5] = ["description", "unit", "type", "aliases", "attributes"];
-const CUBE_KEYS: [&str; 11] = ["name", "description", "kind", "dimensions", "type_dimensions", "rules", "default_type", "deleted", "order", "added_at", "removed_at"];
+const DOC_KEYS: [&str; 8] = ["format", "name", "description", "settings", "dimensions", "cubes", "links", "rights"];
+const DIMENSION_KEYS: [&str; 13] = ["name", "description", "hierarchies", "consolidations", "elements", "attributes", "default", "display_alias", "closed_through",
+                                     "subsets", "deleted_elements", "deleted", "grants"];
+const ELEMENT_KEYS: [&str; 6] = ["description", "unit", "type", "format", "aliases", "attributes"];
+const CUBE_KEYS: [&str; 12] = ["name", "description", "kind", "dimensions", "type_dimensions", "rules", "default_type", "default_format", "deleted", "order", "added_at", "removed_at"];
 const RULE_KEYS: [&str; 2] = ["rule", "description"];
 pub const FORMAT_0_WARNING: &str = "model.json has no \"format\", so it is read as format 0, the syntax before format 1. \
 Run niisa upgrade MODEL_DIR to rewrite it as format 1 (docs/model-format.md).";
@@ -1148,7 +1253,7 @@ fn check_keys(spec: &Value, allowed: &[&str], what: &str) -> Res<()> {
 /// {"rule": text, "description": text} per rule; format 0 takes strings.
 fn rule_specs(spec: Option<&Value>, cube: &str, fmt: u64) -> Res<(Vec<String>, Vec<Option<String>>)> {
     let (mut texts, mut descriptions) = (Vec::new(), Vec::new());
-    for (i, item) in spec.and_then(|r| r.as_array()).cloned().unwrap_or_default().iter().enumerate() {
+    for (i, item) in spec.and_then(|r| r.as_array()).map(|a| a.as_slice()).unwrap_or(&[]).iter().enumerate() {
         let what = format!("Rule {} of cube '{cube}'", i + 1);
         if fmt > 0 && item.is_object() {
             check_keys(item, &RULE_KEYS, &what)?;
@@ -1216,17 +1321,33 @@ pub fn parse_model(doc: &Value) -> Res<Model> {
 /// The model a document describes. With a ledger (ledger.rs: the names, in id order, of the
 /// model compiled before), those names keep their ids and new ones follow.
 pub fn parse_model_with(doc: &Value, ledger_names: Option<&Value>) -> Res<Model> {
+    let t = std::time::Instant::now(); // Dec 25: the parse's parts in the derive log
     let fmt = document_format(doc)?;
     if fmt > 0 {
         check_keys(doc, &DOC_KEYS, "The model document")?;
     }
+    let dims = parse_dims(doc, fmt, ledger_names)?;
+    crate::structure::phase("parse dimensions", t);
+    finish_model(doc, fmt, dims, ledger_names, &Default::default(), None)
+}
+
+/// parse_model_with's dimensions, as the document gives them (before the attribute cubes and
+/// the ledger).
+fn parse_dims(doc: &Value, fmt: u64, ledger_names: Option<&Value>) -> Res<Vec<Dim>> {
     let mut dims: Vec<Dim> = Vec::new();
-    for spec in doc.get("dimensions").and_then(|d| d.as_array()).cloned().unwrap_or_default() {
+    for spec in doc.get("dimensions").and_then(|d| d.as_array()).map(|a| a.as_slice()).unwrap_or(&[]) {
         if fmt > 0 {
             check_keys(&spec, &DIMENSION_KEYS, &spec_label("Dimension", &spec))?;
         }
         let name = py_str(&spec["name"]);
         let mut dim = Dim::new(name.clone(), spec.get("description").map(py_str).unwrap_or_default());
+        // Dec 25: room for the elements the ledger lists (no growing a million times over)
+        if let Some(n) = ledger_names.and_then(|l| l["dimensions"].as_array())
+            .and_then(|ds| ds.iter().find(|d| d["name"].as_str().is_some_and(|x| x == name)))
+            .and_then(|d| d["elements"].as_array()).map(|e| e.len()) {
+            dim.elements.reserve(n);
+            dim.by_name.reserve(n);
+        }
         if is_system_name(&name) {
             return Err(model_err(format!("Dimension '{name}' starts with '{SYSTEM_PREFIX}', which is reserved for the names niisa generates."),
                                  vec![], Some(RESERVED_SUGGESTION)));
@@ -1288,8 +1409,368 @@ pub fn parse_model_with(doc: &Value, ledger_names: Option<&Value>) -> Res<Model>
         }
         dims.push(dim);
     }
+    Ok(dims)
+}
+
+/// Dec 25 (one-element changes at 1M elements): parse_model_with for `doc`, the dimensions
+/// taken from `base`, the model `base_doc` parsed to with the same ledger, where `doc` differs
+/// from `base_doc` in its dimensions only by new elements added at the end of one consolidation
+/// (an add_elements under a total). Parsing a million element names again was most of a
+/// change's compile. None where the documents differ in any other way in their dimensions: the
+/// caller parses. Only the dimensions come from the base; the rest is parsed as always.
+pub fn parse_model_from(doc: &Value, ledger_names: &Value, base_doc: &Value, base: &Model) -> Option<Res<Model>> {
+    let t = std::time::Instant::now();
+    let fmt = document_format(doc).ok()?;
+    if fmt != document_format(base_doc).ok()? || (fmt > 0 && check_keys(doc, &DOC_KEYS, "The model document").is_err()) {
+        return None;
+    }
+    let specs = doc.get("dimensions")?.as_array()?;
+    let old = base_doc.get("dimensions")?.as_array()?;
+    if specs.len() != old.len() {
+        return None;
+    }
+    let mut dims = Vec::with_capacity(specs.len());
+    let mut kept = std::collections::HashSet::new();
+    let mut patched = 0;
+    for (spec, was) in specs.iter().zip(old) {
+        let name = spec.get("name")?.as_str()?;
+        if was.get("name")?.as_str()? != name {
+            return None;
+        }
+        let from = base.dims.iter().find(|d| d.name == name && !is_system_name(&d.name))?;
+        if spec == was {
+            dims.push(from.copy());
+        } else {
+            patched += 1;
+            if patched > 1 {
+                return None;
+            }
+            dims.push(patch_dim(from, was, spec, ledger_names, fmt)?);
+        }
+        kept.insert(normalise(name));
+    }
+    crate::structure::phase("parse dimensions (from the base)", t);
+    Some(finish_model(doc, fmt, dims, Some(ledger_names), &kept, Some(base)))
+}
+
+/// NIISA_CHECK_DIM_PATCH: where two models' dimensions differ, field by field (the caches
+/// aside), or their attribute values or subsets; None where they do not.
+pub fn dims_differ(a: &Model, b: &Model) -> Option<String> {
+    if a.dims.len() != b.dims.len() {
+        return Some(format!("{} / {} dimensions", a.dims.len(), b.dims.len()));
+    }
+    if a.subsets != b.subsets {
+        return Some("the subsets".into());
+    }
+    if format!("{:?}", a.attr_data) != format!("{:?}", b.attr_data) {
+        return Some("the attribute values".into());
+    }
+    for (x, y) in a.dims.iter().zip(&b.dims) {
+        let d = &x.name;
+        if x.elements != y.elements {
+            return Some(match (0..x.elements.len().min(y.elements.len())).find(|&i| x.elements[i] != y.elements[i]) {
+                Some(i) => format!("'{d}' element {i}: {:?} / {:?}", x.elements[i], y.elements[i]),
+                None => format!("'{d}' has {} / {} elements", x.elements.len(), y.elements.len()),
+            });
+        }
+        let fields = [("name", x.name == y.name), ("description", x.description == y.description), ("hierarchies", x.hierarchies == y.hierarchies),
+                      ("by_name", x.by_name == y.by_name), ("default", x.default == y.default), ("display_alias", x.display_alias == y.display_alias),
+                      ("closed_through", x.closed_through == y.closed_through), ("aliases", x.aliases == y.aliases), ("deleted", x.deleted == y.deleted),
+                      ("attr_deleted", x.attr_deleted == y.attr_deleted), ("attr_descriptions", x.attr_descriptions == y.attr_descriptions),
+                      ("has_aliases", x.has_aliases == y.has_aliases), ("attributes", x.attributes == y.attributes)];
+        if let Some((f, _)) = fields.iter().find(|(_, same)| !same) {
+            return Some(format!("'{d}' {f}"));
+        }
+    }
+    None
+}
+
+/// A copy of `base` (parsed from `was`) with what `spec` adds: new elements in one of its
+/// consolidations, nothing else changed. None where `spec` differs in any other way, where a
+/// new name is taken (an element, a deleted one or an alias), or where the base has elements
+/// the ledger does not list (their ids would then interleave with the new ones).
+fn patch_dim(base: &Dim, was: &Value, spec: &Value, ledger_names: &Value, fmt: u64) -> Option<Dim> {
+    let (w, s) = (was.as_object()?, spec.as_object()?);
+    if w.get("deleted_elements") != s.get("deleted_elements") {
+        return patch_deletes(base, w, s, ledger_names);
+    }
+    // Every key but these two as it was ("attributes" may be new: add_attribute).
+    let open = |k: &&String| *k != "attributes" && *k != "consolidations";
+    if !w.keys().filter(open).eq(s.keys().filter(open)) || w.iter().filter(|(k, _)| open(k)).any(|(k, v)| s.get(k) != Some(v)) {
+        return None;
+    }
+    let mut dim = if w.get("consolidations") == s.get("consolidations") { base.copy() } else { patch_children(base, w, s, ledger_names)? };
+    if w.get("attributes") != s.get("attributes") {
+        // The declarations made again, as parse_dims makes them; the values stay with the elements.
+        dim.attributes.clear();
+        dim.attr_descriptions.clear();
+        dim.attr_deleted.clear();
+        declare_attributes(&mut dim, s.get("attributes")).ok()?;
+        if fmt > 0 && dim.attributes.is_empty() && dim.elements.iter().any(|e| !e.attr_values.is_empty()) {
+            return None;
+        }
+        if let Some(given) = s.get("display_alias").filter(|d| !d.is_null()) {
+            let given = py_str(given);
+            dim.display_alias = Some(dim.attributes.iter().find(|(n, k, _)| k == "alias" && normalise(n) == normalise(&given))?.0.clone());
+        }
+    }
+    Some(dim)
+}
+
+/// Dec 25: patch_dim for leaves deleted (delete_element) or brought back (a revert, a restore):
+/// `deleted_elements` gains or loses them, the consolidations naming them lose or regain them,
+/// and the "elements" entries for them go or come back; nothing else differs. A copy of `base`
+/// with them marked deleted (or live again), as parse_dims makes them. None for anything else:
+/// a total, an element in a hierarchy's outline, aliases, more than 1,000, a base with elements
+/// the ledger does not list. NIISA_CHECK_DIM_PATCH compares with the full parse.
+fn patch_deletes(base: &Dim, w: &Map<String, Value>, s: &Map<String, Value>, ledger_names: &Value) -> Option<Dim> {
+    let open = |k: &&String| !matches!(k.as_str(), "consolidations" | "deleted_elements" | "elements");
+    if !w.keys().filter(open).eq(s.keys().filter(open)) || w.iter().filter(|(k, _)| open(k)).any(|(k, v)| s.get(k) != Some(v)) || base.has_aliases {
+        return None;
+    }
+    let listed = ledger_names["dimensions"].as_array()?.iter().find(|d| d["name"].as_str().is_some_and(|x| normalise(x) == normalise(&base.name)))?["elements"].as_array()?.len();
+    if listed != base.elements.len() {
+        return None;
+    }
+    let names = |m: &Map<String, Value>| -> Option<Vec<String>> {
+        match m.get("deleted_elements") {
+            None => Some(Vec::new()),
+            Some(Value::Array(a)) => a.iter().map(|v| v.as_str().map(str::to_string)).collect(),
+            _ => None,
+        }
+    };
+    let (wd, sd) = (names(w)?, names(s)?);
+    let (wk, sk): (HashSet<String>, HashSet<String>) = (wd.iter().map(|n| normalise(n)).collect(), sd.iter().map(|n| normalise(n)).collect());
+    if wk.len() != wd.len() || sk.len() != sd.len() {
+        return None;
+    }
+    // Deleting: the spec's list is the base's and more; bringing back: the base's less some.
+    let deleting = wk.is_subset(&sk);
+    if !deleting && !sk.is_subset(&wk) {
+        return None;
+    }
+    let (more, less) = if deleting { (&sd, &wk) } else { (&wd, &sk) };
+    let moved: Vec<&String> = more.iter().filter(|n| !less.contains(&normalise(n))).collect();
+    if moved.is_empty() || moved.len() > 1000 || (deleting && wd.iter().ne(sd.iter().take(wd.len()))) {
+        return None;
+    }
+    let keys: HashSet<String> = moved.iter().map(|n| normalise(n)).collect();
+    // The "elements" entries: only the moved ones' may go (or come back).
+    let (we, se) = (w.get("elements"), s.get("elements"));
+    let (big, small) = if deleting { (we, se) } else { (se, we) };
+    match (big, small) {
+        (None, None) => {}
+        (Some(Value::Object(b)), small) => {
+            let empty = Map::new();
+            let sm: &Map<String, Value> = match small { Some(Value::Object(m)) => m, None => &empty, _ => return None };
+            if sm.len() > b.len() || sm.iter().any(|(k, v)| b.get(k) != Some(v)) || b.keys().any(|k| !sm.contains_key(k) && !keys.contains(&normalise(k))) {
+                return None;
+            }
+        }
+        (Some(Value::Array(b)), small) => {
+            let empty: Vec<Value> = Vec::new();
+            let sm: &Vec<Value> = match small { Some(Value::Array(a)) => a, None => &empty, _ => return None };
+            if !b.iter().filter(|v| !v.as_str().is_some_and(|n| keys.contains(&normalise(n)))).eq(sm.iter()) {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    // The consolidations: the same keys; where a list differs, the bigger one is the smaller
+    // with moved names in it.
+    // borrowed, not copied: a million-element dimension's are most of its document (Dec 26)
+    let none = Map::new();
+    let (wc, sc) = match (w.get("consolidations"), s.get("consolidations")) {
+        (None, None) => (&none, &none),
+        (Some(Value::Object(a)), Some(Value::Object(b))) => (a, b),
+        _ => return None,
+    };
+    if !wc.keys().eq(sc.keys()) {
+        return None;
+    }
+    let item = |c: &Value| -> Option<(String, Value)> {
+        match c {
+            Value::String(n) => Some((n.clone(), json!(1))),
+            Value::Array(x) if x.len() == 2 => Some((x[0].as_str()?.to_string(), x[1].clone())),
+            _ => None,
+        }
+    };
+    let mut changed: Vec<(&String, &Vec<Value>)> = Vec::new();
+    for ((k, a), (_, b)) in wc.iter().zip(sc) {
+        if a == b {
+            continue;
+        }
+        let (a, b) = (a.as_array()?, b.as_array()?);
+        let (bigger, smaller) = if deleting { (a, b) } else { (b, a) };
+        let mut rest = Vec::with_capacity(smaller.len());
+        for c in bigger {
+            if !keys.contains(&normalise(&item(c)?.0)) {
+                rest.push(c);
+            }
+        }
+        if !rest.iter().copied().eq(smaller.iter()) || keys.contains(&normalise(k)) {
+            return None;
+        }
+        changed.push((k, b));
+    }
+    let mut dim = base.copy();
+    if deleting {
+        for n in &moved {
+            let id = *dim.by_name.get(&normalise(n))?;
+            let e = &dim.elements[id as usize];
+            if normalise(&e.name) != normalise(n) || e.deleted || !e.children.is_empty() || e.hierarchy.is_some() {
+                return None;
+            }
+            for &(p, _) in &e.parents.clone() {
+                dim.elements[p as usize].children.retain(|&(c, _)| c != id);
+            }
+            dim.by_name.remove(&normalise(n));
+            dim.elements[id as usize] = Elem { attr_values: Vec::new(), name: collapse(n), description: String::new(), unit: Value::Null, ntype: None, format: None,
+                                              aliases: Vec::new(), hierarchy: None, children: Vec::new(), parents: Vec::new(), deleted: true };
+        }
+        // Every list that changed lost only those, which the loop took out.
+        for (k, list) in &changed {
+            let p = *dim.by_name.get(&normalise(k))?;
+            if dim.elements[p as usize].children.len() != list.len() {
+                return None;
+            }
+        }
+    } else {
+        let mut ids = HashMap::new();
+        for n in &moved {
+            let k = normalise(n);
+            if dim.by_name.contains_key(&k) {
+                return None;
+            }
+            let id = dim.elements.iter().position(|e| e.deleted && normalise(&e.name) == k)? as u32;
+            dim.elements[id as usize].deleted = false;
+            dim.by_name.insert(k.clone(), id);
+            ids.insert(k, id);
+        }
+        // Each list that changed is made again from the spec, in its order, and each element
+        // brought back takes its parents in the consolidations' order, as the parse gives them.
+        for (k, list) in &changed {
+            let p = *dim.by_name.get(&normalise(k))?;
+            let old: HashMap<u32, W> = dim.elements[p as usize].children.iter().cloned().collect();
+            let mut children = Vec::with_capacity(list.len());
+            for c in list.iter() {
+                let (n, wv) = item(c)?;
+                let id = *dim.by_name.get(&normalise(&n))?;
+                let wt = match ids.get(&normalise(&n)) {
+                    Some(_) => {
+                        if wv.get("exact").is_some() {
+                            return None;
+                        }
+                        let wt = weight_at(&wv, String::new).ok()?;
+                        dim.elements[id as usize].parents.push((p, wt.clone()));
+                        wt
+                    }
+                    None => old.get(&id)?.clone(),
+                };
+                children.push((id, wt));
+            }
+            dim.elements[p as usize].children = children;
+        }
+        if let Some(Value::Object(m)) = se {
+            for n in &moved {
+                if let Some((name, meta)) = m.iter().find(|(k, _)| normalise(k) == normalise(n)) {
+                    dim.add_metadata(name, meta.as_object()?).ok()?;
+                }
+            }
+        }
+        for n in &moved {
+            let id = ids[&normalise(n)];
+            let e = &mut dim.elements[id as usize];
+            e.name = collapse(n);
+        }
+    }
+    Some(dim)
+}
+
+/// patch_dim's new elements under one total: a copy of `base` with them.
+fn patch_children(base: &Dim, w: &Map<String, Value>, s: &Map<String, Value>, ledger_names: &Value) -> Option<Dim> {
+    let (wc, sc) = (w.get("consolidations")?.as_object()?, s.get("consolidations")?.as_object()?);
+    if wc.len() != sc.len() {
+        return None;
+    }
+    let mut changed = None;
+    for ((k1, v1), (k2, v2)) in wc.iter().zip(sc) {
+        if k1 != k2 {
+            return None;
+        }
+        if v1 != v2 {
+            if changed.is_some() {
+                return None;
+            }
+            changed = Some((k1, v1.as_array()?, v2.as_array()?));
+        }
+    }
+    let (key, before, after) = changed?;
+    let listed = ledger_names["dimensions"].as_array()?.iter().find(|d| d["name"].as_str().is_some_and(|x| normalise(x) == normalise(&base.name)))?["elements"].as_array()?.len();
+    if listed != base.elements.len() {
+        return None;
+    }
+    let parent = *base.by_name.get(&normalise(key))?;
+    if base.elements[parent as usize].children.len() != before.len() || after.len() <= before.len() || after.len() - before.len() > 1000 {
+        return None;
+    }
+    let item = |c: &Value| -> Option<(String, Value)> {
+        match c {
+            Value::String(n) => Some((n.clone(), json!(1))),
+            Value::Array(x) if x.len() == 2 => Some((x[0].as_str()?.to_string(), x[1].clone())),
+            _ => None,
+        }
+    };
+    // The children it had, in order, each with its weight: kept as they were.
+    let mut had: HashMap<String, (u32, W, &Value)> = HashMap::with_capacity(before.len());
+    for (c, &(id, wt)) in before.iter().zip(&base.elements[parent as usize].children) {
+        let (n, _) = item(c)?;
+        if normalise(&base.elements[id as usize].name) != normalise(&n) || had.insert(normalise(&n), (id, wt, c)).is_some() {
+            return None;
+        }
+    }
+    let mut dim = base.copy();
+    let mut children = Vec::with_capacity(after.len());
+    let mut new = 0;
+    for c in after {
+        let (n, wv) = item(c)?;
+        let k = normalise(&n);
+        if let Some((id, wt, v)) = had.remove(&k) {
+            if *v != *c {
+                return None;
+            }
+            children.push((id, wt, false));
+            continue;
+        }
+        if k.is_empty() || dim.by_name.contains_key(&k) || dim.elements.iter().any(|e| e.deleted && normalise(&e.name) == k) {
+            return None; // taken: the parse says what is wrong
+        }
+        let id = dim.get_or_add(&n);
+        let wt = match wv.get("exact") {
+            Some(_) => return None,
+            None => weight_at(&wv, String::new).ok()?,
+        };
+        children.push((id, wt, true));
+        new += 1;
+    }
+    if !had.is_empty() || new != after.len() - before.len() {
+        return None;
+    }
+    for &(c, wt, added) in &children {
+        if added {
+            dim.elements[c as usize].parents.push((parent, wt));
+        }
+    }
+    dim.elements[parent as usize].children = children.into_iter().map(|(c, wt, _)| (c, wt)).collect();
+    Some(dim)
+}
+
+/// parse_model_with after the dimensions: `kept` names (normalised) dimensions already in the
+/// ledger's order, which it does not renumber.
+fn finish_model(doc: &Value, fmt: u64, dims: Vec<Dim>, ledger_names: Option<&Value>, kept: &std::collections::HashSet<String>, base: Option<&Model>) -> Res<Model> {
+    let t = std::time::Instant::now();
     let mut cubes = Vec::new();
-    for spec in doc.get("cubes").and_then(|c| c.as_array()).cloned().unwrap_or_default() {
+    for spec in doc.get("cubes").and_then(|c| c.as_array()).map(|a| a.as_slice()).unwrap_or(&[]) {
         if fmt > 0 {
             check_keys(&spec, &CUBE_KEYS, &spec_label("Cube", &spec))?;
         }
@@ -1306,7 +1787,7 @@ pub fn parse_model_with(doc: &Value, ledger_names: Option<&Value>) -> Res<Model>
                                  Some("Attribute cubes are generated from a dimension's 'attributes'; system cubes belong to the engine. Leave kind out, or set it to 'model'.")));
         }
         let mut cdims = Vec::new();
-        for dn in spec.get("dimensions").and_then(|d| d.as_array()).cloned().unwrap_or_default() {
+        for dn in spec.get("dimensions").and_then(|d| d.as_array()).map(|a| a.as_slice()).unwrap_or(&[]) {
             let dn = py_str(&dn);
             let cube_deleted = spec.get("deleted") == Some(&json!(true));
             match dims.iter().position(|d| normalise(&d.name) == normalise(&dn) && (!d.deleted || cube_deleted)) {
@@ -1325,7 +1806,7 @@ pub fn parse_model_with(doc: &Value, ledger_names: Option<&Value>) -> Res<Model>
         // The Cube constructor's checks: type dimensions, then the default type.
         let cube_dim_names: Vec<String> = cdims.iter().map(|&d| dims[d].name.clone()).collect();
         let mut type_dims = Vec::new();
-        for t in spec.get("type_dimensions").and_then(|t| t.as_array()).cloned().unwrap_or_default() {
+        for t in spec.get("type_dimensions").and_then(|t| t.as_array()).map(|a| a.as_slice()).unwrap_or(&[]) {
             let tn = py_str(&t);
             match cdims.iter().rposition(|&d| normalise(&dims[d].name) == normalise(&tn)) {
                 Some(p) => type_dims.push(p),
@@ -1342,22 +1823,38 @@ pub fn parse_model_with(doc: &Value, ledger_names: Option<&Value>) -> Res<Model>
                 ["fixed(0)", "fixed(2)", "fixed(6)"].map(String::from).to_vec(),
                 Some("Give the cube a fixed default such as fixed(6), and type ratio elements float individually.")));
         }
+        let default_format = match spec.get("default_format").filter(|f| !f.is_null()) {
+            Some(f) => {
+                checked_format(f, &format!("Cube '{cname}'"))?;
+                f.as_str().map(String::from)
+            }
+            None => None,
+        };
         let order = cube_order(&cname, &cube_dim_names, spec.get("order"))?;
         let added_at = cube_added_at(&cname, &cdims, &dims, spec.get("added_at"))?;
         let removed_at = cube_removed_at(&cname, spec.get("removed_at"))?;
         cubes.push(Cube { kind: "model", of: None, source: None, name: cname, description: spec.get("description").map(py_str).unwrap_or_default(), dims: cdims, type_dims,
-                          default_type, rules_text, rule_descriptions, rules: vec![], deleted: spec.get("deleted").is_some_and(|d| d.as_bool() == Some(true)), order, added_at, removed_at });
+                          default_type, default_format, rules_text, rule_descriptions, rules: vec![], deleted: spec.get("deleted").is_some_and(|d| d.as_bool() == Some(true)), order, added_at, removed_at });
     }
     let links = parse_links(doc.get("links"), &dims, &mut cubes)?;
     let mut dims = dims;
     let attr_data = attribute_cubes(&mut dims, &mut cubes)?;
+    crate::structure::phase("parse cubes", t);
+    let t = std::time::Instant::now();
     let (dims, cubes, attr_data) = match ledger_names {
-        Some(l) => ledger::apply(dims, cubes, attr_data, l),
+        Some(l) => ledger::apply(dims, cubes, attr_data, l, kept),
         None => (dims, cubes, attr_data),
+    };
+    // parse_model_from: the same values as the base's, which lists them as its document's parse
+    // put them in order (by the ids before the ledger's), as a full parse here does; the first
+    // element with an alias value takes it (alias_maps).
+    let attr_data = match base {
+        Some(b) if b.attr_data.len() == attr_data.len() && b.attr_data.iter().zip(&attr_data).all(|(x, y)| x.0 == y.0 && x.1.len() == y.1.len()) => b.attr_data.clone(),
+        _ => attr_data,
     };
     let mut model = Model { name: doc.get("name").map(py_str).unwrap_or_else(|| "model".into()),
                             description: doc.get("description").map(py_str).unwrap_or_default(), dims, cubes, attr_data, subsets: vec![],
-                            settings: model_settings(doc.get("settings"))?, format: fmt, rule_subsets: Default::default(), links };
+                            settings: model_settings(doc.get("settings"))?, format: fmt, rule_subsets: Default::default(), links, grants: Vec::new(), rights_rules: Vec::new() };
     // Model.validate: totals cannot be text; text and float elements may not be summed.
     for dim in &model.dims {
         for el in &dim.elements {
@@ -1383,7 +1880,12 @@ pub fn parse_model_with(doc: &Value, ledger_names: Option<&Value>) -> Res<Model>
             }
         }
     }
+    crate::structure::phase("parse ledger", t);
+    let t = std::time::Instant::now();
     model.subsets = define_subsets(&model, doc)?;  // before the rules: a format 1 target can name a subset
+    model.grants = check_grants(&model, doc)?; // security step 1a: after the subsets, which grants can name
+    crate::structure::phase("parse subsets", t);
+    let t = std::time::Instant::now();
     // Names in rules match aliases too, as in the reference (Dimension.resolve).
     for (di, aliases) in alias_maps(&model).into_iter().enumerate() {
         model.dims[di].aliases = aliases;
@@ -1398,7 +1900,7 @@ pub fn parse_model_with(doc: &Value, ledger_names: Option<&Value>) -> Res<Model>
                                      vec![], Some(RESERVED_SUGGESTION)));
             }
             let companion = Cube { kind: "input", of: Some(ci), source: None, name, description: format!("The inputs under the rule cells of {} that stet.", cube.name),
-                                   dims: cube.dims.clone(), type_dims: cube.type_dims.clone(), default_type: cube.default_type,
+                                   dims: cube.dims.clone(), type_dims: cube.type_dims.clone(), default_type: cube.default_type, default_format: cube.default_format.clone(),
                                    rules_text: vec![], rule_descriptions: vec![], deleted: false, rules: vec![], order: vec![],
                                    added_at: cube.added_at.clone(), removed_at: cube.removed_at.clone() }; // its cells move with the cube's (restructure_cube add, remove)
             model.cubes.push(companion);
@@ -1420,7 +1922,197 @@ pub fn parse_model_with(doc: &Value, ledger_names: Option<&Value>) -> Res<Model>
         model.cubes[ci].rules = rules;
     }
     check_model_cycles(&model)?;
+    model.rights_rules = check_rights_rules(&model, doc)?; // security step 4a: compiled as rules of their cubes
+    crate::structure::phase("parse rules", t);
     Ok(model)
+}
+
+// ----- rights rules (rights_rules.py) ----------------------------------------------------------
+
+const RIGHTS_KEYS: [&str; 5] = ["role", "cube", "slice", "rule", "deciders"];
+const RIGHT_CODES: [(&str, &str); 3] = [("none", "1"), ("read", "2"), ("write", "3")];
+const MAX_COMBINATIONS: usize = 1_000_000;
+const RIGHTS_EXAMPLE: &str = r#"Write "rights": [{"role": "Planners", "cube": "Finance", "rule": "if(Status![Closed] = 1, \"read\", \"write\")"}]."#;
+const RESULT_HELP: &str = r#"Give "none", "read" or "write", or if(<condition>, <right>, <right>)."#;
+
+/// rights_rules.py RightsRule: a role's highest right on each cell of a cube, as a rule.
+#[allow(dead_code)] // read from step 4b
+pub(crate) struct RightsRule {
+    pub role: String,
+    pub cube: usize,
+    /// (position in the cube, the elements it covers: the one named and everything under it).
+    pub slice: Vec<(usize, std::sync::Arc<Vec<bool>>)>,
+    pub text: String,
+    rule: Rule,
+    /// Positions of the cube the rule varies over, in order.
+    pub depends: Vec<usize>,
+    pub deciders: Vec<String>,
+    /// The slice as describe_model shows it: (dimension, element), names as the model has them.
+    pub slice_names: Vec<(String, String)>,
+}
+
+/// rights_rules.py _as_rights: a rule error's words for a rights rule.
+fn as_rights(text: &str, what: &str) -> String {
+    let lower = format!("{}{}", what[..1].to_lowercase(), &what[1..]);
+    text.replace("In rule 'rights',", &format!("In {lower},")).replace("rule 'rights'", &lower).replace("Rule 'rights'", what)
+}
+
+/// rights_rules.py rights_results: the results, right names, as numbers; any other result refused.
+fn rights_results(node: Node, what: &str) -> Res<Node> {
+    let codes = || RIGHT_CODES.iter().map(|c| c.0.to_string()).collect::<Vec<_>>();
+    match node {
+        Node::Text(t) => match RIGHT_CODES.iter().find(|c| c.0 == t.trim().to_lowercase()) {
+            Some(c) => Ok(Node::Num(c.1.to_string())),
+            None => Err(rule_err(format!("{what} gives \"{t}\", which is not a right: none, read or write."), codes(), Some(RESULT_HELP))),
+        },
+        Node::Call(f, a) if f == "if" && a.len() == 3 => {
+            let mut a = a.into_iter();
+            let (c, x, y) = (a.next().unwrap(), a.next().unwrap(), a.next().unwrap());
+            Ok(Node::Call(f, vec![c, rights_results(x, what)?, rights_results(y, what)?]))
+        }
+        _ => Err(rule_err(format!("{what} gives something that is not a right by name."), codes(), Some(RESULT_HELP))),
+    }
+}
+
+/// rights_rules.py depends_on: the cube positions a rule's value can vary over.
+fn depends_on(model: &Model, rule: &Rule) -> Vec<usize> {
+    fn walk(n: &Node, found: &mut std::collections::BTreeSet<usize>) {
+        match n {
+            Node::Element { pos, eid: None, .. } | Node::Parent { pos, .. } => {
+                found.insert(*pos);
+            }
+            Node::Bin(_, l, r) => {
+                walk(l, found);
+                walk(r, found);
+            }
+            Node::Neg(x) | Node::Lookup(x, _) | Node::DateCall(x) => walk(x, found),
+            Node::Call(_, a) => a.iter().for_each(|x| walk(x, found)),
+            _ => {}
+        }
+    }
+    let mut found = std::collections::BTreeSet::new();
+    for r in &rule.refs {
+        found.extend(r.shared.iter().map(|&(_, rp)| rp));
+        if r.cube_name.is_none() && r.held == 0 {
+            // This cube's own cell: every position it does not name follows the cell.
+            found.extend((0..model.cubes[r.cube].dims.len()).filter(|p| !r.overrides.iter().any(|o| o.0 == *p)));
+        }
+        for n in r.lookup_nodes.iter().chain(r.lookups.iter().map(|l| &l.1)) {
+            walk(n, &mut found);
+        }
+    }
+    walk(&rule.expr, &mut found);
+    found.into_iter().collect()
+}
+
+/// rights_rules.py check_rights_rules: the model's rights rules, checked and compiled.
+fn check_rights_rules(model: &Model, doc: &Value) -> Res<Vec<RightsRule>> {
+    let Some(spec) = doc.get("rights").filter(|s| !s.is_null()) else { return Ok(Vec::new()) };
+    let Some(list) = spec.as_array() else {
+        return Err(model_err("The model document has \"rights\" that is not a list.", vec![], Some(RIGHTS_EXAMPLE)));
+    };
+    let mut out = Vec::new();
+    let mut seen: HashMap<(String, String, Vec<(usize, u32)>), usize> = HashMap::new();
+    for (k, r) in list.iter().enumerate() {
+        let i = k + 1;
+        let what = format!("Rights rule {i}");
+        let Some(obj) = r.as_object() else {
+            return Err(model_err(format!("{what} is not an object."), strings(&RIGHTS_KEYS), Some(RIGHTS_EXAMPLE)));
+        };
+        for key in obj.keys() {
+            if !RIGHTS_KEYS.contains(&key.as_str()) {
+                let mut opts = closest(key, &strings(&RIGHTS_KEYS), 5);
+                if opts.is_empty() {
+                    opts = strings(&RIGHTS_KEYS);
+                }
+                return Err(model_err(format!("{what} has an unknown key '{key}'."), opts, Some("Fix the key's name, or leave it out.")));
+            }
+        }
+        let role = match obj.get("role").and_then(Value::as_str) {
+            Some(x) if !x.trim().is_empty() => collapse(x),
+            _ => return Err(model_err(format!("{what} has no role."), vec![],
+                                      Some("Give the name of a role of the server's access store, such as \"role\": \"Planners\"."))),
+        };
+        let cname = match obj.get("cube").and_then(Value::as_str) {
+            Some(x) if !x.trim().is_empty() => x.to_string(),
+            _ => return Err(model_err(format!("{what} has no cube."), vec![], Some("Give the cube whose cells it covers, such as \"cube\": \"Finance\"."))),
+        };
+        let live: Vec<String> = model.cubes.iter().filter(|c| c.kind == "model" && !c.deleted).map(|c| c.name.clone()).collect();
+        let Some(ci) = model.cubes.iter().position(|c| normalise(&c.name) == normalise(&cname) && c.kind == "model" && !c.deleted) else {
+            let mut opts = closest(&cname, &live, 5);
+            if opts.is_empty() {
+                opts = live.into_iter().take(10).collect();
+            }
+            return Err(model_err(format!("{what} names cube '{cname}', which the model does not have."), opts, Some("Name one of the model's cubes.")));
+        };
+        let cube = &model.cubes[ci];
+        let text = match obj.get("rule").and_then(Value::as_str) {
+            Some(x) if !x.trim().is_empty() => collapse(x),
+            _ => return Err(model_err(format!("{what} has no rule."), vec![],
+                                      Some(r#"Give the right as a rule, such as "rule": "if(Status![Closed] = 1, \"read\", \"write\")"."#))),
+        };
+        let mut slice: Vec<(usize, std::sync::Arc<Vec<bool>>)> = Vec::new();
+        let mut ids: Vec<(usize, u32)> = Vec::new();
+        let mut slice_names: Vec<(String, String)> = Vec::new();
+        if let Some(given) = obj.get("slice").filter(|g| !g.is_null()) {
+            let Some(given) = given.as_object() else {
+                return Err(model_err(format!("{what} has a slice that is not an object."), vec![], Some(r#"Write "slice": {"Version": "Actual"}."#)));
+            };
+            for (dname, ename) in given {
+                let dnames: Vec<String> = cube.dims.iter().map(|&d| model.dims[d].name.clone()).collect();
+                let Some(pos) = dnames.iter().position(|n| normalise(n) == normalise(dname)) else {
+                    let mut opts = closest(dname, &dnames, 5);
+                    if opts.is_empty() {
+                        opts = dnames.clone();
+                    }
+                    return Err(model_err(format!("{what} slices on '{dname}', which is not a dimension of cube '{}'.", cube.name), opts,
+                                         Some("Name one of the cube's dimensions.")));
+                };
+                let dim = &model.dims[cube.dims[pos]];
+                if ids.iter().any(|x| x.0 == pos) {
+                    return Err(model_err(format!("{what} slices on '{}' twice.", dim.name), vec![], Some("Name each dimension once.")));
+                }
+                let found = ename.as_str().map(normalise).and_then(|key| dim.by_name.get(&key).or_else(|| dim.aliases.get(&key)).copied())
+                    .filter(|&e| !dim.elements[e as usize].deleted);
+                let Some(e) = found else {
+                    let shown = py_str(ename);
+                    let names = dim.names();
+                    let mut opts = closest(&shown, &names, 5);
+                    if opts.is_empty() {
+                        opts = names.into_iter().take(10).collect();
+                    }
+                    return Err(model_err(format!("{what} slices on '{shown}', which is not an element of '{}'.", dim.name), opts,
+                                         Some("Use one of the closest matches above, or search_elements to find the right name.")));
+                };
+                slice.push((pos, dim.descendants(e)));
+                ids.push((pos, e));
+                slice_names.push((dim.name.clone(), dim.elements[e as usize].name.clone()));
+            }
+        }
+        let deciders = match obj.get("deciders") {
+            None => Vec::new(),
+            Some(Value::Array(a)) if a.iter().all(|d| d.as_str().is_some_and(|x| !x.trim().is_empty())) => a.iter().map(|d| collapse(d.as_str().unwrap())).collect(),
+            Some(_) => return Err(model_err(format!("{what} has deciders that is not a list of role names."), vec![], Some(r#"Write "deciders": ["Close managers"]."#))),
+        };
+        let rule = compile_rule_as(model, ci, &format!("rule rights for all: [] = {text}"), 1, Some(&what))
+            .map_err(|e| model_err(as_rights(&e.problem, &what), e.options, e.suggestion.as_deref().map(|x| as_rights(x, &what)).as_deref()))?;
+        let depends = depends_on(model, &rule);
+        let combos: usize = depends.iter().map(|&p| model.dims[cube.dims[p]].elements.iter().filter(|e| !e.deleted).count()).product();
+        if combos > MAX_COMBINATIONS {
+            let named: Vec<String> = depends.iter().map(|&p| model.dims[cube.dims[p]].name.clone()).collect();
+            return Err(model_err(format!("{what} varies over {}: {} combinations, more than {}.", named.join(", "), commas(combos), commas(MAX_COMBINATIONS)), named,
+                                 Some("Read fewer dimensions in the rule, for example a status by month and version rather than by product.")));
+        }
+        ids.sort();
+        let key = (normalise(&role), normalise(&cube.name), ids);
+        if let Some(first) = seen.get(&key) {
+            return Err(model_err(format!("Rights rules {first} and {i} give role '{role}' a rule on the same cells of cube '{}'.", cube.name), vec![],
+                                 Some("Keep one rights rule for each role, cube and slice; combine them with if.")));
+        }
+        seen.insert(key, i);
+        out.push(RightsRule { role, cube: ci, slice, text, rule, depends, deciders, slice_names });
+    }
+    Ok(out)
 }
 
 // ----- subsets (subsets.py) --------------------------------------------------------------------
@@ -1857,7 +2549,7 @@ fn define_subsets(model: &Model, doc: &Value) -> Res<Vec<Vec<Value>>> {
     // Names in definitions resolve through the model document's alias values (model.py set_aliases).
     let aliases = alias_maps(model);
     let mut specs: HashMap<String, Value> = HashMap::new();
-    for d in doc.get("dimensions").and_then(|d| d.as_array()).cloned().unwrap_or_default() {
+    for d in doc.get("dimensions").and_then(|d| d.as_array()).map(|a| a.as_slice()).unwrap_or(&[]) {
         specs.insert(normalise(&py_str(&d["name"])), d.get("subsets").cloned().unwrap_or(Value::Null));
     }
     let mut out = Vec::new();
@@ -1879,7 +2571,7 @@ fn define_subsets(model: &Model, doc: &Value) -> Res<Vec<Vec<Value>>> {
                 if name.is_empty() {
                     return Err(model_err(format!("Dimension '{}' has a subset with an empty name.", dim.name), vec![], Some("Give every subset a name.")));
                 }
-                if is_system_name(&name) {
+                if is_system_name(&name) && !crate::subsets::private_key_ok(&name, spec) {
                     return Err(model_err(format!("Subset '{name}' of '{}' starts with '{SYSTEM_PREFIX}', which is reserved for the standard subsets.", dim.name),
                                          standard.iter().map(|s| s.0.clone()).collect(),
                                          Some(&format!("Choose a name that does not start with '{SYSTEM_PREFIX}'; the standard subsets are generated for you."))));
@@ -1891,6 +2583,123 @@ fn define_subsets(model: &Model, doc: &Value) -> Res<Vec<Vec<Value>>> {
             }
         }
         out.push(subsets);
+    }
+    Ok(out)
+}
+
+/// grants.py RIGHTS and GRANT_KEYS (security step 1a).
+pub(crate) const GRANT_RIGHTS: [&str; 3] = ["none", "read", "write"];
+/// Step 5a/5b: a role's right on a dimension itself; and on an attribute.
+pub(crate) const DIMENSION_RIGHTS: [&str; 3] = ["none", "read", "maintain"];
+pub(crate) const ATTRIBUTE_RIGHTS: [&str; 2] = ["none", "read"];
+const GRANT_KEYS: [&str; 5] = ["role", "element", "subset", "attribute", "right"];
+const GRANT_EXAMPLE: &str = r#"Write "grants": [{"role": "APAC planners", "element": "APAC", "right": "write"}]."#;
+
+/// grants.py check_grants: every dimension's grants, checked, each as {"role", "element" or
+/// "subset", "right"} with the element's or subset's name as the model has it.
+fn check_grants(model: &Model, doc: &Value) -> Res<Vec<Vec<Value>>> {
+    let mut specs: HashMap<String, &Value> = HashMap::new();
+    for d in doc.get("dimensions").and_then(|d| d.as_array()).map(|a| a.as_slice()).unwrap_or(&[]) {
+        if let Some(g) = d.get("grants").filter(|g| !g.is_null()) {
+            specs.insert(normalise(&py_str(&d["name"])), g);
+        }
+    }
+    let mut out = vec![Vec::new(); model.dims.len()];
+    if specs.is_empty() {
+        return Ok(out);
+    }
+    let aliases = alias_maps(model);
+    for di in 0..model.dims.len() {
+        let dim = &model.dims[di];
+        let Some(spec) = specs.get(&normalise(&dim.name)) else { continue };
+        let Some(list) = spec.as_array() else {
+            return Err(model_err(format!("Dimension '{}' has \"grants\" that is not a list.", dim.name), vec![], Some(GRANT_EXAMPLE)));
+        };
+        let mut seen: HashMap<(String, &str, String), usize> = HashMap::new();
+        for (k, g) in list.iter().enumerate() {
+            let i = k + 1;
+            let what = format!("Grant {i} of '{}'", dim.name);
+            let Some(obj) = g.as_object() else {
+                return Err(model_err(format!("{what} is not an object."), strings(&GRANT_KEYS), Some(GRANT_EXAMPLE)));
+            };
+            for key in obj.keys() {
+                if !GRANT_KEYS.contains(&key.as_str()) {
+                    let mut opts = closest(key, &strings(&GRANT_KEYS), 5);
+                    if opts.is_empty() {
+                        opts = strings(&GRANT_KEYS);
+                    }
+                    return Err(model_err(format!("{what} has an unknown key '{key}'."), opts, Some("Fix the key's name, or leave it out.")));
+                }
+            }
+            let role = match obj.get("role").and_then(Value::as_str) {
+                Some(r) if !r.trim().is_empty() => collapse(r),
+                _ => return Err(model_err(format!("{what} has no role."), vec![],
+                                          Some("Give the name of a role of the server's access store, such as \"role\": \"APAC planners\"."))),
+            };
+            let (has_e, has_s, has_a) = (obj.contains_key("element"), obj.contains_key("subset"), obj.contains_key("attribute"));
+            if has_e as u8 + has_s as u8 + has_a as u8 > 1 {
+                return Err(model_err(format!("{what} names more than one of an element, a subset and an attribute: give one of them, or none for a right on the dimension."),
+                                     strings(&["element", "subset", "attribute"]), Some(GRANT_EXAMPLE)));
+            }
+            let whole = !has_e && !has_s && !has_a; // step 5a: a right on the dimension itself
+            let right = match obj.get("right") {
+                Some(Value::String(r)) if has_a && ATTRIBUTE_RIGHTS.contains(&r.as_str()) => r.clone(),
+                other if has_a => return Err(model_err(format!("{what} is on an attribute and gives right {}, which is not one of none, read.", other.map_or("None".to_string(), py_repr)),
+                                                       strings(&ATTRIBUTE_RIGHTS), Some("Give none (the attribute hidden) or read; writing attribute values follows the dimension."))),
+                Some(Value::String(r)) if whole && DIMENSION_RIGHTS.contains(&r.as_str()) => r.clone(),
+                other if whole => return Err(model_err(format!("{what} is on the dimension itself and gives right {}, which is not one of none, read, maintain.", other.map_or("None".to_string(), py_repr)),
+                                                       strings(&DIMENSION_RIGHTS), Some("Give none (the dimension and its cubes hidden), read, or maintain (change its elements), or name an element or a subset."))),
+                Some(Value::String(r)) if GRANT_RIGHTS.contains(&r.as_str()) => r.clone(),
+                other => return Err(model_err(format!("{what} gives right {}, which is not one of none, read, write.", other.map_or("None".to_string(), py_repr)),
+                                              strings(&GRANT_RIGHTS), Some("Give none (hidden), read or write."))),
+            };
+            let (kind, name) = if whole {
+                ("dimension", String::new())
+            } else if has_a {
+                let given = py_str(&obj["attribute"]);
+                let live: Vec<String> = dim.live_attributes();
+                let Some(a) = live.iter().find(|a| normalise(a) == normalise(&given)).cloned() else {
+                    let mut opts = closest(&given, &live, 5);
+                    if opts.is_empty() {
+                        opts = live.clone();
+                    }
+                    return Err(model_err(format!("{what} names attribute '{given}', which '{}' does not have.", dim.name), opts, Some("Name one of its attributes.")));
+                };
+                ("attribute", a)
+            } else if has_e {
+                let e = spec_element(dim, &aliases[di], &obj["element"], &format!("grant {i} of '{}'", dim.name))?;
+                ("element", dim.elements[e as usize].name.clone())
+            } else {
+                let given = collapse(&py_str(&obj["subset"]));
+                let shared: Vec<String> = model.subsets[di].iter().filter(|s| s.get("scope").is_none()).map(|s| s["name"].as_str().unwrap_or("").to_string()).collect();
+                let Some(s) = model.subsets[di].iter().find(|s| normalise(s["name"].as_str().unwrap_or("")) == normalise(&given)) else {
+                    let mut opts = closest(&given, &shared, 5);
+                    if opts.is_empty() {
+                        opts = shared.into_iter().take(10).collect();
+                    }
+                    return Err(model_err(format!("{what} names subset '{given}', which '{}' does not have.", dim.name), opts,
+                                         Some("Name one of its subsets, or save the subset first.")));
+                };
+                let sname = s["name"].as_str().unwrap_or("").to_string();
+                if s.get("scope").is_some() {
+                    return Err(model_err(format!("{what} names subset '{sname}', which is private: a private subset cannot carry rights."), vec![],
+                                         Some("Grant to an element, or to a shared subset.")));
+                }
+                if s.get("data").is_some_and(|d| !d.is_null()) {
+                    return Err(model_err(format!("{what} names subset '{sname}', which has a data stage: a number changing must not change who can see what."), vec![],
+                                         Some("Grant to an element, or to a subset without a data stage.")));
+                }
+                ("subset", sname)
+            };
+            let key = (normalise(&role), kind, normalise(&name));
+            if let Some(first) = seen.get(&key) {
+                let on = if whole { "the dimension itself".to_string() } else { format!("{kind} '{name}'") };
+                return Err(model_err(format!("Dimension '{}' gives role '{role}' a right on {on} twice (grants {first} and {i}).", dim.name), vec![],
+                                     Some("Keep one grant for each role and element or subset, and one on the dimension.")));
+            }
+            seen.insert(key, i);
+            out[di].push(if whole { json!({"role": role, "right": right}) } else { json!({"role": role, kind: name, "right": right}) });
+        }
     }
     Ok(out)
 }
@@ -2984,7 +3793,7 @@ pub fn rule_header(text: &str, keyword: &str) -> Option<(String, String, String)
     parse_header(text, keyword)
 }
 
-pub const DOC_KEYS_PUB: [&str; 7] = DOC_KEYS;
+pub const DOC_KEYS_PUB: [&str; 8] = DOC_KEYS;
 
 /// rules.py _parse_rule_1: a format 1 header, `rule <name> for leaves|totals|all:`.
 fn parse_header_1(text: &str) -> Res<(String, String, String)> {
@@ -3149,7 +3958,13 @@ fn held_ref(model: &Model, c: usize, r: &mut RefDef, rule: &str) -> Res<()> {
 }
 
 fn compile_rule(model: &Model, c: usize, text: &str, fmt: u64) -> Res<Rule> {
-    let (name, level, body) = if fmt > 0 { parse_header_1(text)? } else { compile_header_0(text)? };
+    compile_rule_as(model, c, text, fmt, None)
+}
+
+/// compile_rule, or with `rights` (rules.py compile_rights) a rights rule: its results, the right
+/// names, turned into numbers once parsed.
+fn compile_rule_as(model: &Model, c: usize, text: &str, fmt: u64, rights: Option<&str>) -> Res<Rule> {
+    let (name, level, body) = if fmt > 0 || rights.is_some() { parse_header_1(text)? } else { compile_header_0(text)? };
     let mut p = Parser { toks: tokenize(&body, &name, fmt)?, pos: 0, rule: &name, refs: Vec::new(), fmt };
     let first = p.take()?;
     let Tok::Ref(None, content) = first else {
@@ -3168,6 +3983,10 @@ fn compile_rule(model: &Model, c: usize, text: &str, fmt: u64) -> Res<Rule> {
     if let Some(t) = p.peek() {
         return Err(rule_err(format!("Rule '{name}' has unexpected text after the expression: '{}'.", tok_text(t)), vec![], None));
     }
+    let expr = match rights {
+        Some(what) => rights_results(expr, what)?,
+        None => expr,
+    };
     let mut refs = std::mem::take(&mut p.refs);
     resolve_ref(model, c, &mut target, &name, true)?;
     for r in refs.iter_mut() {
@@ -3223,9 +4042,14 @@ fn compile_rule(model: &Model, c: usize, text: &str, fmt: u64) -> Res<Rule> {
             (pos, std::sync::Arc::new(union))
         })
         .collect();
-    check_no_text(model, c, &name, &target_sets, &refs)?;
+    // A rights rule stores nothing: it is worked out per combination it varies over (rights_rules.py).
+    if rights.is_none() {
+        check_no_text(model, c, &name, &target_sets, &refs)?;
+    }
     let rule = Rule { name, level, text: text.split_whitespace().collect::<Vec<_>>().join(" "), refs, expr, target: target_sets, description: None, stet_ref };
-    check_fan(model, c, &rule)?;
+    if rights.is_none() {
+        check_fan(model, c, &rule)?;
+    }
     Ok(rule)
 }
 
@@ -4658,28 +5482,17 @@ pub fn export_model(model: &Model) -> Value {
     json!({"model": model.name, "dims": dims, "cubes": export_cubes(model)})
 }
 
-/// export_model's cubes: what a structure step compares to find the rules that changed.
-pub fn export_cubes(model: &Model) -> Value {
-    let rank = ranks(model);
-    let cubes: Vec<Value> = model
-        .cubes
-        .iter()
-        .enumerate()
-        .map(|(c, cube)| {
-            let rules: Vec<Value> = cube
-                .rules
-                .iter()
-                .enumerate()
-                .map(|(ri, rule)| {
-                    let drv = drivers(model, c, rule, &rule.expr).unwrap_or_default();
+/// export_cubes: one compiled rule as the engine reads it (model.rs XRule).
+fn rule_export(model: &Model, c: usize, rule: &Rule, rank: usize, materialise: bool) -> Value {
+    let drv = drivers(model, c, rule, &rule.expr).unwrap_or_default();
                     let mut target: Vec<(usize, Vec<u32>)> =
                         rule.target.iter().map(|(p, cells)| (*p, (0..cells.len() as u32).filter(|&x| cells[x as usize]).collect())).collect();
                     target.sort_by_key(|t| t.0);
                     let mut j = json!({
                         "name": rule.name,
                         "level": rule.level,
-                        "materialise": materialise(model, c, rule),
-                        "rank": rank[&(c, ri)],
+                        "materialise": materialise,
+                        "rank": rank,
                         "target": target.iter().map(|(p, ids)| json!([p, ids])).collect::<Vec<_>>(),
                         "refs": rule.refs.iter().map(|r| {
                             let mut ov = r.overrides.clone();
@@ -4706,12 +5519,37 @@ pub fn export_cubes(model: &Model) -> Value {
                         j["stet_ref"] = json!(i);
                     }
                     j
-                })
+}
+
+/// export_model's cubes: what a structure step compares to find the rules that changed.
+pub fn export_cubes(model: &Model) -> Value {
+    let rank = ranks(model);
+    let cubes: Vec<Value> = model
+        .cubes
+        .iter()
+        .enumerate()
+        .map(|(c, cube)| {
+            let rules: Vec<Value> = cube
+                .rules
+                .iter()
+                .enumerate()
+                .map(|(ri, rule)| rule_export(model, c, rule, rank[&(c, ri)], materialise(model, c, rule)))
                 .collect();
             let mut j = json!({
                 "name": cube.name, "kind": cube.kind, "of": cube.of, "dims": cube.dims, "type_dims": cube.type_dims, "default_type": cube.default_type.json(),
                 "scale": cube_scale(model, c), "rules": rules, "views": default_views(model, c),
             });
+            // Security step 4b: the cube's rights rules, evaluated by the engine from the committed base.
+            let rights: Vec<Value> = model.rights_rules.iter().filter(|r| r.cube == c).map(|r| json!({
+                "role": r.role,
+                "slice": r.slice.iter().map(|(p, inside)| json!([p, (0..inside.len() as u32).filter(|&e| inside[e as usize]).collect::<Vec<_>>()])).collect::<Vec<_>>(),
+                "depends": r.depends,
+                "deciders": r.deciders,
+                "rule": rule_export(model, c, &r.rule, 0, false),
+            })).collect();
+            if !rights.is_empty() {
+                j["rights"] = json!(rights);
+            }
             if !cube.added_at.is_empty() {
                 j["added_at"] = json!(cube.added_at.iter().filter_map(|(p, el)| model.dims[cube.dims[*p]].element_id(el).map(|e| (*p, e))).collect::<Vec<_>>());
             }
@@ -4737,6 +5575,7 @@ pub fn runtime_model(model: &Model, cubes: &Value) -> Result<crate::model::Model
             children: e.children.iter().map(|&(c, w)| (c, w.exported())).collect(),
             deleted: e.deleted,
         }).collect(),
+        distinct: d.names_distinct(),
     }).collect();
     crate::model::Model::from_parts(dims, cubes)
 }
@@ -4755,7 +5594,7 @@ pub fn meta_of(model: &Model) -> Result<crate::meta::Meta, String> {
                 _ => return Meta::from_value(export_api(model)), // which explains
             };
             list.push(ElemMeta {
-                name: e.name.clone(), description: e.description.clone(), unit, ntype: e.ntype.map(NT::name), aliases: e.aliases.clone(),
+                name: e.name.clone(), description: e.description.clone(), unit, ntype: e.ntype.map(NT::name), format: e.format.clone(), aliases: e.aliases.clone(),
                 hierarchy: e.hierarchy.clone(), children: weighted(&e.children)?, parents: weighted(&e.parents)?, deleted: e.deleted,
             });
         }
@@ -4802,6 +5641,9 @@ fn api_json(model: &Model, with_elements: bool) -> Value {
                 "children": e.children.iter().map(|(c, w)| json!([c, w.to_json()])).collect::<Vec<_>>(),
                 "parents": e.parents.iter().map(|(p, w)| json!([p, w.to_json()])).collect::<Vec<_>>(),
               });
+              if let Some(f) = &e.format {
+                  x["format"] = json!(f);
+              }
               if e.deleted {
                   x["deleted"] = json!(true);
               }
@@ -4831,6 +5673,9 @@ fn api_json(model: &Model, with_elements: bool) -> Value {
                            ("default_type", json!(c.default_type.name())), ("rules", json!(c.rules.iter().map(|r| r.text.clone()).collect::<Vec<_>>()))] {
                 m[k] = v;
             }
+            if let Some(f) = &c.default_format {
+                m["default_format"] = json!(f);
+            }
             if c.rules.iter().any(|r| r.description.is_some()) {
                 m["rule_descriptions"] = json!(c.rules.iter().map(|r| r.description.clone()).collect::<Vec<_>>());
             }
@@ -4845,6 +5690,24 @@ fn api_json(model: &Model, with_elements: bool) -> Value {
     });
     if !model.links.is_empty() {
         out["links"] = json!(model.links);
+    }
+    if !model.rights_rules.is_empty() {
+        // Security step 4a: the rights rules as describe_model lists them, with what each varies over.
+        out["rights"] = json!(model.rights_rules.iter().map(|r| {
+            let dims = &model.cubes[r.cube].dims;
+            let mut m = Map::new();
+            m.insert("role".into(), json!(r.role));
+            m.insert("cube".into(), json!(model.cubes[r.cube].name));
+            if !r.slice_names.is_empty() {
+                m.insert("slice".into(), Value::Object(r.slice_names.iter().map(|(d, e)| (d.clone(), json!(e))).collect()));
+            }
+            m.insert("rule".into(), json!(r.text));
+            if !r.deciders.is_empty() {
+                m.insert("deciders".into(), json!(r.deciders));
+            }
+            m.insert("varies_over".into(), json!(r.depends.iter().map(|&p| &model.dims[dims[p]].name).collect::<Vec<_>>()));
+            Value::Object(m)
+        }).collect::<Vec<_>>());
     }
     out
 }
@@ -5786,5 +6649,60 @@ impl RuleRewrite<'_> {
         let Some(d) = d else { return };
         let (x, y) = self.trimmed(a + nlo, a + nhi);
         self.element_name(x, y, d);
+    }
+}
+
+#[cfg(test)]
+mod parse_timing {
+    /// Dec 25: the time a compile of a 1M-element dimension takes (the wide audit's shape: 1,000
+    /// groups under All, items spread over them in load order, the ledger in load order).
+    /// `cargo test --release parse_1m -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn parse_1m() {
+        use serde_json::json;
+        let (n, groups) = (1_000_000usize, 1000usize);
+        let mut main = vec![json!("All")];
+        main.extend((0..groups).map(|g| json!(format!("  G{g:04}"))));
+        let brands = 500usize;
+        let mut cons = serde_json::Map::new();
+        for g in 0..groups {
+            cons.insert(format!("G{g:04}"), json!((0..n / groups).map(|k| json!([format!("I{:07}", k * groups + g), 1])).collect::<Vec<_>>()));
+        }
+        for b in 0..brands {
+            cons.insert(format!("B{b:03}"), json!((0..n / brands).map(|k| json!([format!("I{:07}", k * brands + b), 1])).collect::<Vec<_>>()));
+        }
+        let mut by_brand = vec![json!("All Brands")];
+        by_brand.extend((0..brands).map(|b| json!(format!("  B{b:03}"))));
+        let doc = json!({"format": 1, "name": "Wide", "dimensions": [
+            {"name": "Item", "hierarchies": {"Main": main, "Brands": by_brand}, "consolidations": cons,
+             "attributes": {"Colour": {"kind": "text"}, "Size": {"kind": "text"}}},
+            {"name": "Measure", "elements": {"Units": {}, "Price": {}}}],
+            "cubes": [{"name": "Sales", "dimensions": ["Item", "Measure"]}]});
+        let mut names: Vec<String> = vec!["All".into()];
+        names.extend((0..groups).map(|g| format!("G{g:04}")));
+        names.push("All Brands".into());
+        names.extend((0..brands).map(|b| format!("B{b:03}")));
+        names.extend((0..n).map(|i| format!("I{i:07}")));
+        let ledger = json!({"dimensions": [{"name": "Item", "elements": names}, {"name": "Measure", "elements": ["Units", "Price"]}], "cubes": ["Sales"]});
+        let times: usize = std::env::var("PARSE_TIMES").ok().and_then(|t| t.parse().ok()).unwrap_or(3);
+        for _ in 0..times {
+            let t = std::time::Instant::now();
+            let m = super::parse_model_with(&doc, Some(&ledger)).unwrap();
+            eprintln!("parse 1M: {:.3} s ({} elements)", t.elapsed().as_secs_f64(), m.dims[0].elements.len());
+            let t = std::time::Instant::now();
+            let c: Vec<super::Dim> = m.dims.iter().map(|d| d.copy()).collect();
+            eprintln!("copy dims: {:.3} s", t.elapsed().as_secs_f64());
+            let t = std::time::Instant::now();
+            let e: Vec<Vec<super::Elem>> = m.dims.iter().map(|d| d.elements.clone()).collect();
+            eprintln!("  of which elements: {:.3} s", t.elapsed().as_secs_f64());
+            let t = std::time::Instant::now();
+            let b: Vec<_> = m.dims.iter().map(|d| d.by_name.clone()).collect();
+            eprintln!("  of which by_name: {:.3} s", t.elapsed().as_secs_f64());
+            let t = std::time::Instant::now();
+            assert!(doc == doc.clone());
+            eprintln!("doc clone + compare: {:.3} s", t.elapsed().as_secs_f64());
+            drop((c, e, b));
+        }
     }
 }

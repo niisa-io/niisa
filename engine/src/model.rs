@@ -20,6 +20,10 @@ pub(crate) struct XDim {
     pub(crate) name: String,
     pub(crate) hierarchies: Vec<XHier>,
     pub(crate) elements: Vec<XElem>,
+    /// Dec 25: no two elements share a normalised name (the compiler knows it from its name
+    /// index; Dim::distinct). False when not known, as for a model read from disk.
+    #[serde(default)]
+    pub(crate) distinct: bool,
 }
 
 #[derive(Deserialize)]
@@ -90,6 +94,29 @@ struct XCube {
     /// restructure_cube remove (Dec 7): (dimension name normalised, element name) it kept.
     #[serde(default)]
     removed_at: Vec<(String, String)>,
+    /// Security step 4b: the cube's rights rules (compile.rs RightsRule).
+    #[serde(default)]
+    rights: Vec<XRights>,
+}
+
+#[derive(Deserialize)]
+struct XRights {
+    role: String,
+    slice: Vec<(usize, Vec<u32>)>,
+    depends: Vec<usize>,
+    #[serde(default)]
+    deciders: Vec<String>,
+    rule: XRule,
+}
+
+/// A rights rule of a cube (security step 4b): whose, which cells (per position, the elements
+/// covered), the positions it varies over, and the rule giving the right's code.
+pub struct RightsRule {
+    pub role: String,
+    pub slice: Vec<(usize, Vec<bool>)>,
+    pub depends: Vec<usize>,
+    pub deciders: Vec<String>,
+    pub rule: Rule,
 }
 
 #[derive(Deserialize)]
@@ -214,6 +241,9 @@ pub struct Dim {
     /// s set for scale s), and whether any untyped leaf sits under it with a non-zero weight.
     /// Float leaves never consolidate, so they count as neither.
     pub under_scales: Vec<(u32, bool)>,
+    /// Dec 25: known that no two elements, deleted ones included, share a normalised name, so
+    /// an element's id by name is its id (structure::Move::new's quick way). False: not known.
+    pub distinct: bool,
     weight_cache: Mutex<FxHashMap<u32, Arc<WTable>>>,
     leaf_cache: Mutex<FxHashMap<u32, Arc<LeafWeights>>>,
     /// The totals whose tables are cached, oldest first: the cache keeps at most
@@ -247,6 +277,11 @@ pub struct LeafWeights {
 }
 
 impl Dim {
+    /// Elements in an order where every parent comes before its children.
+    pub fn topo(&self) -> &[u32] {
+        &self.topo
+    }
+
     pub fn n(&self) -> usize {
         self.names.len()
     }
@@ -433,6 +468,22 @@ impl Dim {
         let arc = Arc::new(LeafWeights { table, all_ones, nonzero });
         self.leaf_cache.lock().unwrap().insert(g, arc.clone());
         arc
+    }
+
+    /// `leaf_weights(g)` when g's weight table is already cached, without building one: a total's
+    /// read caches its tables first, and a total over most of a large dimension should not walk
+    /// its subtree again for the scan estimate (Dec 26: 0.37 s a grand total at 1M items).
+    pub fn cached_leaf_weights(&self, g: u32) -> Option<Arc<LeafWeights>> {
+        if self.is_leaf[g as usize] {
+            return None;
+        }
+        if let Some(t) = self.leaf_cache.lock().unwrap().get(&g) {
+            return Some(t.clone());
+        }
+        if !self.weight_cache.lock().unwrap().contains_key(&g) {
+            return None;
+        }
+        Some(self.leaf_weights(g))
     }
 
     /// The view level a consolidated element sits at: its depth in the first tree-shaped
@@ -746,6 +797,8 @@ pub struct Cube {
     /// remove, Dec 7): (dimension name normalised, element name). Cells move by it between a
     /// model without the dimension and one with it (structure::Move), as by added_at.
     pub removed_at: Vec<(String, String)>,
+    /// Security step 4b: rights rules, evaluated as rules rules.len() + k (`Model::rule`).
+    pub rights: Vec<RightsRule>,
     /// Which rules can match a cell: per position, per element, a bit set over rules; plus the
     /// rules that also apply to totals. `winning` intersects these instead of trying every rule.
     pub rule_index: RuleIndex,
@@ -813,6 +866,13 @@ pub struct Model {
 }
 
 impl Model {
+    /// A cube's rule by index; past the cube's own rules, its rights rules (security step 4b).
+    #[inline]
+    pub fn rule(&self, c: usize, ri: usize) -> &Rule {
+        let cube = &self.cubes[c];
+        if ri < cube.rules.len() { &cube.rules[ri] } else { &cube.rights[ri - cube.rules.len()].rule }
+    }
+
     /// Dec 9: a reorder within one parent (`Dim::reorder`), by names; false if a name is not found.
     pub fn reorder(&mut self, dim: &str, parent: &str, child: &str, before: Option<&str>) -> bool {
         let key = crate::meta::normalise(dim);
@@ -1003,6 +1063,17 @@ impl Model {
         for xc in x.cubes {
             let cube_dims: Vec<&Dim> = xc.dims.iter().map(|&d| &dims[d]).collect();
             let rules = xc.rules.into_iter().map(|r| build_rule(r, &cube_dims)).collect::<Result<Vec<_>, _>>()?;
+            let mut rights = Vec::new();
+            for x in xc.rights {
+                let slice = x.slice.into_iter().map(|(p, ids)| {
+                    let mut inside = vec![false; cube_dims[p].n()];
+                    for e in ids {
+                        inside[e as usize] = true;
+                    }
+                    (p, inside)
+                }).collect();
+                rights.push(RightsRule { role: x.role, slice, depends: x.depends, deciders: x.deciders, rule: build_rule(x.rule, &cube_dims)? });
+            }
             let mut views = Vec::new();
             for v in xc.views {
                 let mut levels = Vec::new();
@@ -1028,7 +1099,7 @@ impl Model {
             let sizes: Vec<usize> = xc.dims.iter().map(|&d| dims[d].n()).collect();
             let rule_index = RuleIndex::build(&rules, &sizes);
             let held_of = if xc.kind.as_deref() == Some("input") { xc.of } else { None };
-            cubes.push(Cube { attribute: xc.kind.as_deref() == Some("attribute"), held_of, held: None, name: xc.name, dims: xc.dims, type_dims: xc.type_dims, default_type, scale: xc.scale, rules, views, rule_index, added_at: xc.added_at, removed_at: xc.removed_at });
+            cubes.push(Cube { attribute: xc.kind.as_deref() == Some("attribute"), held_of, held: None, name: xc.name, dims: xc.dims, type_dims: xc.type_dims, default_type, scale: xc.scale, rules, views, rule_index, added_at: xc.added_at, removed_at: xc.removed_at, rights });
         }
         for i in 0..cubes.len() {
             if let Some(of) = cubes[i].held_of {
@@ -1181,6 +1252,7 @@ fn build_dim(x: XDim) -> Result<Dim, String> {
         leaf_cache: Mutex::new(FxHashMap::default()),
         cache_order: Mutex::new(std::collections::VecDeque::new()),
         levels: std::sync::OnceLock::new(),
+        distinct: x.distinct,
     })
 }
 

@@ -350,7 +350,7 @@ mod tests {
 }
 
 /// The kinds that make up a server's start, step by step (server_log startup: true).
-const STARTUP_KINDS: [&str; 9] = ["previous_run_ended_uncleanly", "startup", "recovery", "serving", "model_unavailable", "model_left_out",
+const STARTUP_KINDS: [&str; 10] = ["previous_run_ended_uncleanly", "startup", "recovery", "serving", "start_phases", "model_unavailable", "model_left_out",
                                    "links_filled", "links_not_filled", "ready"];
 
 /// The server_log tool and the Explorer's Logs view: this server's log, newest first (a start's

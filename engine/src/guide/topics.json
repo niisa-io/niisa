@@ -4,5 +4,6 @@
   {"name": "rules", "about": "Rules: the three levels, which results are stored, reading other cubes, lookups, and finding why a number is wrong."},
   {"name": "performance", "about": "What is fast and what is costly, with measured numbers, and how an agent keeps its calls cheap."},
   {"name": "building", "about": "Building a model through tools alone, step by step, and loading its data in bulk."},
-  {"name": "swarm", "about": "Several agents on one model: roles, briefs, slices, sandboxes, tokens and rights, and reviewing work."}
+  {"name": "swarm", "about": "Several agents on one model: roles, briefs, slices, sandboxes, tokens and rights, and reviewing work."},
+  {"name": "rights", "about": "Rights on models, cubes, dimensions, attributes, elements and cells: what a limited caller sees, read-only cells, private subsets, and how a model admin sets grants and rights rules."}
 ]

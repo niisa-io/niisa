@@ -67,9 +67,47 @@ impl<K: Key> Api<K> {
     }
 
     // ----- 12. explain_cell ------------------------------------------------------------------
+    /// api.py _hidden_cell: whether a cell an answer names (a cube's name and its names, maybe
+    /// only some dimensions) holds an element the caller cannot see, or is a cell it may not read.
+    pub(crate) fn hidden_cell(&self, cube: &Value, names: &Value) -> bool {
+        let (Some(cube), Some(names)) = (cube.as_str(), names.as_object()) else { return false };
+        let Some(ci) = self.meta.cubes.iter().position(|x| x.name == cube) else { return false };
+        let n = self.meta.cubes[ci].dims.len();
+        let mut coord: Option<Vec<u32>> = Some(Vec::new());
+        for p in 0..n {
+            let d = self.dim(ci, p);
+            let Some(e) = names.get(&d.name).and_then(Value::as_str).and_then(|x| d.find(x)) else {
+                coord = None;
+                continue;
+            };
+            if !crate::rights::sees(d, e) {
+                return true;
+            }
+            if let Some(k) = coord.as_mut() {
+                k.push(e);
+            }
+        }
+        coord.is_some_and(|k| self.cube_rights_of(ci).is_some_and(|r| r.level(&k) == 0))
+    }
+
+    /// api.py _names_hidden: any {"cube", "cell"} object inside `v` naming a hidden cell.
+    pub(crate) fn names_hidden(&self, v: &Value) -> bool {
+        match v {
+            Value::Object(m) => (m.get("cell").is_some_and(Value::is_object) && self.hidden_cell(m.get("cube").unwrap_or(&Value::Null), &m["cell"]))
+                || m.values().any(|x| self.names_hidden(x)),
+            Value::Array(a) => a.iter().any(|x| self.names_hidden(x)),
+            _ => false,
+        }
+    }
+
     pub fn explain_cell(&self, args: &Map<String, Value>) -> Res<Value> {
         let c = self.cube(args.get("cube").unwrap_or(&Value::Null))?;
         let coord = self.coord(c, args.get("cell").unwrap_or(&Value::Null))?;
+        // Security step 3: what the caller may not read is counted, never named or valued.
+        let rights = self.cube_rights_of(c);
+        if rights.as_ref().is_some_and(|r| r.level(&coord) == 0) {
+            return Err(api_err(format!("You may not read cell {}.", self.label(c, &coord)), vec![], "Your roles do not give read on it. Ask a model admin to change the grants."));
+        }
         let sandbox = args.get("sandbox").filter(|s| truthy(Some(s))).map(as_str);
         let overlay = self.overlay_of(args.get("sandbox"))?;
         let model = self.model();
@@ -122,15 +160,24 @@ impl<K: Key> Api<K> {
             result.insert("source".into(), json!("empty"));
             result.insert("note".into(), json!("Float cells do not consolidate; define totals with an all_levels rule."));
         } else {
-            let rows = self.leaves_by_size(overlay, c, &coord, false)?;
+            let all = self.leaves_by_size(overlay, c, &coord, false)?;
+            let total = all.len();
+            let rows: Vec<_> = match &rights {
+            Some(r) => all.into_iter().filter(|(k, _, _)| r.level(k) != 0).collect(),
+            None => all, // no grants: the rows as they are, nothing copied
+        };
+            let unread = total - rows.len();
             let top: Vec<Value> = rows
                 .iter()
                 .take(5)
                 .map(|(k, _, w)| json!({"cell": self.names(c, k), "value": out(self.value(overlay, c, k)), "weight": crate::meta::weight_json(*w)}))
                 .collect();
             result.insert("source".into(), json!("consolidation"));
-            result.insert("contributing_leaf_cells".into(), json!(rows.len()));
+            result.insert("contributing_leaf_cells".into(), json!(total));
             result.insert("top_contributors".into(), Value::Array(top));
+            if unread > 0 {
+                result.insert("contributors_you_cannot_read".into(), json!(unread));
+            }
             result = crate::api::with_fixed(result, "top_contributors");
         }
 
@@ -138,6 +185,31 @@ impl<K: Key> Api<K> {
             let (steps, end) = self.trace(overlay, c, &coord, result["source"].clone());
             result.insert("trace".into(), Value::Array(steps));
             result.insert("trace_end".into(), end);
+        }
+        if crate::rights::active() {
+            // api.py _redact_explain.
+            if result.get("source") == Some(&json!("rule")) {
+                let ri = model.cubes[c].rules.iter().position(|r| Some(r.name.as_str()) == result["rule"].as_str()).unwrap();
+                let named = self.rule_hidden(c, ri);
+                let inputs = result["inputs"].as_array().cloned().unwrap_or_default();
+                let shown: Vec<Value> = inputs.iter().filter(|i| !self.hidden_cell(&i["cube"], &i["cell"])).cloned().collect();
+                let unread = inputs.len() - shown.len();
+                if unread > 0 || named {
+                    for key in ["rule_text", "rule_description", "formula"] {
+                        result.shift_remove(key);
+                    }
+                    result.insert("inputs".into(), Value::Array(shown));
+                    if unread > 0 {
+                        result.insert("inputs_you_cannot_read".into(), json!(unread));
+                    }
+                    result.insert("rule_note".into(), json!("Calculated by a rule that reads cells, or names elements, attributes or cubes, you cannot read; its text is not shown."));
+                }
+            }
+            if result.contains_key("trace") && (self.names_hidden(&result["trace"]) || self.names_hidden(result.get("trace_end").unwrap_or(&Value::Null))) {
+                result.shift_remove("trace");
+                result.shift_remove("trace_end");
+                result.insert("trace_note".into(), json!("The trace passes through cells you cannot read, so it is not shown."));
+            }
         }
 
         let key: CellKey = (c, coord.clone());
@@ -157,6 +229,11 @@ impl<K: Key> Api<K> {
                                     "new": w.value.as_ref().map_or(Value::Null, crate::api::In::to_json),
                                     "committed": false}));
             }
+        }
+        // Step 4d: a cell the caller may read but not write says why, as a refused write would.
+        if let Some(r) = rights.as_ref().filter(|r| r.level(&coord) == 1) {
+            result.insert("access".into(), json!("read"));
+            result.insert("read_only_because".into(), json!(self.read_only_reason(&coord, r)));
         }
         result.insert("history".into(), Value::Array(history));
 
@@ -309,7 +386,17 @@ impl<K: Key> Api<K> {
         let sandbox = args.get("sandbox").filter(|s| truthy(Some(s))).map(as_str);
         let overlay = self.overlay_of(args.get("sandbox"))?;
         let limit = args.get("limit").map_or(Ok(50), |l| as_int(l, "limit"))?.clamp(1, MAX_ROWS) as usize;
-        let rows = self.leaves_by_size(overlay, c, &coord, true)?;
+        // Security step 3: inputs the caller may not read are counted only.
+        let rights = self.cube_rights_of(c);
+        if rights.as_ref().is_some_and(|r| r.level(&coord) == 0) {
+            return Err(api_err(format!("You may not read cell {}.", self.label(c, &coord)), vec![], "Your roles do not give read on it. Ask a model admin to change the grants."));
+        }
+        let all = self.leaves_by_size(overlay, c, &coord, true)?;
+        let total = all.len();
+        let rows: Vec<_> = match &rights {
+            Some(r) => all.into_iter().filter(|(k, _, _)| r.level(k) != 0).collect(),
+            None => all, // no grants: the rows as they are, nothing copied
+        };
         let shown: Vec<Value> = rows
             .iter()
             .take(limit)
@@ -318,7 +405,10 @@ impl<K: Key> Api<K> {
         let mut result = Map::new();
         result.insert("context".into(), self.context(Some(c), sandbox.as_deref())?);
         result.insert("cell".into(), self.names(c, &coord));
-        result.insert("input_cells".into(), json!(rows.len()));
+        result.insert("input_cells".into(), json!(total));
+        if total > rows.len() {
+            result.insert("input_cells_you_cannot_read".into(), json!(total - rows.len()));
+        }
         result.insert("rows".into(), Value::Array(shown));
         let mut result = crate::api::with_fixed(result, "rows");
         result.insert("note".into(), json!("Stage 1 has no transaction store; these are the input leaf cells under this cell, largest first."));

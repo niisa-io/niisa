@@ -137,6 +137,15 @@ class Store:
             self.roles.append(r)
 
     # ---- changes (access.rs Store): what changed, or ValueError with the problem ----
+    def keep_admin(self, name: str) -> None:
+        """`name` holds server-admin (added, as a person, when the store does not hold it)."""
+        key = self._key(name)
+        if key is None:
+            self.set_principal(name, [SERVER_ADMIN], "person")
+        elif SERVER_ADMIN not in self.principals[key][1]:
+            k, r = self.principals[key]
+            self.principals[key] = (k, [*r, SERVER_ADMIN])
+
     def set_principal(self, name: str, roles: Optional[List[str]], kind: Optional[str]) -> dict:
         p = name_problem(name)
         if p:
@@ -277,6 +286,17 @@ class Rights:
             return self._cut(model, ADMIN)
         return self._cut(model, max((g.right for r in self.roles for g in self._mine(r, model)), default=NONE))
 
+    def roles_in(self, model: str, cubes: List[str]) -> List[tuple]:
+        """access.rs roles_in: the roles that count in a model's element and cell rights, each with
+        the cubes it cannot read. A role with no right anywhere in the model is left out: it has
+        no grants there, so counted it would be limited nowhere and open every element."""
+        out = []
+        for role in self.roles:
+            one = Rights(self.all, self.principal, [role], self.store, self.server_admin, self.token, self.models, self.ceiling)
+            if one.anywhere(model) >= READ:
+                out.append((role, [c for c in cubes if not one.sees_cube(model, c)]))
+        return out
+
     def sees_model(self, model: str) -> bool:
         return self.anywhere(model) >= READ
 
@@ -302,10 +322,17 @@ def load_for_change(folder: str) -> Store:
 
 
 def change(folder: str, by: str, op) -> dict:
-    """One change to the store, made and saved, logged (access.rs change)."""
+    """One change to the store, made and saved, logged (access.rs change). The first change, which
+    turns access control on, keeps `by` as server admin (the user, Dec 29)."""
     before = load_for_change(folder)
+    first = not os.path.exists(store_path(folder))
     after = Store.parse(json.dumps(before.to_json()))
     what = op(after)
+    if first:
+        after.keep_admin(by)
+        if isinstance(what, dict):
+            what["turned_on"] = {"server_admin": by, "note": f"Access control is now on for every model of this server: {by} is server admin, "
+                                 "and a principal the store does not hold may do nothing."}
     os.makedirs(os.path.join(folder, "access"), exist_ok=True)
     line = {"ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z", "by": by, "what": what,
             "before": before.to_json(), "after": after.to_json()}
@@ -315,7 +342,24 @@ def change(folder: str, by: str, op) -> dict:
     with open(tmp, "w") as f:
         f.write(json.dumps(after.to_json(), indent=2))
     os.replace(tmp, store_path(folder))
+    for p in (os.path.join(folder, "access"),):
+        os.chmod(p, 0o700)
+    for p in (store_path(folder), os.path.join(folder, "access", "log.jsonl")):
+        os.chmod(p, 0o600)
     return what
+
+
+def is_off(folder: str) -> bool:
+    """A models folder with no store (and none lost): nothing is checked (access.rs is_off)."""
+    log = os.path.join(folder, "access", "log.jsonl")
+    return not os.path.exists(store_path(folder)) and not (os.path.exists(log) and os.path.getsize(log) > 0)
+
+
+def turn_on(folder: str, admin: str) -> dict:
+    """A store holding `admin` as server admin (access.rs turn_on)."""
+    if os.path.exists(store_path(folder)):
+        raise ValueError(f"Access control is already on: {store_path(folder)} exists.")
+    return change(folder, admin, lambda st: st.set_principal(admin, None, "person"))
 
 
 def denied(rights: Rights, problem: str) -> dict:

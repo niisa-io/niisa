@@ -467,7 +467,7 @@ impl<K: crate::key::Key> crate::api::Api<K> {
         if dry_run && sandbox.is_some() {
             return Err(api_err("dry_run works in a sandbox of its own; leave sandbox out.", vec!["dry_run".into(), "sandbox".into()], "Leave sandbox out to see what the load would do."));
         }
-        let op_id = arg("op_id").map(|o| o.to_string());
+        let op_id = arg("op_id").map(crate::write::op_key);
         if let Some(prev) = op_id.as_ref().and_then(|k| self.direct_ops.get(k)) {
             let mut r = prev.clone();
             r["replayed"] = json!(true);

@@ -181,25 +181,36 @@ pub type CellKey = (usize, Coord);
 pub struct Ordered<V> {
     entries: Vec<(CellKey, V)>,
     index: rustc_hash::FxHashMap<CellKey, usize>,
+    /// Durable sandboxes (docs/durable-sandboxes.md): when tracked, the entries changed since the
+    /// sandbox's file was last written (indexes, possibly repeated). None: not tracked, as for
+    /// history and for a sandbox's writes made anew, whose file then gets them all.
+    touched: Option<Vec<usize>>,
 }
 
 impl<V> Default for Ordered<V> {
     fn default() -> Self {
-        Ordered { entries: Vec::new(), index: Default::default() }
+        Ordered { entries: Vec::new(), index: Default::default(), touched: None }
     }
 }
 
 impl<V> Ordered<V> {
     pub fn with_capacity(n: usize) -> Self {
-        Ordered { entries: Vec::with_capacity(n), index: rustc_hash::FxHashMap::with_capacity_and_hasher(n, Default::default()) }
+        Ordered { entries: Vec::with_capacity(n), index: rustc_hash::FxHashMap::with_capacity_and_hasher(n, Default::default()), touched: None }
     }
     pub fn insert(&mut self, k: CellKey, v: V) {
-        match self.index.get(&k) {
-            Some(&i) => self.entries[i].1 = v,
+        let i = match self.index.get(&k) {
+            Some(&i) => {
+                self.entries[i].1 = v;
+                i
+            }
             None => {
                 self.index.insert(k.clone(), self.entries.len());
                 self.entries.push((k, v));
+                self.entries.len() - 1
             }
+        };
+        if let Some(t) = self.touched.as_mut() {
+            t.push(i);
         }
     }
     pub fn get(&self, k: &CellKey) -> Option<&V> {
@@ -210,9 +221,24 @@ impl<V> Ordered<V> {
     }
     pub fn get_mut(&mut self, k: &CellKey) -> Option<&mut V> {
         match self.index.get(k) {
-            Some(&i) => Some(&mut self.entries[i].1),
+            Some(&i) => {
+                if let Some(t) = self.touched.as_mut() {
+                    t.push(i);
+                }
+                Some(&mut self.entries[i].1)
+            }
             None => None,
         }
+    }
+    /// Durable sandboxes: the entries changed since the last call, or None when they were not
+    /// tracked (all of them are new to the file); tracked from now on either way.
+    pub fn take_touched(&mut self) -> Option<Vec<usize>> {
+        self.touched.replace(Vec::new())
+    }
+    /// The entry at an index `take_touched` gave.
+    pub fn at(&self, i: usize) -> (&CellKey, &V) {
+        let (k, v) = &self.entries[i];
+        (k, v)
     }
     pub fn len(&self) -> usize {
         self.entries.len()
@@ -244,6 +270,7 @@ impl<V> Ordered<V> {
     }
     pub fn retain(&mut self, mut keep: impl FnMut(&CellKey, &V) -> bool) {
         self.entries.retain(|(k, v)| keep(k, v));
+        self.touched = None; // entries moved: a sandbox's file takes them all again
         self.index.clear();
         for (i, (k, _)) in self.entries.iter().enumerate() {
             self.index.insert(k.clone(), i);
@@ -428,6 +455,17 @@ pub struct Compiled {
     /// the document it parsed; a structure commit of exactly those operations keeps it as the
     /// new base's (Api::seed_base_parsed).
     pub last: std::sync::Mutex<Option<(Vec<Value>, u64, std::sync::Arc<crate::compile::Model>)>>,
+    /// Dec 25: the base's ledger (every element name, in id order) for (engine id, version):
+    /// 0.2 s to make at 1M elements, and every structure change used it.
+    pub ledger: std::sync::Mutex<Option<((u64, u64), std::sync::Arc<Value>)>>,
+    /// Dec 26 (option 1, the user Dec 25): (sandbox, dimension, element), normalised, while
+    /// delete_element's replay runs after it cleared the element's cells through the write path:
+    /// that delete then takes the derive as an empty delete would (Api::clear_then_delete).
+    pub cleared_for_delete: std::sync::Mutex<Option<(String, String, String)>>,
+    /// Dec 26: a compile made ahead (operations, engine id, version, its result), taken by the
+    /// next compile of exactly those operations: delete_element checks the delete compiles
+    /// before it clears any cell, and the delete then uses that compile.
+    pub ahead: std::sync::Mutex<Option<(Vec<Value>, u64, u64, (crate::model::Model, crate::meta::Meta, Value, Value))>>,
 }
 
 pub struct Api<K> {
@@ -487,9 +525,26 @@ pub struct Api<K> {
     /// Sandboxes open when a link fill changed the base (links.rs): their base moved with no new
     /// version, so a refresh replays them even when their base version is current (Dec 8).
     pub filled_since: std::collections::HashSet<String>,
+    /// Durable sandboxes (step 4): sandboxes this start brought back, by id: when, and the version
+    /// it refreshed one from when the base's structure had changed since it opened (or null).
+    pub restored: HashMap<String, Value>,
     /// Per version, cells changed per cube (numbers, text): built when Activity is first asked
     /// for, then kept up to date by each commit (activity.rs).
     pub activity_index: std::sync::Mutex<Option<crate::activity::Index>>,
+    /// Security step 4b: rights rules worked out from the committed base, per (cube, rights rule
+    /// of the cube), for the version and model they were worked out at (rights.rs rights_tables).
+    pub rights_cache: std::sync::Mutex<Option<crate::rights::RightsCache>>,
+    /// Security step 6: what each set of roles' grants give, per element (rights.rs viewer), kept
+    /// while the engine, structure, document and sandbox they were worked out from are the same.
+    pub grants_cache: std::sync::Mutex<crate::rights::GrantsCache>,
+    /// Durable sandboxes: each open sandbox's file (sandbox_files.rs), by id.
+    pub sandbox_files: std::sync::Mutex<HashMap<String, crate::sandbox_files::SbFile>>,
+    /// Step 4d: per cube, how many times cells of the base changed (commits, direct writes,
+    /// loads, link fills); a rights table is kept while the cubes it may depend on are unchanged.
+    pub cube_changes: Vec<u64>,
+    /// Per cube, its latest changes: (the change's count, the cells, None where too many), so a
+    /// rights table works out only the combinations that read them (rights.rs rights_update).
+    pub cube_log: Vec<std::collections::VecDeque<(u64, Option<Vec<Vec<u32>>>)>>,
     /// A load planned beside readers for the call now running (docs/concurrency.md, step B):
     /// its arguments and plan, taken by load_data and cleared after the call (Server::handle).
     pub prepared: std::sync::Mutex<Option<(Map<String, Value>, Res<crate::load_data::LoadStep>)>>,
@@ -544,7 +599,13 @@ impl<K: Key> Api<K> {
             empty_versions: Default::default(),
             link_carry: None,
             filled_since: Default::default(),
+            restored: Default::default(),
             activity_index: Default::default(),
+            rights_cache: Default::default(),
+            grants_cache: Default::default(),
+            sandbox_files: Default::default(),
+            cube_changes: Vec::new(),
+            cube_log: Vec::new(),
             prepared: Default::default(),
             planning: false,
             rebuild_slot: Default::default(),
@@ -594,7 +655,13 @@ impl<K: Key> Api<K> {
             empty_versions: self.empty_versions,
             link_carry: None, // the engine is widened: its key type changes
             filled_since: self.filled_since,
+            restored: self.restored,
             activity_index: self.activity_index,
+            rights_cache: Default::default(), // the engine is widened: worked out again
+            grants_cache: Default::default(),
+            sandbox_files: Default::default(),
+            cube_changes: self.cube_changes,
+            cube_log: self.cube_log,
             prepared: Default::default(), // a plan is for one call, which widening ends
             planning: false,
             rebuild_slot: Default::default(),
@@ -864,17 +931,27 @@ impl<K: Key> Api<K> {
         }
     }
 
+    /// The default element's name, unless the caller cannot see it (security step 1c).
     pub(crate) fn default_name(dim: &DimMeta) -> Option<String> {
-        Self::default_element(dim).map(|e| dim.elements[e as usize].name.clone())
+        Self::default_element(dim).filter(|&e| crate::rights::sees(dim, e)).map(|e| dim.elements[e as usize].name.clone())
     }
 
     pub fn cube(&self, name: &Value) -> Res<usize> {
         let key = normalise(&as_str(name));
+        // input companions are internal (4b.2c); 8b: deleted; step 5a: a dimension of it hidden from the caller
         self.meta
             .cubes
             .iter()
-            .position(|c| normalise(&c.name) == key && c.kind != "input" && !c.deleted) // input companions are internal (4b.2c); 8b: deleted
-            .ok_or_else(|| model_err(format!("There is no cube '{}'.", as_str(name)), self.cube_names(), "Use one of the model's cubes."))
+            .position(|c| normalise(&c.name) == key && c.kind != "input" && !c.deleted)
+            .filter(|&c| !crate::rights::hides_cube(&self.dim_names(c)))
+            .ok_or_else(|| model_err(format!("There is no cube '{}'.", as_str(name)), self.seen_cube_names(), "Use one of the model's cubes."))
+    }
+
+    /// api.py _seen_cube_names: the cubes the call's caller can name (step 5a).
+    pub(crate) fn seen_cube_names(&self) -> Vec<String> {
+        (0..self.meta.cubes.len()).filter(|&c| { let x = &self.meta.cubes[c]; x.kind != "input" && !x.deleted })
+            .filter(|&c| !crate::rights::hides_cube(&self.dim_names(c)) && crate::rights::reads_cube(&self.meta.cubes[c].name, &self.dim_names(c)))
+            .map(|c| self.meta.cubes[c].name.clone()).collect()
     }
 
     pub(crate) fn cube_names(&self) -> Vec<String> {
@@ -892,9 +969,11 @@ impl<K: Key> Api<K> {
         })
     }
 
+    /// A name the caller gives: an element it cannot see is refused as unknown, the same answer
+    /// as a misspelling, and close matches come only from what it can see (security step 1c).
     pub fn resolve(dim: &DimMeta, name: &str) -> Res<u32> {
-        dim.find(name).ok_or_else(|| {
-            let names = dim.names();
+        dim.find(name).filter(|&e| crate::rights::sees(dim, e) && !crate::rights::hidden_alias(dim, name)).ok_or_else(|| {
+            let names = Self::seen_names(dim);
             let mut options = closest(name, &names, 5);
             if options.is_empty() {
                 options = names.into_iter().take(10).collect();
@@ -905,6 +984,14 @@ impl<K: Key> Api<K> {
                 "Use one of the closest matches above, or search_elements to find the right name.",
             )
         })
+    }
+
+    /// A dimension's live element names the caller can see.
+    pub(crate) fn seen_names(dim: &DimMeta) -> Vec<String> {
+        if !crate::rights::limited(dim) {
+            return dim.names();
+        }
+        dim.elements.iter().enumerate().filter(|(e, x)| !x.deleted && crate::rights::sees(dim, *e as u32)).map(|(_, x)| x.name.clone()).collect()
     }
 
     /// {dimension: element} to element ids, defaults filled in.
@@ -929,7 +1016,7 @@ impl<K: Key> Api<K> {
                 None => {
                     return Err(api_err(
                         format!("No element given for dimension '{}', which has no single top element.", dim.name),
-                        dim.names(),
+                        Self::seen_names(dim),
                         format!(r#"Add "{}": "<element>" to the cell."#, dim.name),
                     ))
                 }
@@ -1028,7 +1115,8 @@ impl<K: Key> Api<K> {
     }
 
     pub(crate) fn unit(&self, cube: usize, coord: &[u32]) -> Option<String> {
-        coord.iter().enumerate().find_map(|(p, &e)| self.dim(cube, p).elements[e as usize].unit.clone().filter(|u| !u.is_empty()))
+        // Display formats: through the cube's type_dimensions, in their order, as type and format are.
+        self.meta.cubes[cube].type_dims.iter().find_map(|&p| self.dim(cube, p).elements[coord[p] as usize].unit.clone().filter(|u| !u.is_empty()))
     }
 
     /// A cell's value, in the base or a sandbox.
@@ -1067,6 +1155,58 @@ impl<K: Key> Api<K> {
         }
     }
 
+    /// model.py cell_format: the format a cell takes (docs/display-formats.md): the first type
+    /// dimension's element at the cell that declares one, else the cube's default_format.
+    pub(crate) fn cell_format(&self, cube: usize, coord: &[u32]) -> Option<String> {
+        let c = &self.meta.cubes[cube];
+        c.type_dims.iter().find_map(|&p| self.dim(cube, p).elements[coord[p] as usize].format.clone()).or_else(|| c.default_format.clone())
+    }
+
+    /// api.py _display: a cell's value as its format shows it in a locale (display formats, build
+    /// step 2): a number through the cell's format (or its type's default), a date attribute's
+    /// value in the locale's form; None for other text and for an empty cell.
+    pub(crate) fn display(&self, cube: usize, coord: &[u32], v: Option<V>, loc: &str) -> Option<String> {
+        let num = match v? {
+            V::Fixed(n, s) => crate::formats::Num::fixed(n, s),
+            V::Float(f) => crate::formats::Num::float(f),
+            V::Text(id) => {
+                let c = &self.meta.cubes[cube];
+                if c.kind != "attribute" {
+                    return None;
+                }
+                let of = c.of.as_deref().and_then(|o| self.meta.dimensions.iter().find(|d| d.name == o))?;
+                let attr = &self.dim(cube, 1).elements[coord[1] as usize].name;
+                let date = of.attr_kinds().iter().any(|(n, k)| n == attr && k == "date");
+                return date.then(|| crate::formats::display_date(&crate::text::get(id), loc));
+            }
+        };
+        let t = self.model().cell_type(cube, coord);
+        Some(crate::formats::display(&num, self.cell_format(cube, coord).as_deref(), (!t.float).then_some(t.scale), loc))
+    }
+
+    /// api.py _locale: the locale a read shows values in (formatted: true), or None for raw values only.
+    pub(crate) fn locale(args: &Map<String, Value>) -> Res<Option<String>> {
+        let formatted = args.get("formatted").filter(|f| !f.is_null());
+        if let Some(f) = formatted.filter(|f| !f.is_boolean()) {
+            return Err(api_err(format!("formatted must be true or false, not {}.", crate::write::py_repr(f)), vec!["true".into(), "false".into()],
+                               "Pass formatted: true to get each value's display text too."));
+        }
+        let on = formatted == Some(&Value::Bool(true));
+        let locale = args.get("locale").filter(|l| !l.is_null());
+        if locale.is_some() && !on {
+            return Err(api_err("locale goes with formatted: true.", vec!["formatted".into()], "Pass formatted: true with locale, or leave locale out."));
+        }
+        if !on {
+            return Ok(None);
+        }
+        match locale {
+            None => Ok(Some(crate::formats::DEFAULT_LOCALE.into())),
+            Some(Value::String(l)) if crate::formats::LOCALES.iter().any(|x| x.0 == l) => Ok(Some(l.clone())),
+            Some(l) => Err(api_err(format!("Locale {} is not one niisa shows.", crate::write::py_repr(l)), crate::formats::locale_names(),
+                                   "Use one of the locales listed, or leave locale out for en-US.")),
+        }
+    }
+
     pub fn cell_out(&self, cube: usize, coord: &[u32], v: Option<V>) -> Map<String, Value> {
         let mut m = Map::new();
         m.insert("cell".into(), self.names(cube, coord));
@@ -1090,6 +1230,10 @@ impl<K: Key> Api<K> {
                                "Call it with document: true for the whole document, or with cube or dimension for that part."));
         }
         if truthy(args.get("document")) {
+            if crate::rights::active() {
+                // Security step 3: every element and grant.
+                return Err(api_err("The whole model document is for model admins: it holds every element and grant.", vec![], "Call describe_model without document for the summary, or ask a model admin."));
+            }
             if self.source.is_none() {
                 return Err(Self::no_document());
             }
@@ -1107,43 +1251,58 @@ impl<K: Key> Api<K> {
         let limit = if only_dim.is_some() { DIMENSION_OUTLINE_LIMIT } else { OUTLINE_LIMIT };
         let mut dims = Vec::new();
         for (di, d) in self.meta.dimensions.iter().enumerate() {
-            if only_dim.is_some_and(|x| x != di) || only_cube.is_some_and(|c| !self.meta.cubes[c].dims.contains(&di)) || d.deleted {
+            if only_dim.is_some_and(|x| x != di) || only_cube.is_some_and(|c| !self.meta.cubes[c].dims.contains(&di)) || d.deleted
+                || crate::rights::hides_dimension(&d.name) {
                 continue;
             }
             let mut e = Map::new();
             e.insert("name".into(), json!(d.name));
             e.insert("description".into(), json!(d.description));
-            e.insert("elements".into(), json!(d.live().len()));
-            e.insert("leaves".into(), json!(d.leaf_ids().len()));
-            let hier: Map<String, Value> = d.hierarchies.iter().map(|(h, r)| (h.clone(), json!(d.elements[*r as usize].name))).collect();
+            // Security step 1c: a limited caller sees only what it can read, and counts of only that.
+            let flags = crate::rights::seen_of(d);
+            let limited = flags.is_some();
+            let seen = |x: u32| flags.as_ref().is_none_or(|f| f.get(x as usize).copied().unwrap_or(true));
+            let live: Vec<u32> = if limited { d.live().into_iter().filter(|&x| seen(x)).collect() } else { d.live() };
+            e.insert("elements".into(), json!(live.len()));
+            e.insert("leaves".into(), json!(if limited { d.leaf_ids().iter().filter(|&&x| seen(x)).count() } else { d.leaf_ids().len() }));
+            let hier: Map<String, Value> = d.hierarchies.iter().filter(|(_, r)| seen(*r)).map(|(h, r)| (h.clone(), json!(d.elements[*r as usize].name))).collect();
+            let hiers = hier.len();
             e.insert("hierarchies".into(), Value::Object(hier));
-            let roots = d.roots().len();
-            if roots > d.hierarchies.len() {
+            let roots = if limited {
+                live.iter().filter(|&&x| !d.is_leaf(x) && crate::rights::seen_parents(d, x).is_empty()).count() // readable tops
+            } else {
+                d.roots().len()
+            };
+            if roots > hiers {
                 e.insert("roots".into(), json!(roots));
             }
             e.insert("depth".into(), json!(d.depth()));
             e.insert("default".into(), json!(Self::default_name(d)));
-            if let Some(a) = &d.display_alias {
+            if let Some(a) = d.display_alias.as_ref().filter(|a| !crate::rights::hides_attribute(&d.name, a)) {
                 e.insert("display_alias".into(), json!(a));
             }
-            if let Some(x) = d.closed_through {
+            if let Some(x) = d.closed_through.filter(|&x| seen(x)) {
                 e.insert("closed_through".into(), json!(d.elements[x as usize].name));
             }
             let tops = d.tops();
             if tops.is_empty() {
-                e.insert("elements_list".into(), json!(d.elements.iter().filter(|x| !x.deleted).take(limit).map(|x| &x.name).collect::<Vec<_>>()));
-            } else if d.live().len() <= limit {
-                let outline: Map<String, Value> = tops.iter().map(|(h, r)| (h.clone(), json!(d.outline(*r)))).collect();
+                e.insert("elements_list".into(), json!(live.iter().take(limit).map(|&x| &d.elements[x as usize].name).collect::<Vec<_>>()));
+            } else if live.len() <= limit {
+                let outline: Map<String, Value> = if limited {
+                    crate::rights::seen_outlines(d, &tops)
+                } else {
+                    tops.iter().map(|(h, r)| (h.clone(), json!(d.outline(*r)))).collect()
+                };
                 e.insert("outline".into(), Value::Object(outline));
                 let placed: std::collections::HashSet<u32> = tops.iter().flat_map(|(_, r)| d.descendants(*r)).collect();
-                let standalone: Vec<&String> =
-                    d.elements.iter().enumerate().filter(|(i, x)| !x.deleted && !placed.contains(&(*i as u32))).map(|(_, x)| &x.name).collect();
+                let standalone: Vec<&String> = live.iter().filter(|x| !placed.contains(x)).map(|&x| &d.elements[x as usize].name).collect();
                 if !standalone.is_empty() {
                     e.insert("standalone".into(), json!(standalone));
                 }
             }
-            if d.attributes.iter().any(|a| !d.attr_gone(&a.0)) {
-                let attrs: Vec<Value> = d.attributes.iter().filter(|a| !d.attr_gone(&a.0)).map(|(n, k, ty)| {
+            let shown = |a: &String| !d.attr_gone(a) && !crate::rights::hides_attribute(&d.name, a);
+            if d.attributes.iter().any(|a| shown(&a.0)) {
+                let attrs: Vec<Value> = d.attributes.iter().filter(|a| shown(&a.0)).map(|(n, k, ty)| {
                     let mut a = json!({"name": n, "kind": k});
                     if let Some(ty) = ty.as_ref().filter(|_| k == "numeric") {
                         a["type"] = json!(ty);
@@ -1156,7 +1315,7 @@ impl<K: Key> Api<K> {
                 e.insert("attributes".into(), json!(attrs));
                 e.insert("attribute_cube".into(), json!(crate::meta::attribute_cube_name(&d.name)));
             }
-            let own: Vec<Value> = self.subset_pool(overlay, di).iter().filter(|s| !s.standard).map(subset_entry).collect();
+            let own: Vec<Value> = self.seen_subsets(overlay, di).iter().filter(|s| !s.standard).map(subset_entry).collect();
             if !own.is_empty() {
                 e.insert("subsets".into(), json!(own));
             }
@@ -1164,21 +1323,27 @@ impl<K: Key> Api<K> {
         }
         let mut cubes = Vec::new();
         for (ci, c) in self.meta.cubes.iter().enumerate() {
-            if only_cube.is_some_and(|x| x != ci) || only_dim.is_some_and(|d| !c.dims.contains(&d)) || c.kind == "input" || c.deleted {
+            if only_cube.is_some_and(|x| x != ci) || only_dim.is_some_and(|d| !c.dims.contains(&d)) || c.kind == "input" || c.deleted
+                || crate::rights::hides_cube(&self.dim_names(ci)) {
                 continue;
             }
             let mut typed = Vec::new();
             for &p in &c.type_dims {
                 let dim = &self.meta.dimensions[c.dims[p]];
-                for x in &dim.elements {
+                let flags = crate::rights::seen_of(dim);
+                for (xi, x) in dim.elements.iter().enumerate() {
                     let unit = x.unit.as_ref().filter(|u| !u.is_empty());
-                    if (x.ntype.is_some() || unit.is_some()) && !x.deleted {
+                    let seen = flags.as_ref().is_none_or(|f| f.get(xi).copied().unwrap_or(true));
+                    if (x.ntype.is_some() || unit.is_some() || x.format.is_some()) && !x.deleted && seen {
                         let mut t = Map::new();
                         t.insert("element".into(), json!(x.name));
                         t.insert("dimension".into(), json!(dim.name));
                         t.insert("type".into(), json!(x.ntype.clone().unwrap_or_else(|| "None".into())));
                         if let Some(u) = unit {
                             t.insert("unit".into(), json!(u));
+                        }
+                        if let Some(f) = &x.format {
+                            t.insert("format".into(), json!(f));
                         }
                         typed.push(Value::Object(t));
                     }
@@ -1192,15 +1357,36 @@ impl<K: Key> Api<K> {
             if let Some(l) = self.meta.links.iter().find(|l| c.kind == "link" && l.name == c.name) {
                 entry["link"] = json!({"pins": l.pins, "map": l.map}); // 4b.5: what the link reads, as declared
             }
-            let described: Map<String, Value> = c.rules.iter().zip(&c.rule_descriptions)
-                .filter_map(|(text, d)| d.as_ref().map(|d| (rule_name(text), json!(d)))).collect();
+            // Security step 3: a rule naming an element the caller cannot see is counted, not shown.
+            let hidden: Vec<bool> = (0..c.rules.len()).map(|ri| self.rule_hidden(ci, ri)).collect();
+            let described: Map<String, Value> = c.rules.iter().zip(&c.rule_descriptions).zip(&hidden).filter(|(_, h)| !**h)
+                .filter_map(|((text, d), _)| d.as_ref().map(|d| (rule_name(text), json!(d)))).collect();
+            let shown_rules: Vec<&String> = c.rules.iter().zip(&hidden).filter(|(_, h)| !**h).map(|(t, _)| t).collect();
             let mut fields = vec![("description", json!(c.description)),
                                   ("dimensions", json!(c.shown_dims().iter().map(|&d| &self.meta.dimensions[d].name).collect::<Vec<_>>())),
-                                  ("rules", json!(c.rules))];
+                                  ("rules", json!(shown_rules))];
+            let unread = hidden.iter().filter(|h| **h).count();
+            if unread > 0 {
+                fields.push(("rules_you_cannot_read", json!(unread)));
+            }
             if !described.is_empty() {
                 fields.push(("rule_descriptions", Value::Object(described)));
             }
             fields.extend([("typed_elements", json!(typed)), ("default_type", json!(c.default_type))]);
+            if let Some(f) = &c.default_format {
+                fields.push(("default_format", json!(f)));
+            }
+            // Display formats: a dimension of the cube whose formats it does not use (not in its type_dimensions).
+            let unused: Vec<&String> = c.dims.iter().enumerate().filter(|(p, _)| !c.type_dims.contains(p))
+                .map(|(_, &d)| &self.meta.dimensions[d]).filter(|d| d.elements.iter().any(|e| e.format.is_some() && !e.deleted)).map(|d| &d.name).collect();
+            if !unused.is_empty() {
+                fields.push(("formats_not_used", json!(unused)));
+            }
+            let units_unused: Vec<&String> = c.dims.iter().enumerate().filter(|(p, _)| !c.type_dims.contains(p))
+                .map(|(_, &d)| &self.meta.dimensions[d]).filter(|d| d.elements.iter().any(|e| e.unit.as_deref().is_some_and(|u| !u.is_empty()) && !e.deleted)).map(|d| &d.name).collect();
+            if !units_unused.is_empty() {
+                fields.push(("units_not_used", json!(units_unused)));
+            }
             for (k, v) in fields {
                 entry[k] = v;
             }
@@ -1215,8 +1401,21 @@ impl<K: Key> Api<K> {
             "cubes": cubes,
             "open_sandboxes": self.open_sandboxes(),
         });
-        let closed: Map<String, Value> = self.meta.dimensions.iter().filter(|d| !d.deleted)
-            .filter_map(|d| d.closed_through.map(|x| (d.name.clone(), json!(d.elements[x as usize].name)))).collect();
+        if !self.meta.rights.is_empty() && cube_arg.is_none() && dim_arg.is_none() && !crate::rights::active() {
+            // Security step 4a: after the cubes, as the reference orders it.
+            let obj = result.as_object_mut().unwrap();
+            let mut out = Map::new();
+            for (k, v) in std::mem::take(obj) {
+                let after = k == "cubes";
+                out.insert(k, v);
+                if after {
+                    out.insert("rights".into(), json!(self.meta.rights));
+                }
+            }
+            *obj = out;
+        }
+        let closed: Map<String, Value> = self.meta.dimensions.iter().filter(|d| !d.deleted && !crate::rights::hides_dimension(&d.name))
+            .filter_map(|d| d.closed_through.filter(|&x| crate::rights::sees(d, x)).map(|x| (d.name.clone(), json!(d.elements[x as usize].name)))).collect();
         if !closed.is_empty() {
             // After settings, as the reference orders it.
             let obj = result.as_object_mut().unwrap();
@@ -1259,7 +1458,7 @@ and '#_<Dimension>_' (the attribute names), read and written like any cube; in r
 
     /// Rights at commit (milestone 10 step 2): the cubes a sandbox has written cells in, by name,
     /// and whether it holds structure changes. None: no such sandbox.
-    pub fn sandbox_reach(&self, sandbox: &str) -> Option<(Vec<String>, bool, Value)> {
+    pub fn sandbox_reach(&self, sandbox: &str) -> Option<(Vec<String>, Vec<Value>, Value)> {
         // its id, or a name one open sandbox has (resolve_sandbox_names)
         let named: Vec<&crate::api::Sandbox> = self.sandboxes.iter().filter(|s| normalise(&s.name) == normalise(sandbox)).collect();
         let s = self.sandboxes.iter().find(|s| s.id == sandbox).or(if named.len() == 1 { Some(named[0]) } else { None })?;
@@ -1267,7 +1466,7 @@ and '#_<Dimension>_' (the attribute names), read and written like any cube; in r
         cubes.sort_unstable();
         cubes.dedup();
         let names = cubes.into_iter().map(|ci| self.meta.cubes.get(ci).map_or_else(|| format!("#{ci}"), |c| c.name.clone())).collect();
-        Some((names, !s.structure.is_empty(), s.by.clone()))
+        Some((names, s.structure.clone(), s.by.clone()))
     }
 
     /// Open sandboxes as the Explorer lists them: who opened each and when, what it holds.
@@ -1275,7 +1474,8 @@ and '#_<Dimension>_' (the attribute names), read and written like any cube; in r
         self.sandboxes.iter().map(|s| {
             json!({"id": s.id, "name": s.name, "branched_from": s.parent, "base_version": s.base_version, "behind": self.version.saturating_sub(s.base_version),
                    "writes": s.work().writes.len(), "structure_changes": s.structure.len(), "opened": s.opened, "by": s.by,
-                   "connected": crate::sessions::creator(&self.meta.name, &s.id).is_some()})
+                   "connected": crate::sessions::creator(&self.meta.name, &s.id).is_some(),
+                   "restored": self.restored.get(&s.id), "lost_on_restart": self.lost_on_restart(s)})
         }).collect()
     }
 
@@ -1298,9 +1498,9 @@ and '#_<Dimension>_' (the attribute names), read and written like any cube; in r
             Some(d) => {
                 let d = as_str(d);
                 let key = normalise(&d);
-                let found: Vec<&DimMeta> = self.meta.dimensions.iter().filter(|x| normalise(&x.name) == key && !x.deleted).collect();
+                let found: Vec<&DimMeta> = self.meta.dimensions.iter().filter(|x| normalise(&x.name) == key && !x.deleted && !crate::rights::hides_dimension(&x.name)).collect();
                 if found.is_empty() {
-                    let all: Vec<String> = self.meta.dimensions.iter().filter(|x| !x.deleted).map(|x| x.name.clone()).collect();
+                    let all: Vec<String> = self.meta.dimensions.iter().filter(|x| !x.deleted && !crate::rights::hides_dimension(&x.name)).map(|x| x.name.clone()).collect();
                     let near = closest(&d, &all, 5);
                     return Err(api_err(
                         format!("There is no dimension '{d}'."),
@@ -1310,13 +1510,13 @@ and '#_<Dimension>_' (the attribute names), read and written like any cube; in r
                 }
                 found
             }
-            None => self.meta.dimensions.iter().filter(|x| !x.deleted).collect(),
+            None => self.meta.dimensions.iter().filter(|x| !x.deleted && !crate::rights::hides_dimension(&x.name)).collect(),
         };
         let q = normalise(&as_str(query));
         let (mut exact, mut partial, mut fuzzy): (Vec<(&DimMeta, u32)>, Vec<(&DimMeta, u32)>, Vec<(&DimMeta, u32)>) = Default::default();
         for d in &dims {
-            for (i, e) in d.elements.iter().enumerate().filter(|(_, e)| !e.deleted) {
-                let attr_aliases = d.alias_values.get(&(i as u32)).map(|v| v.iter().map(|x| &x.1).collect::<Vec<_>>()).unwrap_or_default();
+            for (i, e) in d.elements.iter().enumerate().filter(|(i, e)| !e.deleted && crate::rights::sees(d, *i as u32)) {
+                let attr_aliases = d.alias_values.get(&(i as u32)).map(|v| v.iter().filter(|x| !crate::rights::hides_attribute(&d.name, &x.0)).map(|x| &x.1).collect::<Vec<_>>()).unwrap_or_default();
                 let lowered: Vec<String> =
                     std::iter::once(&e.name).chain(&e.aliases).chain(attr_aliases).map(|n| n.to_lowercase()).collect();
                 if lowered.iter().any(|n| *n == q) {
@@ -1328,7 +1528,7 @@ and '#_<Dimension>_' (the attribute names), read and written like any cube; in r
         }
         if exact.is_empty() && partial.is_empty() {
             for d in &dims {
-                for name in closest(&q, &d.names(), limit) {
+                for name in closest(&q, &Self::seen_names(d), limit) {
                     fuzzy.push((d, d.find(&name).unwrap()));
                 }
             }
@@ -1347,9 +1547,11 @@ and '#_<Dimension>_' (the attribute names), read and written like any cube; in r
             if !e.aliases.is_empty() {
                 m.insert("aliases".into(), json!(e.aliases));
             }
-            if let Some(values) = d.alias_values.get(&eid).filter(|v| !v.is_empty()) {
-                let obj: Map<String, Value> = values.iter().map(|(a, v)| (a.clone(), json!(v))).collect();
-                m.insert("alias_attributes".into(), Value::Object(obj));
+            if let Some(values) = d.alias_values.get(&eid) {
+                let obj: Map<String, Value> = values.iter().filter(|(a, _)| !crate::rights::hides_attribute(&d.name, a)).map(|(a, v)| (a.clone(), json!(v))).collect();
+                if !obj.is_empty() {
+                    m.insert("alias_attributes".into(), Value::Object(obj));
+                }
             }
             if !e.parents.is_empty() {
                 let parents: Vec<&String> = e.parents.iter().take(PARENTS_SHOWN).map(|(p, _)| &d.elements[*p as usize].name).collect();
@@ -1379,9 +1581,10 @@ and '#_<Dimension>_' (the attribute names), read and written like any cube; in r
         let empty = matches.is_empty();
         result.insert("matches".into(), Value::Array(matches));
         // Model subsets whose name is the query (first) or contains it, as the base or the sandbox has them.
+        let pools: Vec<std::borrow::Cow<'_, [crate::subsets::SubsetDef]>> = (0..self.meta.dimensions.len()).map(|di| self.seen_subsets(overlay, di)).collect();
         let pool = |d: &DimMeta| -> &[crate::subsets::SubsetDef] {
             let di = self.meta.dimensions.iter().position(|x| std::ptr::eq(x, d)).unwrap();
-            self.subset_pool(overlay, di)
+            &pools[di]
         };
         let own = || dims.iter().flat_map(|d| pool(d).iter().filter(|s| !s.standard).map(move |s| (*d, s)));
         let found_subsets: Vec<Value> = own().filter(|(_, s)| normalise(&s.name) == q)
@@ -1428,7 +1631,11 @@ and '#_<Dimension>_' (the attribute names), read and written like any cube; in r
     }
 
     fn members(&self, cube: usize, axis: Option<&Value>, role: &str, overlay: Option<u32>) -> Res<(usize, Vec<u32>)> {
-        let (pos, ids) = self.axis_members(cube, axis, role, overlay)?;
+        let (pos, mut ids) = self.axis_members(cube, axis, role, overlay)?;
+        // Security step 1c: hidden elements are left out of an axis, as if not there.
+        if let Some(seen) = crate::rights::seen_of(self.dim(cube, pos)) {
+            ids.retain(|&i| seen.get(i as usize).copied().unwrap_or(true));
+        }
         match axis.and_then(|a| a.get("where")).filter(|w| truthy(Some(w))) {
             Some(spec) => Ok((pos, self.where_(cube, pos, ids, spec, overlay)?)),
             None => Ok((pos, ids)),
@@ -1439,6 +1646,16 @@ and '#_<Dimension>_' (the attribute names), read and written like any cube; in r
     fn where_(&self, cube: usize, pos: usize, ids: Vec<u32>, spec: &Value, overlay: Option<u32>) -> Res<Vec<u32>> {
         let di = self.meta.cubes[cube].dims[pos];
         let kinds: Vec<(String, String)> = self.meta.dimensions[di].attr_kinds();
+        let d = &self.meta.dimensions[di];
+        if let Some(spec) = spec.as_object().filter(|_| d.attributes.iter().any(|a| !d.attr_gone(&a.0) && crate::rights::hides_attribute(&d.name, &a.0))) {
+            // step 5a: a hidden attribute is not there
+            let shown: Vec<String> = d.attributes.iter().filter(|a| !d.attr_gone(&a.0) && !crate::rights::hides_attribute(&d.name, &a.0)).map(|a| a.0.clone()).collect();
+            for name in spec.keys() {
+                if crate::rights::hides_attribute(&d.name, name) || !d.attributes.iter().any(|a| !d.attr_gone(&a.0) && normalise(&a.0) == normalise(name)) {
+                    return Err(api_err(format!("Dimension '{}' has no attribute '{name}'.", d.name), shown, "Use one of its attributes (listed)."));
+                }
+            }
+        }
         let tests = parse_where(&self.meta.dimensions[di].name, &kinds, spec).map_err(|(p, o, s)| api_err(p, o, s))?;
         Ok(self.where_filter(di, &tests, ids, overlay))
     }
@@ -1567,7 +1784,9 @@ and '#_<Dimension>_' (the attribute names), read and written like any cube; in r
 
     /// The same for the base's own engine (its aliases come from refresh_all_aliases).
     pub(crate) fn feed_base_texts(&mut self) -> Result<(), String> {
+        let mut lap = crate::startup::Lap::start();
         let writes = self.texts_read(&self.engine.reads_text, None);
+        lap.phase("text cells rules read");
         self.engine.give_texts(writes).map(|_| ())
     }
 
@@ -1597,7 +1816,8 @@ and '#_<Dimension>_' (the attribute names), read and written like any cube; in r
                 }
             }
             let di = self.meta.cubes[cube].dims[pos];
-            let subset = self.find_subset_in(di, name, self.subset_pool(overlay, di))?;
+            let seen = self.seen_subsets(overlay, di);
+            let subset = self.find_subset_in(di, name, &seen)?;
             return Ok((pos, self.subset_members(di, subset, overlay)?));
         }
         let Some(parent_name) = self.axis_parent(cube, axis, pos) else {
@@ -1611,7 +1831,7 @@ and '#_<Dimension>_' (the attribute names), read and written like any cube; in r
         if el.children.is_empty() {
             return Err(api_err(
                 format!("'{}' in '{}' is a leaf, so it has no children to list.", el.name, dim.name),
-                el.parents.iter().map(|(p, _)| dim.elements[*p as usize].name.clone()).collect(),
+                el.parents.iter().filter(|(p, _)| crate::rights::sees(dim, *p)).map(|(p, _)| dim.elements[*p as usize].name.clone()).collect(),
                 "Use one of its parents (listed) as the parent, or read_cells for the leaf itself.",
             ));
         }
@@ -1624,6 +1844,7 @@ and '#_<Dimension>_' (the attribute names), read and written like any cube; in r
         let sandbox_arg = args.get("sandbox").filter(|s| truthy(Some(s))).map(as_str);
         let overlay = self.overlay_of(args.get("sandbox"))?;
         let filter = args.get("filter").filter(|f| !f.is_null()).cloned().unwrap_or_else(|| json!({}));
+        let loc = Self::locale(args)?;
         let (row_pos, row_ids) = self.members(c, args.get("rows"), "rows", overlay)?;
         let mut col_pos: Option<usize> = None;
         let mut col_ids: Vec<Option<u32>> = vec![None];
@@ -1660,7 +1881,7 @@ and '#_<Dimension>_' (the attribute names), read and written like any cube; in r
         for (p, first) in [(Some(row_pos), row_ids.first().copied()), (col_pos, col_ids.first().copied().flatten())] {
             if let Some(p) = p {
                 let dim = self.dim(c, p);
-                pinned.insert(dim.name.clone(), json!(dim.elements[first.unwrap_or(0) as usize].name));
+                pinned.insert(dim.name.clone(), json!(dim.elements[first.unwrap_or_else(|| crate::rights::first_seen(dim)) as usize].name));
             }
         }
         let base = self.coord(c, &Value::Object(pinned.clone()))?;
@@ -1675,6 +1896,7 @@ and '#_<Dimension>_' (the attribute names), read and written like any cube; in r
             None => None,
         };
         let limit = args.get("limit").map_or(Ok(25), |l| as_int(l, "limit"))?.clamp(1, MAX_ROWS) as usize;
+        let offset = args.get("offset").filter(|o| !o.is_null()).map_or(Ok(0), |o| as_int(o, "offset"))?.max(0) as usize;
         let rows_axis = args["rows"].as_object().unwrap();
         let row_weights = self.weights(c, rows_axis)?;
         let mut out_rows: Vec<(Option<V>, Map<String, Value>)> = Vec::new();
@@ -1684,6 +1906,8 @@ and '#_<Dimension>_' (the attribute names), read and written like any cube; in r
             Some(o) => Some(self.grid(overlay, c, o, row_pos, &row_ids, None, &[None])?),
             None => None,
         };
+        let rights = self.cube_rights_of(c); // security step 2: a cell the caller may not read is no access
+        let no_access = || json!({"access": "none"});
         for (ri, &r) in row_ids.iter().enumerate() {
             let mut values: Vec<Option<V>> = grid[ri * col_ids.len()..(ri + 1) * col_ids.len()].to_vec();
             let mut entry = Map::new();
@@ -1691,21 +1915,78 @@ and '#_<Dimension>_' (the attribute names), read and written like any cube; in r
             if let Some(w) = row_weights.iter().find(|w| w.0 == r) {
                 entry.insert("weight_in_parent".into(), crate::meta::weight_json(w.1));
             }
+            // The cell each value is at (the comparison and the variance show in the row's cell's format).
+            let at = |col: Option<u32>| {
+                let mut k = base.clone();
+                k[row_pos] = r;
+                if let (Some(p), Some(x)) = (col_pos, col) {
+                    k[p] = x;
+                }
+                k
+            };
+            // Each cell's right, looked up once (none when nothing limits the caller).
+            let lvs: Vec<u8> = match &rights {
+                Some(x) => col_ids.iter().map(|col| x.level(&at(*col))).collect(),
+                None => Vec::new(),
+            };
+            let denied = |i: usize| lvs.get(i) == Some(&0); // no allocation when nothing limits the caller
+            for (i, v) in values.iter_mut().enumerate() {
+                if denied(i) {
+                    *v = None;
+                }
+            }
+            let shown_out = |v: Option<V>, d: bool| if d { no_access() } else { out(v) };
+            let show = |v: Option<V>, col: Option<u32>| loc.as_deref().and_then(|l| self.display(c, &at(col), v, l));
+            let mut any_denied = lvs.contains(&0);
             if let Some(cmps) = &compare {
-                let cmp = cmps[ri];
-                entry.insert("value".into(), out(values[0]));
-                entry.insert("compare".into(), out(cmp));
+                let cmp_denied = rights.as_ref().is_some_and(|x| {
+                    let mut k = other.clone().unwrap();
+                    k[row_pos] = r;
+                    x.level(&k) == 0
+                });
+                any_denied |= cmp_denied;
+                let cmp = if cmp_denied { None } else { cmps[ri] };
+                entry.insert("value".into(), shown_out(values[0], denied(0)));
+                entry.insert("compare".into(), shown_out(cmp, cmp_denied));
                 let text = matches!(values[0], Some(V::Text(_))) || matches!(cmp, Some(V::Text(_)));
-                if (matches!(values[0], Some(V::Fixed(..))) || matches!(cmp, Some(V::Fixed(..)))) && !text {
-                    entry.insert("variance".into(), out(difference(values[0], cmp)));
+                let variance = ((matches!(values[0], Some(V::Fixed(..))) || matches!(cmp, Some(V::Fixed(..)))) && !text && !denied(0) && !cmp_denied)
+                    .then(|| difference(values[0], cmp));
+                if let Some(d) = variance {
+                    entry.insert("variance".into(), out(d));
+                }
+                if loc.is_some() {
+                    for (key, v) in [("text", values[0]), ("compare_text", cmp)] {
+                        if let Some(t) = show(v, None) {
+                            entry.insert(key.into(), json!(t));
+                        }
+                    }
+                    if let Some(d) = variance {
+                        entry.insert("variance_text".into(), json!(show(d, None)));
+                    }
                 }
                 values = vec![values[0], cmp];
             } else if col_pos.is_none() {
-                entry.insert("value".into(), out(values[0]));
+                entry.insert("value".into(), shown_out(values[0], denied(0)));
+                if let Some(t) = show(values[0], None) {
+                    entry.insert("text".into(), json!(t));
+                }
             } else {
-                entry.insert("values".into(), Value::Array(values.iter().map(|v| out(*v)).collect()));
+                entry.insert("values".into(), Value::Array(values.iter().enumerate().map(|(i, v)| shown_out(*v, denied(i))).collect()));
+                if loc.is_some() {
+                    entry.insert("texts".into(), Value::Array(values.iter().zip(&col_ids).map(|(v, col)| json!(show(*v, *col))).collect()));
+                }
             }
-            if include_empty || values.iter().any(|v| v.is_some()) {
+            if !lvs.is_empty() {
+                // Security step 2: cells the caller may read but not write.
+                let ro: Vec<Option<u32>> = col_ids.iter().copied().zip(&lvs).filter(|(_, lv)| **lv == 1).map(|(col, _)| col).collect();
+                if !ro.is_empty() {
+                    entry.insert("read_only".into(), match col_pos {
+                        Some(p) => json!(ro.iter().map(|col| &self.dim(c, p).elements[col.unwrap() as usize].name).collect::<Vec<_>>()),
+                        None => json!(true),
+                    });
+                }
+            }
+            if include_empty || any_denied || values.iter().any(|v| v.is_some()) {
                 let key = values.iter().flatten().copied().max_by(|a, b| a.abs_cmp(*b));
                 out_rows.push((key, entry));
             }
@@ -1722,7 +2003,7 @@ and '#_<Dimension>_' (the attribute names), read and written like any cube; in r
             out_rows.truncate(as_int(t, "top")?.max(1) as usize);
         }
         let total_rows = out_rows.len();
-        let shown: Vec<Value> = out_rows.into_iter().take(limit).map(|(_, e)| Value::Object(e)).collect();
+        let shown: Vec<Value> = out_rows.into_iter().skip(offset).take(limit).map(|(_, e)| Value::Object(e)).collect();
         let mut fixed = Map::new();
         for (p, &e) in base.iter().enumerate() {
             if p != row_pos && Some(p) != col_pos {
@@ -1734,6 +2015,7 @@ and '#_<Dimension>_' (the attribute names), read and written like any cube; in r
         result.insert("context".into(), self.context(Some(c), sandbox_arg.as_deref())?);
         result.insert("rows_dimension".into(), json!(self.dim(c, row_pos).name));
         result.insert("fixed".into(), Value::Object(fixed.clone()));
+        let shown_len = shown.len();
         result.insert("rows".into(), Value::Array(shown));
         if let Some(p) = col_pos {
             let dim = self.dim(c, p);
@@ -1749,8 +2031,18 @@ and '#_<Dimension>_' (the attribute names), read and written like any cube; in r
             result.insert("compare_with".into(), Value::Object(diff));
         }
         let mut notes = Vec::new();
-        if total_rows > limit {
-            notes.push(format!("{total_rows} rows, showing {limit}. Use top, a lower parent, or a higher limit (up to {MAX_ROWS})."));
+        let n_shown = shown_len;
+        if offset > 0 {
+            notes.push(if n_shown > 0 { format!("{total_rows} rows, showing rows {} to {}.", offset + 1, offset + n_shown) }
+                       else { format!("{total_rows} rows: offset {offset} is past the last.") });
+        } else if total_rows > limit {
+            notes.push(format!("{total_rows} rows, showing {limit}. Use top, a lower parent, or a higher limit (up to {MAX_ROWS}), or offset for the next page."));
+        }
+        if offset > 0 || total_rows > limit {
+            result.insert("total_rows".into(), json!(total_rows));
+        }
+        if offset + n_shown < total_rows {
+            result.insert("next_offset".into(), json!(offset + n_shown));
         }
         if columns.is_some() && all_columns > MAX_COLUMNS {
             notes.push(format!("Columns cut to {MAX_COLUMNS}. Choose a lower parent for the columns."));
@@ -1783,7 +2075,7 @@ and '#_<Dimension>_' (the attribute names), read and written like any cube; in r
         let mut notes = Vec::new();
         for p in 0..self.meta.cubes[c].dims.len() {
             let d = self.dim(c, p);
-            let (Some(mark), Some(through)) = (d.closed_mark(), d.closed_through) else { continue };
+            let (Some(mark), Some(through)) = (d.closed_mark(), d.closed_through.filter(|&t| crate::rights::sees(d, t))) else { continue };
             let ids: Vec<u32> = match (by_pos.get(&p), base) {
                 (Some(ids), _) => ids.clone(),
                 (None, Some(b)) => vec![b[p]],
@@ -1800,18 +2092,93 @@ and '#_<Dimension>_' (the attribute names), read and written like any cube; in r
                 }
             }
             if earlier && !later.is_empty() {
-                let mut names: Vec<&str> = later.iter().take(3).map(|&x| d.elements[x as usize].name.as_str()).collect();
-                if later.len() > 3 {
+                // Security step 1c: only names the caller can read.
+                let shown: Vec<u32> = later.iter().copied().filter(|&x| crate::rights::sees(d, x)).collect();
+                let mut names: Vec<&str> = shown.iter().take(3).map(|&x| d.elements[x as usize].name.as_str()).collect();
+                if shown.len() > 3 {
                     names.push("...");
                 }
-                notes.push(format!("{} is closed through {}: this read also covers later elements ({}), whose data may be partial or missing.",
-                                   d.name, d.elements[through as usize].name, names.join(", ")));
+                let listed = if shown.is_empty() { String::new() } else { format!(" ({})", names.join(", ")) };
+                notes.push(format!("{} is closed through {}: this read also covers later elements{}, whose data may be partial or missing.",
+                                   d.name, d.elements[through as usize].name, listed));
             }
         }
         notes
     }
 
     // ----- 4. read_cells -----------------------------------------------------------------------
+    /// This call's caller's rights in cube `c` (None: every cell writable).
+    /// api.py _rule_hidden: whether rule `ri` of cube `c` names an element the caller cannot see,
+    /// by a reference or a target covering it. Always false for a caller no grant limits.
+    pub(crate) fn rule_hidden(&self, c: usize, ri: usize) -> bool {
+        if !crate::rights::active() {
+            return false;
+        }
+        let model = self.model();
+        let Some(rule) = model.cubes.get(c).filter(|x| ri < x.rules.len() + x.rights.len()).map(|_| model.rule(c, ri)) else { return false };
+        rule.refs.iter().any(|r| r.overrides.iter().any(|&(p, e)| !crate::rights::sees(self.dim(r.cube, p), e)))
+            || rule.refs.iter().any(|r| r.cube != c && self.meta.cubes.get(r.cube).is_some_and(|x| {
+                !crate::rights::reads_cube(&x.name, &(0..x.dims.len()).map(|p| self.dim(r.cube, p).name.clone()).collect::<Vec<_>>())
+            }))
+            || rule.target.iter().enumerate().any(|(p, t)| {
+                t.as_ref().is_some_and(|set| set.iter().enumerate().any(|(e, &on)| on && !crate::rights::sees(self.dim(c, p), e as u32)))
+            })
+    }
+
+    /// api.py _rights_rule_text: rights rule k of base cube ci as a refusal names it: whose and
+    /// on which cube, and ": its text" unless it names an element the caller cannot see.
+    fn rights_rule_text(&self, ci: usize, k: usize) -> (String, String) {
+        let model = &self.engine.model;
+        let cname = &model.cubes[ci].name;
+        let listed = self.base_meta().rights.iter().filter(|r| r["cube"].as_str().is_some_and(|x| normalise(x) == normalise(cname))).nth(k);
+        let role = listed.and_then(|r| r["role"].as_str()).unwrap_or_default();
+        let slice = listed.and_then(|r| r["slice"].as_object()).filter(|m| !m.is_empty())
+            .map_or(String::new(), |m| format!(" ({})", m.iter().map(|(d, e)| format!("{d}: {}", crate::compile::py_str_pub(e))).collect::<Vec<_>>().join(", ")));
+        let who = format!("role '{role}' on cube '{cname}'{slice}");
+        let hidden = self.rule_hidden(ci, model.cubes[ci].rules.len() + k);
+        (who, if hidden { String::new() } else { format!(": {}", listed.and_then(|r| r["rule"].as_str()).unwrap_or_default()) })
+    }
+
+    /// api.py _unwritable_cell: the refusal of a write to a cell the caller may not write, with
+    /// the rights rule that keeps it when one does (security step 4c), else the grants.
+    pub(crate) fn unwritable_cell(&self, c: usize, coord: &[u32], rights: &crate::rights::CubeRights) -> ApiError {
+        let label = self.label(c, coord);
+        match rights.why_not(coord) {
+            Some(crate::rights::WhyNot::Rule((ci, k), level)) => {
+                let (who, text) = self.rights_rule_text(ci, k);
+                api_err(format!("You may not write cell {label}: the rights rule of {who} gives \"{}\" there{text}.", crate::rights::RIGHTS[level as usize]), vec![],
+                        "Leave it out. The right follows the committed cells the rule reads; a model admin or one of its deciders may change them.")
+            }
+            Some(crate::rights::WhyNot::Deciding((ci, k))) => {
+                let (who, text) = self.rights_rule_text(ci, k);
+                api_err(format!("You may not write cell {label}: only model admins and the rule's deciders write the cells the rights rule of {who} reads{text}."), vec![],
+                        "Leave it out, or ask a model admin or one of the rule's deciders to write it.")
+            }
+            None => api_err(format!("You may not write cell {label}."), vec![], "Your roles do not give write on it. Leave it out, or ask a model admin to change the grants."),
+        }
+    }
+
+    /// api.py _read_only_reason: why the caller may read a cell but not write it, for
+    /// explain_cell (the reason a write there is refused with).
+    pub(crate) fn read_only_reason(&self, coord: &[u32], rights: &crate::rights::CubeRights) -> String {
+        match rights.why_not(coord) {
+            Some(crate::rights::WhyNot::Rule((ci, k), level)) => {
+                let (who, text) = self.rights_rule_text(ci, k);
+                format!("the rights rule of {who} gives \"{}\" there{text}.", crate::rights::RIGHTS[level as usize])
+            }
+            Some(crate::rights::WhyNot::Deciding((ci, k))) => {
+                let (who, text) = self.rights_rule_text(ci, k);
+                format!("only model admins and the rule's deciders write the cells the rights rule of {who} reads{text}.")
+            }
+            None => "your roles do not give write on it.".to_string(),
+        }
+    }
+
+    pub(crate) fn cube_rights_of(&self, c: usize) -> Option<crate::rights::CubeRights> {
+        let dims: Vec<&DimMeta> = (0..self.meta.cubes[c].dims.len()).map(|p| self.dim(c, p)).collect();
+        crate::rights::cube_rights(&self.meta.cubes[c].name, &dims)
+    }
+
     pub fn read_cells(&self, args: &Map<String, Value>) -> Res<Value> {
         let c = self.cube(args.get("cube").unwrap_or(&Value::Null))?;
         let sandbox_arg = args.get("sandbox").filter(|s| truthy(Some(s))).map(as_str);
@@ -1821,9 +2188,25 @@ and '#_<Dimension>_' (the attribute names), read and written like any cube; in r
             return Err(api_err(format!("read_cells takes 1 to 500 cells, not {}.", cells.len()), vec![], "Use read_slice for larger areas."));
         }
         // Names first, in order (the first bad cell is the error), then the values in parallel.
+        let loc = Self::locale(args)?;
         let coords = cells.iter().map(|cell| self.coord(c, cell)).collect::<Res<Vec<_>>>()?;
         let values: Vec<Option<V>> = self.values(overlay, c, &coords);
-        let out_cells: Vec<Value> = coords.iter().zip(values).map(|(coord, v)| Value::Object(self.cell_out(c, coord, v))).collect();
+        let rights = self.cube_rights_of(c); // security step 2
+        let out_cells: Vec<Value> = coords.iter().zip(values).map(|(coord, v)| {
+            if rights.as_ref().is_some_and(|x| x.level(coord) == 0) {
+                let mut m = self.cell_out(c, coord, None);
+                m.insert("value".into(), json!({"access": "none"}));
+                return Value::Object(m);
+            }
+            let mut m = self.cell_out(c, coord, v);
+            if let Some(t) = loc.as_deref().and_then(|l| self.display(c, coord, v, l)) {
+                m.insert("text".into(), json!(t));
+            }
+            if rights.as_ref().is_some_and(|x| x.level(coord) == 1) {
+                m.insert("access".into(), json!("read"));
+            }
+            Value::Object(m)
+        }).collect();
         let mut result = Map::new();
         result.insert("context".into(), self.context(Some(c), sandbox_arg.as_deref())?);
         result.insert("cells".into(), Value::Array(out_cells));

@@ -28,3 +28,25 @@ def test_the_page_sets_no_attribute_a_click_handler_looks_for():
 def test_a_click_on_a_grid_value_is_not_a_page_turn():
     src = UI.read_text()
     assert 'closest("#pv-pages [data-page]")' in src
+
+
+def test_full_view_keeps_the_breadcrumb_and_ends_with_its_page():
+    """The user, Dec 29: full view hid the breadcrumb and the sidebar, and stayed on after leaving
+    the page, with the sidebar button doing nothing."""
+    css = (UI.parent / "ui.css").read_text()
+    hidden = next(line for line in css.splitlines() if line.startswith("body.maxed nav.tree"))
+    assert ".crumbs" not in hidden and "nav.tree" in hidden
+    src = UI.read_text()
+    assert "if (leaveFullView())" in src  # the sidebar button leaves full view
+    assert 'state.maximised && main.dataset.shown && main.dataset.shown !==' in src  # another page or tab leaves it
+
+
+def test_the_picker_shows_what_is_on_the_grid_and_can_keep_only_new_ticks():
+    """The user, Dec 29: a reopened picker hid the element on the grid inside a closed total, and
+    new ticks were added to it. Now it lists them at the top, opens the path to them, and offers
+    Add (with them) and Keep only (just this visit's ticks)."""
+    src = UI.read_text()
+    assert 'data-w="keep"' in src and 'data-w="done"' in src and ">Add</button>" in src
+    assert 'o.onApply([...chosen].filter((n) => fresh.has(n)))' in src
+    assert "On the grid (" in src and "data-ungrid" in src
+    assert "for (const name of onGrid.slice(0, 5))" in src

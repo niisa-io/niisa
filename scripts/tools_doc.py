@@ -28,9 +28,9 @@ GROUPS = [
                                "commit_sandbox", "discard_sandbox"]),
     ("Loading, copying and exporting data", ["load_data", "load_cube", "copy_slice", "export"]),
     ("Several calls in one", ["batch"]),
-    ("The server and its history", ["server_log", "activity"]),
+    ("The server and its history", ["server_log", "activity", "report_issue"]),
     ("Access (server admins)", ["list_access", "create_principal", "create_token", "revoke_token", "grant", "revoke"]),
-    ("Structure", ["save_subset", "save_rule", "set_metadata", "add_elements", "add_dimension", "add_attribute", "add_cube", "restructure_cube", "rename", "move_element", "delete_element", "delete_cube", "delete_dimension", "delete_attribute", "save_link", "delete_link", "load_dimension", "apply_model_document", "undo_structure"]),
+    ("Structure", ["save_subset", "save_grant", "save_rights", "check_rights", "save_rule", "set_metadata", "add_elements", "add_dimension", "add_attribute", "add_cube", "restructure_cube", "rename", "move_element", "delete_element", "delete_cube", "delete_dimension", "delete_attribute", "save_link", "delete_link", "load_dimension", "apply_model_document", "undo_structure"]),
 ]
 
 

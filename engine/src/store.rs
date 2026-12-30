@@ -38,6 +38,18 @@ const PAR_CELLS: usize = 4096;
 /// Batches smaller than this are applied cell by cell: sorting and visiting every chunk costs
 /// more than it saves.
 const BATCH_MIN: usize = 1024;
+
+/// NIISA_BULK_APPLY_MIN: changes to one chunk from which they are applied in bulk (tests).
+fn bulk_apply_min() -> usize {
+    static MIN: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *MIN.get_or_init(|| std::env::var("NIISA_BULK_APPLY_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(65_536))
+}
+
+/// NIISA_SERIAL_APPLY=1: every change goes through the waiting map, as before Dec 26.
+fn serial_apply() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("NIISA_SERIAL_APPLY").is_ok_and(|v| v == "1"))
+}
 /// Marks a removed cell in the value column. Stored values never take this value.
 const TOMBSTONE: i64 = i64::MIN;
 /// Chunks with fewer column cells than this have no prefix index.
@@ -235,6 +247,61 @@ impl<K: Key> Chunk<K> {
         (out, grown)
     }
 
+    /// `apply_sorted` for a big batch into a chunk with no cells waiting (Dec 26, 0.2 item 2: 10M
+    /// new cells went one by one into the waiting map, then were sorted out of it again, on one
+    /// core when the cube is one chunk). Each change's place in the columns is found on every
+    /// core; cells already there change in place; new cells, already in key order, merge into the
+    /// columns as `merge` would take them from the waiting map, or wait there when they are
+    /// fewer than a merge takes. The same cells, the same changes reported, in the same order.
+    fn apply_sorted_bulk(&mut self, changes: &[(K, Option<i64>)], to_local: impl Fn(K) -> u128 + Sync, wide: bool) -> (Vec<Applied<K>>, isize) {
+        debug_assert!(self.buffer.is_empty());
+        let found: Vec<Result<usize, usize>> = changes.par_iter().map(|&(k, _)| self.search(to_local(k), 0)).collect();
+        let mut out = Vec::with_capacity(changes.len());
+        let mut added: Vec<(K, u128, i64)> = Vec::new();
+        let mut grown = 0isize;
+        for (&(k, new), f) in changes.iter().zip(found) {
+            let old = match f {
+                Ok(i) => {
+                    let old = Some(self.values[i]).filter(|&v| v != TOMBSTONE);
+                    if old == new {
+                        continue;
+                    }
+                    match new {
+                        Some(v) => {
+                            assert_ne!(v, TOMBSTONE, "value outside the stored range");
+                            self.values[i] = v;
+                            if old.is_none() {
+                                self.tombstones -= 1;
+                            }
+                        }
+                        None => {
+                            self.values[i] = TOMBSTONE;
+                            self.tombstones += 1;
+                        }
+                    }
+                    old
+                }
+                Err(_) => {
+                    let Some(v) = new else { continue }; // not stored, and stays so
+                    assert_ne!(v, TOMBSTONE, "value outside the stored range");
+                    added.push((k, to_local(k), v));
+                    None
+                }
+            };
+            grown += new.is_some() as isize - old.is_some() as isize;
+            out.push((k, old, new));
+        }
+        let limit = MIN_BUFFER.max((self.values.len() / 4).min(MAX_BUFFER));
+        if added.len() >= limit {
+            self.merge_added(added.into_iter().map(|(_, l, v)| (l, v)).collect(), wide);
+        } else {
+            for (k, _, v) in added {
+                self.buffer.insert(k, v);
+            }
+        }
+        (out, grown)
+    }
+
     /// Whether `merge` has work: cells waiting or removed, or spare room past the headroom.
     fn compact_due(&self) -> bool {
         let keep = with_headroom(self.values.len());
@@ -276,6 +343,12 @@ impl<K: Key> Chunk<K> {
         let mut added: Vec<(u128, i64)> = self.buffer.iter().map(|(k, v)| (to_local(*k), *v)).collect();
         self.buffer = Map::default();
         added.sort_unstable_by_key(|e| e.0);
+        self.merge_added(added, wide);
+    }
+
+    /// `merge`'s work once the waiting cells are sorted by local key (none of them in the
+    /// columns): the tombstones dropped where they are, then the cells taken in from the back.
+    fn merge_added(&mut self, added: Vec<(u128, i64)>, wide: bool) {
         if self.tombstones > 0 {
             let mut w = 0;
             for i in 0..self.values.len() {
@@ -628,7 +701,11 @@ impl<K: Key> LeafStore<K> {
             .filter(|(_, g)| !g.is_empty())
             .map(|(c, g)| {
                 let c = Arc::make_mut(c);
-                let r = c.apply_sorted(g, |k| to_local(segments, k));
+                let r = if g.len() >= bulk_apply_min() && c.buffer.is_empty() && !serial_apply() {
+                    c.apply_sorted_bulk(g, |k| to_local(segments, k), wide)
+                } else {
+                    c.apply_sorted(g, |k| to_local(segments, k))
+                };
                 if c.needs_merge() {
                     c.merge(|k| to_local(segments, k), wide);
                 }
@@ -985,6 +1062,59 @@ fn to_local<K: Key>(segments: &[Segment], k: K) -> u128 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bulk_apply_matches_the_waiting_map() {
+        // Dec 26: big batches into a chunk skip the waiting map; the cells, the changes reported
+        // and the count must be what one change at a time gives, round after round.
+        let sizes = [1usize << 12, 16];
+        let packer = Packer::new(&sizes);
+        let mut rng = 0x9e3779b97f4a7c15u64;
+        let mut next = || {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            rng
+        };
+        let (mut a, mut b) = (Chunk::<u64>::new(), Chunk::<u64>::new());
+        let local = |k: u64| k as u128;
+        for round in 0..6 {
+            let n = [70_000usize, 20, 90_000, 3000, 65_536, 1][round];
+            let mut changes: Vec<(u64, Option<i64>)> = (0..n)
+                .map(|_| {
+                    let k = u64::pack(&packer, &[(next() % 4096) as u32, (next() % 16) as u32]);
+                    let v = match next() % 5 {
+                        0 => None,
+                        1 => Some(7), // often unchanged in later rounds
+                        _ => Some((next() % 1000) as i64 - 500),
+                    };
+                    (k, v)
+                })
+                .collect();
+            changes.sort_unstable_by_key(|c| c.0);
+            changes.dedup_by_key(|c| c.0);
+            let ra = a.apply_sorted(&changes, local);
+            if a.needs_merge() {
+                a.merge(local, false);
+            }
+            let rb = if b.buffer.is_empty() { b.apply_sorted_bulk(&changes, local, false) } else { b.apply_sorted(&changes, local) };
+            if b.needs_merge() {
+                b.merge(local, false);
+            }
+            assert_eq!(ra, rb, "round {round}: the changes reported");
+            let cells = |c: &Chunk<u64>| {
+                let mut v: Vec<(u128, i64)> = (0..c.values.len()).filter(|&i| c.values[i] != TOMBSTONE).map(|i| (c.local_at(i), c.values[i])).collect();
+                v.extend(c.buffer.iter().map(|(k, v)| (*k as u128, *v)));
+                v.sort_unstable();
+                v
+            };
+            assert_eq!(cells(&a), cells(&b), "round {round}: the cells");
+            for &(k, _) in &changes {
+                let get = |c: &Chunk<u64>| c.search(k as u128, 0).ok().map(|i| c.values[i]).filter(|&v| v != TOMBSTONE).or(c.buffer.get(&k).copied());
+                assert_eq!(get(&a), get(&b));
+            }
+        }
+    }
 
     #[test]
     fn a_clone_shares_its_chunks_until_one_copy_changes_one() {

@@ -30,7 +30,20 @@
 * { box-sizing: border-box; }
 body { margin: 0; font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--ink); background: var(--ground); }
 header { display: flex; align-items: center; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--card); position: sticky; top: 0; z-index: 2; }
-header h1 { font-size: 17px; margin: 0; }
+header h1 { font-size: 17px; margin: 0; white-space: nowrap; }
+/* the header (Dec 25): status on the left; the Explorer link and one menu on the right */
+.hlink { white-space: nowrap; font-weight: 600; text-decoration: none; color: var(--brand); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; }
+.hlink:hover { background: var(--soft); }
+.hmenu { position: relative; }
+.hmenu summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 34px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); }
+.hmenu summary::-webkit-details-marker { display: none; }
+.hmenu summary:hover, .hmenu[open] summary { background: var(--soft); }
+.hpanel { position: absolute; right: 0; top: calc(100% + 6px); width: min(340px, calc(100vw - 24px)); box-sizing: border-box; display: grid; gap: 10px; padding: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.15); z-index: 5; }
+.hpanel label { display: grid; grid-template-columns: 70px minmax(0, 1fr); align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.hpanel select { width: 100%; min-width: 0; max-width: 100%; text-overflow: ellipsis; }
+.hpanel hr { border: 0; border-top: 1px solid var(--line); margin: 2px 0; width: 100%; }
+.hpanel a { font-size: 13px; color: var(--brand); }
+.hpanel .about { white-space: normal; }
 main { max-width: 1100px; margin: 0 auto; padding: 16px; display: grid; gap: 14px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
 .card h2 { font-size: 15px; margin: 0 0 10px; }
@@ -67,7 +80,7 @@ input, select { font: inherit; padding: 5px 8px; border: 1px solid var(--line); 
 </style>
 </head>
 <body>
-<header><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--brand)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20c0-9 6-15 16-16-1 10-7 16-16 16z"></path><path d="M4 20 14 10"></path></svg><h1>Niisa Control</h1><span id="state" class="badge"><span class="dot"></span><span>Reading…</span></span><span class="muted small" id="since"></span><span style="flex:1"></span><label class="small muted">Theme <select id="theme" aria-label="Colour theme for Niisa Control and Niisa Explorer"></select></label><!--about--><a id="explorer" target="_blank" rel="noopener" hidden>Open Niisa Explorer ↗</a></header>
+<header><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--brand)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20c0-9 6-15 16-16-1 10-7 16-16 16z"></path><path d="M4 20 14 10"></path></svg><h1>Niisa Control</h1><span id="state" class="badge"><span class="dot"></span><span>Reading…</span></span><span class="muted small" id="since"></span><span style="flex:1"></span><a id="explorer" class="hlink" target="_blank" rel="noopener" hidden>Open Niisa Explorer ↗</a><details class="hmenu" id="hmenu"><summary aria-label="Settings and links" title="Theme, locale, docs, version"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="2"></circle><circle cx="12" cy="12" r="2"></circle><circle cx="12" cy="19" r="2"></circle></svg></summary><div class="hpanel" role="group" aria-label="Settings and links"><label>Theme <select id="theme" aria-label="Colour theme for Niisa Control and Niisa Explorer"></select></label><label title="How Niisa Explorer shows numbers and dates until a person chooses their own; agents choose per call">Locale <select id="locale" aria-label="Default locale for numbers and dates in Niisa Explorer"></select></label><span class="muted small">The locale is the Explorer's default; each person can choose their own there.</span><hr><a id="docs" href="https://www.niisa.io/docs/" target="_blank" rel="noopener" title="The niisa reference: tools, rules, loading, limits">Docs ↗</a><!--about--></div></details></header>
 <main>
   <div class="card">
     <h2>Server</h2>
@@ -151,6 +164,22 @@ $("#theme").onchange = async (ev) => {
   try { await api({action: "theme", theme: t}); toast(`Theme: ${t}. Niisa Explorer changes too (at once in an open window, or when you click Refresh).`); }
   catch (e) { toast(`The theme was not saved: ${e.message}`); }
 };
+// The default locale for numbers and dates in Niisa Explorer (locale.rs): each person can choose
+// their own there; "" follows this computer's locale.
+const LOCALES = {"en-AU": "English (Australia)", "en-US": "English (United States)", "en-GB": "English (United Kingdom)",
+                 "de-DE": "German (Germany)", "fr-FR": "French (France)", "de-CH": "German (Switzerland)", "none": "None (exact values)"};
+function showLocale(l) {
+  if (!l || document.activeElement === $("#locale")) return;
+  $("#locale").innerHTML = `<option value="">This computer's (${LOCALES[l.locale] || l.locale})</option>` + Object.entries(LOCALES).map(([k, n]) => `<option value="${k}">${n}</option>`).join("");
+  $("#locale").value = l.chosen ? l.locale : "";
+}
+$("#locale").onchange = async (ev) => {
+  try { const a = await api({action: "locale", locale: ev.target.value}); showLocale(a.locale); toast(`Locale: ${LOCALES[a.locale.locale]}${a.locale.chosen ? "" : " (this computer's)"}. Niisa Explorer shows numbers and dates this way for everyone who has not chosen their own.`); }
+  catch (e) { toast(`The locale was not saved: ${e.message}`); }
+};
+// The header menu closes on a click elsewhere, or Escape.
+document.addEventListener("click", (ev) => { if (!ev.target.closest("#hmenu")) $("#hmenu").open = false; });
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") $("#hmenu").open = false; });
 function toast(t) { const d = document.createElement("div"); d.className = "toast"; d.textContent = t; document.body.appendChild(d); setTimeout(() => d.remove(), 5000); }
 const span = (s) => s < 60 ? `${Math.round(s)} s` : s < 3600 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.floor(s / 3600)} h ${Math.round(s % 3600 / 60)} min`;
 // A start still loading its models (startup.rs): a bar, the step, the time so far and about how long is left.
@@ -169,7 +198,7 @@ const ago = (s) => s == null ? "" : s < 120 ? `${s} s` : s < 7200 ? `${Math.roun
 let last = null;
 async function status() {
   let s;
-  try { const a = await api({action: "status"}); s = a.status; showTheme(a.theme); } catch (e) {
+  try { const a = await api({action: "status"}); s = a.status; showTheme(a.theme); showLocale(a.locale); } catch (e) {
     $("#state").className = "badge down"; $("#state").lastChild.textContent = $("#tokenbox") ? "Needs its token" : "Control page not answering";
     $("#error").hidden = false; $("#error").textContent = e.message; return;
   }
@@ -206,11 +235,21 @@ async function status() {
     ["Models", models.length ? models.join(", ") : s.running ? "<span class='muted'>reading…</span>" : "—"],
     un ? ["Not served", un] : null,
     ["Binary (niisa)", `<code>${esc(c.binary)}</code> <span class="small muted">built ${esc(built)}</span>${s.newer_build_installed ? " <b>· a newer build is installed: Restart to use it</b>" : ""}`],
+    s.access ? ["Access control", s.access.on
+      ? `on <span class="small muted">(server admin: ${esc((s.access.server_admins || []).join(", ") || "none")}; principals and grants in the Explorer's Access tab)</span>`
+      : s.access.lost ? `<span class="err">the access store is missing: every call is refused until it is restored</span>`
+      : `<b>off</b>: every agent may read and change every model <button id="accon" style="margin-left:8px">Turn on…</button>`] : null,
     ["Automatic restart", c.auto_restart ? `on <span class="small muted">(${c.restarts_last_10_min} in the last 10 min)</span>` : "off"],
     s.running ? ["Socket", `<code>${esc(s.socket)}</code>`] : null,
     ["Settings file", `<code>${esc(c.config_file)}</code>`],
     ["This page", `running for ${ago(c.uptime_seconds)}`],
   ].filter(Boolean).map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join("");
+  const on = $("#accon");
+  if (on) on.onclick = async () => {
+    if (!confirm(`Turn on access control? ${s.access.you} becomes server admin. Every other principal may do nothing until it is added and its roles are given rights, on every model. The Explorer's Access tab, or niisa principal and niisa grant, add them.`)) return;
+    try { await api({action: "access_on"}); toast("Access control is on"); } catch (e) { toast(e.message); }
+    status();
+  };
 }
 for (const [id, action, ask] of [["start", "start"], ["restart", "restart", "Restart the server? Open sandboxes are lost; agents reconnect by themselves."],
                                  ["stop", "stop", "Stop the server? Agents and the Explorer lose it until it is started again. Open sandboxes are lost."],

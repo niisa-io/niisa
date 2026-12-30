@@ -193,8 +193,10 @@ def test_a_panic_in_a_sandbox_write_over_a_socket_reopens_the_model(binary, engi
         r = c.rpc("tools/call", {"name": "write_cells", "arguments": {"cube": "Finance", "sandbox": sb, "cells": [{"cell": CELL, "value": 1}]}})
         body = json.loads(r["content"][0]["text"])
         assert r["isError"] and body["error"] == "InternalError", body
-        assert body["models_reopened"][0]["sandboxes_lost"] == [sb], body
+        # the sandbox comes back from its file as before the write (docs/durable-sandboxes.md)
+        assert body["models_reopened"][0]["sandboxes_lost"] == [], body
         assert c.call("read_cells", {"cube": "Finance", "cells": [CELL]})["cells"][0]["value"] == before
+        assert c.call("read_cells", {"cube": "Finance", "sandbox": sb, "cells": [CELL]})["cells"][0]["value"] == before
         sb2 = c.call("create_sandbox", {"name": "sb2"})["sandbox"]
         c.call("commit_sandbox", {"sandbox": sb2})
         c.close()

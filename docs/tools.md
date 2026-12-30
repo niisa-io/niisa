@@ -10,7 +10,7 @@ Errors come back as a tool result with `isError` set and a body with `error` (a 
 
 Sent to the agent when it connects (`initialize`):
 
-> niisa is a planning engine for AI agents: multidimensional models (cubes of cells over dimensions with hierarchies and rules) that agents read, change in sandboxes and commit. New here: call guide first (no topic). Before building or changing a model call guide with topic design (and rules, building); before large loads, performance; before working with other agents, swarm. Then describe_model. Cells are {dimension: element}; dimensions left out default to their top element. Read with read_slice (a bounded grid) or read_cells (exact cells). Change numbers only inside a sandbox: create_sandbox, write_cells (spreads can follow another slice's shape with shape_from, and mode 'add' adds on top), diff_sandbox, commit_sandbox (validates itself). Roll back a commit with create_sandbox revert_version. Use explain_cell to see why a cell has its value. Prefer one write_cells call with a spread over many single-cell writes, and batch for several calls in one. In lists of cells, the dimensions every cell shares are given once, in fixed. A server can hold several models: every tool takes model (by default the only one); describe_model without model lists them, and create_model makes one. Structure tools (save_subset, save_rule, set_metadata, add_*, apply_model_document, undo_structure) work in a sandbox; commit_sandbox makes their changes part of the model. write_cells and copy_slice without sandbox write and commit in one step. op_id, where a tool takes one, makes a retry safe.
+> niisa is a planning engine for AI agents: multidimensional models (cubes of cells over dimensions with hierarchies and rules) that agents read, change in sandboxes and commit. New here: call guide first (no topic). Before building or changing a model call guide with topic design (and rules, building); before large loads, performance; before working with other agents, swarm; where rights may limit you or to set them, rights. Then describe_model. Cells are {dimension: element}; dimensions left out default to their top element. Read with read_slice (a bounded grid) or read_cells (exact cells). Change numbers only inside a sandbox: create_sandbox, write_cells (spreads can follow another slice's shape with shape_from, and mode 'add' adds on top), diff_sandbox, commit_sandbox (validates itself). Roll back a commit with create_sandbox revert_version. Use explain_cell to see why a cell has its value. Prefer one write_cells call with a spread over many single-cell writes, and batch for several calls in one. In lists of cells, the dimensions every cell shares are given once, in fixed. A server can hold several models: every tool takes model (by default the only one); describe_model without model lists them, and create_model makes one. Structure tools (save_subset, save_rule, set_metadata, add_*, apply_model_document, undo_structure) work in a sandbox; commit_sandbox makes their changes part of the model. write_cells and copy_slice without sandbox write and commit in one step. op_id, where a tool takes one, makes a retry safe. Rights may hide models, cubes, dimensions, attributes and elements (they answer as unknown) and limit cells: {"access": "none"} is a cell you may not read, access read or read_only one you may not write. For scripts and tools that do not speak MCP, the same tools answer at POST /v1/tools/{tool} on a server started with --http (same tokens and rights; OpenAPI at /v1/openapi.json).
 
 ## Contents
 
@@ -22,21 +22,21 @@ Sent to the agent when it connects (`initialize`):
 - **Sandboxes and writing:** [`create_sandbox`](#create_sandbox), [`write_cells`](#write_cells), [`diff_sandbox`](#diff_sandbox), [`refresh_sandbox`](#refresh_sandbox), [`validate_sandbox`](#validate_sandbox), [`commit_sandbox`](#commit_sandbox), [`discard_sandbox`](#discard_sandbox)
 - **Loading, copying and exporting data:** [`load_data`](#load_data), [`load_cube`](#load_cube), [`copy_slice`](#copy_slice), [`export`](#export)
 - **Several calls in one:** [`batch`](#batch)
-- **The server and its history:** [`server_log`](#server_log), [`activity`](#activity)
+- **The server and its history:** [`server_log`](#server_log), [`activity`](#activity), [`report_issue`](#report_issue)
 - **Access (server admins):** [`list_access`](#list_access), [`create_principal`](#create_principal), [`create_token`](#create_token), [`revoke_token`](#revoke_token), [`grant`](#grant), [`revoke`](#revoke)
-- **Structure:** [`save_subset`](#save_subset), [`save_rule`](#save_rule), [`set_metadata`](#set_metadata), [`add_elements`](#add_elements), [`add_dimension`](#add_dimension), [`add_attribute`](#add_attribute), [`add_cube`](#add_cube), [`restructure_cube`](#restructure_cube), [`rename`](#rename), [`move_element`](#move_element), [`delete_element`](#delete_element), [`delete_cube`](#delete_cube), [`delete_dimension`](#delete_dimension), [`delete_attribute`](#delete_attribute), [`save_link`](#save_link), [`delete_link`](#delete_link), [`load_dimension`](#load_dimension), [`apply_model_document`](#apply_model_document), [`undo_structure`](#undo_structure)
+- **Structure:** [`save_subset`](#save_subset), [`save_grant`](#save_grant), [`save_rights`](#save_rights), [`check_rights`](#check_rights), [`save_rule`](#save_rule), [`set_metadata`](#set_metadata), [`add_elements`](#add_elements), [`add_dimension`](#add_dimension), [`add_attribute`](#add_attribute), [`add_cube`](#add_cube), [`restructure_cube`](#restructure_cube), [`rename`](#rename), [`move_element`](#move_element), [`delete_element`](#delete_element), [`delete_cube`](#delete_cube), [`delete_dimension`](#delete_dimension), [`delete_attribute`](#delete_attribute), [`save_link`](#save_link), [`delete_link`](#delete_link), [`load_dimension`](#load_dimension), [`apply_model_document`](#apply_model_document), [`undo_structure`](#undo_structure)
 
 ## Start here
 
 ### guide
 
-How to use niisa well, by topic: start: What niisa is, how a model is organised, and the first calls to make. Read this first.; design: Designing a model that is fast and well made: dimensions, attributes, cubes, cell types, versions, links.; rules: Rules: the three levels, which results are stored, reading other cubes, lookups, and finding why a number is wrong.; performance: What is fast and what is costly, with measured numbers, and how an agent keeps its calls cheap.; building: Building a model through tools alone, step by step, and loading its data in bulk.; swarm: Several agents on one model: roles, briefs, slices, sandboxes, tokens and rights, and reviewing work. Call it without topic first; any connected session may.
+How to use niisa well, by topic: start: What niisa is, how a model is organised, and the first calls to make. Read this first.; design: Designing a model that is fast and well made: dimensions, attributes, cubes, cell types, versions, links.; rules: Rules: the three levels, which results are stored, reading other cubes, lookups, and finding why a number is wrong.; performance: What is fast and what is costly, with measured numbers, and how an agent keeps its calls cheap.; building: Building a model through tools alone, step by step, and loading its data in bulk.; swarm: Several agents on one model: roles, briefs, slices, sandboxes, tokens and rights, and reviewing work.; rights: Rights on models, cubes, dimensions, attributes, elements and cells: what a limited caller sees, read-only cells, private subsets, and how a model admin sets grants and rights rules. Call it without topic first; any connected session may.
 
 Needs: `anyone` (see [access.md](access.md)).
 
 | Parameter | Type | Required | Default | Notes |
 |---|---|---|---|---|
-| `topic` | `"start"` \| `"design"` \| `"rules"` \| `"performance"` \| `"building"` \| `"swarm"` |  |  |  |
+| `topic` | `"start"` \| `"design"` \| `"rules"` \| `"performance"` \| `"building"` \| `"swarm"` \| `"rights"` |  |  |  |
 
 ## Models
 
@@ -122,7 +122,7 @@ Needs: `server` (see [access.md](access.md)).
 
 ### describe_model
 
-Cubes, dimensions with their hierarchies, typed measures, rules, open sandboxes and conventions. Call this first. Pass sandbox to see a sandbox's structure. cube or dimension describes only that part (a dimension with its outline up to 500 elements); document: true gives the model document (format 1) it compiles from in place of the summary.
+Cubes, dimensions with their hierarchies, typed measures, rules, open sandboxes and conventions. Call this first. Pass sandbox to see a sandbox's structure. cube or dimension describes only that part (a dimension with its outline up to 500 elements); document: true gives the model document (format 1) it compiles from in place of the summary. Without model, on a server of several models, it lists them, each with its description, rules and the links it reads from other models (from_model, from_cube): the map of how they feed each other.
 
 Needs: `read` (see [access.md](access.md)).
 
@@ -162,7 +162,7 @@ Needs: `read` (see [access.md](access.md)).
 
 ### read_slice
 
-A grid: one dimension on rows, optionally one on columns, the rest fixed by filter. An axis is {dimension, parent or subset (e.g. "#_Leaves"), leaves: true for every leaf under parent, where: attribute filter e.g. {"Region": "APAC", "Headcount": {">": 10}}, operators =, !=, in, contains (text, ignoring case), <, <=, >, >=}. Empty rows are left out. top N keeps the largest rows; compare_with adds a comparison and variance column.
+A grid: one dimension on rows, optionally one on columns, the rest fixed by filter. An axis is {dimension, parent or subset (e.g. "#_Leaves"), leaves: true for every leaf under parent, where: attribute filter e.g. {"Region": "APAC", "Headcount": {">": 10}}, operators =, !=, in, contains (text, ignoring case), <, <=, >, >=}. Empty rows are left out. top N keeps the largest rows; compare_with adds a comparison and variance column. formatted: true adds each value's display text (text, texts, compare_text, variance_text) in the cell's format, for reports; locale (en-US by default, en-AU, en-GB, de-DE, fr-FR, de-CH) sets the separators and date form. A cell your roles may not read shows as {"access": "none"}; a row whose cells they may read but not write has read_only (true, or those columns). More rows than limit: total_rows and next_offset come back; offset skips that many rows, for the next page.
 
 Needs: `read` (see [access.md](access.md)).
 
@@ -176,12 +176,15 @@ Needs: `read` (see [access.md](access.md)).
 | `top` | integer |  |  |  |
 | `include_empty` | boolean |  |  |  |
 | `limit` | integer |  | `25` |  |
+| `offset` | integer |  |  |  |
 | `sandbox` | string |  |  |  |
+| `formatted` | boolean |  |  |  |
+| `locale` | string |  |  |  |
 | `model` | string |  |  |  |
 
 ### read_cells
 
-Read up to 500 cells, totals or leaves. Pass sandbox to read a sandbox.
+Read up to 500 cells, totals or leaves. Pass sandbox to read a sandbox. formatted: true adds each value's display text in the cell's format ("text": "41.1%"), for reports; locale (en-US by default, en-AU, en-GB, de-DE, fr-FR, de-CH) sets the separators and date form. Values stay exact either way. A cell your roles may not read reads as {"access": "none"}, distinct from empty (null); one they may read but not write has "access": "read".
 
 Needs: `read` (see [access.md](access.md)).
 
@@ -190,13 +193,15 @@ Needs: `read` (see [access.md](access.md)).
 | `cube` | string | yes |  |  |
 | `cells` | list of object | yes |  |  |
 | `sandbox` | string |  |  |  |
+| `formatted` | boolean |  |  |  |
+| `locale` | string |  |  |  |
 | `model` | string |  |  |  |
 
 ## Understanding a number
 
 ### explain_cell
 
-Why a cell has its value: its input, its rule and inputs, or the leaves that sum to it, plus its change history. trace: true also follows the chain of calculated cells back (the first calculated cell each rule reads) and says where it stops: a division by empty, an empty lookup in another cube, or only inputs.
+Why a cell has its value: its input, its rule and inputs, or the leaves that sum to it, plus its change history. trace: true also follows the chain of calculated cells back (the first calculated cell each rule reads) and says where it stops: a division by empty, an empty lookup in another cube, or only inputs. For a caller limited by grants, inputs and contributors it cannot read are counted (inputs_you_cannot_read, contributors_you_cannot_read), never named or valued; a cell it may read but not write has access: read and read_only_because (the rights rule, or the grants).
 
 Needs: `read` (see [access.md](access.md)).
 
@@ -210,7 +215,7 @@ Needs: `read` (see [access.md](access.md)).
 
 ### drill_through
 
-Input leaf cells under a cell, largest first.
+Input leaf cells under a cell, largest first. Cells the caller may not read are counted (input_cells_you_cannot_read), not listed.
 
 Needs: `read` (see [access.md](access.md)).
 
@@ -443,6 +448,22 @@ Needs: `read` (see [access.md](access.md)).
 | `offset` | integer |  |  |  |
 | `limit` | integer |  |  |  |
 
+### report_issue
+
+When niisa does something wrong or confusing, write a ready-to-file issue: what happened (summary), the version, the model's shape (dimensions with sizes and levels, cubes, rules), the call and niisa's answer (call {tool, arguments, answer}, or by default this session's last refused call), and for server admins the server's latest warnings. Element names appear only where the call named them; include_elements adds every element and include_values the cells the call touched: only when the person agrees. It sends nothing: it returns title and body and saves them in the models folder's reports/; show them to the person, who files the issue.
+
+Needs: `read` (see [access.md](access.md)).
+
+| Parameter | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `summary` | string | yes |  |  |
+| `title` | string |  |  |  |
+| `call` | object |  |  |  |
+| `last_error` | boolean |  |  |  |
+| `include_elements` | boolean |  |  |  |
+| `include_values` | boolean |  |  |  |
+| `model` | string |  |  |  |
+
 ## Access (server admins)
 
 ### list_access
@@ -455,7 +476,7 @@ No parameters.
 
 ### create_principal
 
-Server admins: add a principal (an agent or person a session acts for) or change it: roles replaces its roles (server-admin: everything; nobody: nothing; others hold what grant gives them), kind is agent or person. remove: true takes it out, with its tokens.
+Server admins: add a principal (an agent or person a session acts for) or change it: roles replaces its roles (server-admin: everything; nobody: nothing; others hold what grant gives them), kind is agent or person. remove: true takes it out, with its tokens. On a server with access control off (no access store), turn_on: true turns it on first: you become server admin, then a principal the store does not hold may do nothing, on every model; ask the person running the server before you do.
 
 Needs: `server` (see [access.md](access.md)).
 
@@ -465,6 +486,7 @@ Needs: `server` (see [access.md](access.md)).
 | `roles` | list of string |  |  |  |
 | `kind` | `"agent"` \| `"person"` |  |  |  |
 | `remove` | boolean |  |  |  |
+| `turn_on` | boolean |  |  |  |
 
 ### create_token
 
@@ -518,7 +540,7 @@ Needs: `server` (see [access.md](access.md)).
 
 ### save_subset
 
-Create, replace or delete (delete: true) a named subset of a dimension. definition: optional stages applied in order: hierarchy {"below": "Group", "leaves": true} (or above, depth, totals, level), text {"regex": "^AU"} (names, or "on": an attribute), where {"Region": "APAC"}, data {"cube": ..., "cell": {...}, "top": 10}, picklist {"elements": ["A", "B"], "mode": "only"} (or add_front, add_end), sort {"by": "name"}. A fixed list of members is {"picklist": {"elements": [...], "mode": "only"}}; a total and its leaves is {"hierarchy": {"below": "FY27", "leaves": true}} plus the total in a picklist with add_front. scope shared (default) or private.
+Create, replace or delete (delete: true) a named subset of a dimension. definition: optional stages applied in order: hierarchy {"below": "Group", "leaves": true} (or above, depth, totals, level), text {"regex": "^AU"} (names, or "on": an attribute), where {"Region": "APAC"}, data {"cube": ..., "cell": {...}, "top": 10}, picklist {"elements": ["A", "B"], "mode": "only"} (or add_front, add_end), sort {"by": "name"}. A fixed list of members is {"picklist": {"elements": [...], "mode": "only"}}; a total and its leaves is {"hierarchy": {"below": "FY27", "leaves": true}} plus the total in a picklist with add_front. scope shared (default; in a sandbox, model admin) or private (your own: any reader saves or deletes it with no sandbox, committed at once, and only you see it).
 
 Needs: `admin` (see [access.md](access.md)).
 
@@ -530,6 +552,57 @@ Needs: `admin` (see [access.md](access.md)).
 | `definition` | object |  |  |  |
 | `delete` | boolean |  |  |  |
 | `op_id` | string |  |  |  |
+| `model` | string |  |  |  |
+
+### save_grant
+
+Give a role a right on an element or a subset of a dimension, on an attribute (none hides it: not listed, not usable in where, its alias values name nothing, its cells read as no access; read limits nothing), or with none of them on the dimension itself (none hides the dimension and every cube that uses it from the role; read limits nothing; maintain lets a model writer change its elements with add_elements, move_element, rename, delete_element, set_metadata on one element and load_dimension, as far as its element grants allow), or take it away (delete: true), in a sandbox. right: none (hidden), read or write. A grant on a total covers what is under it; a subset must be shared and have no data stage. Roles are those of the server's access store. A caller whose roles have grants in a dimension cannot name or search for the elements none of its roles may read, and describe_model, reads and exports leave them out (a total keeps its full value). A cell's right is each role's lowest over the dimensions, then the highest across roles: a cell no role may read reads as {"access": "none"}, and write_cells, spreads, copy_slice and load_data refuse cells it may not write; commit_sandbox checks them again.
+
+Needs: `admin` (see [access.md](access.md)).
+
+| Parameter | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `sandbox` | string |  |  |  |
+| `dimension` | string | yes |  |  |
+| `role` | string | yes |  |  |
+| `element` | string |  |  |  |
+| `subset` | string |  |  |  |
+| `attribute` | string |  |  |  |
+| `right` | `"none"` \| `"read"` \| `"write"` |  |  |  |
+| `delete` | boolean |  |  |  |
+| `op_id` | string |  |  |  |
+| `model` | string |  |  |  |
+
+### save_rights
+
+Give a role a rights rule on a cube, or on a slice of it, or take it away (delete: true), in a sandbox. rule: one line of the rule language giving a right by name, "none", "read" or "write", such as if(Status![Closed] = 1, "read", "write"); an empty result is write. A rights rule only lowers a role's right. slice ({dimension: element}) limits it to that element and what is under it; one rule per role, cube and slice. deciders: roles that may write the cells it reads, besides model admins. A rule varies over at most 1,000,000 combinations of the dimensions it reads; describe_model lists each rule and the dimensions it varies over.
+
+Needs: `admin` (see [access.md](access.md)).
+
+| Parameter | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `sandbox` | string |  |  |  |
+| `role` | string | yes |  |  |
+| `cube` | string | yes |  |  |
+| `rule` | string |  |  |  |
+| `slice` | object |  |  |  |
+| `deciders` | list of string |  |  |  |
+| `delete` | boolean |  |  |  |
+| `op_id` | string |  |  |  |
+| `model` | string |  |  |  |
+
+### check_rights
+
+Model admins: each role's right on a dimension's elements, worked out from its grants, in the base or a sandbox. Per role: whether the dimension limits it (a role with no grant in it is not limited), how many elements it may write, read or not see, and for the elements named, the right, the grant that decides it and the granted total it inherits from. Grants limit which elements a caller can name, search for, describe and read; see save_grant.
+
+Needs: `admin` (see [access.md](access.md)).
+
+| Parameter | Type | Required | Default | Notes |
+|---|---|---|---|---|
+| `sandbox` | string |  |  |  |
+| `dimension` | string | yes |  |  |
+| `roles` | list of string | yes |  |  |
+| `elements` | list of string |  |  |  |
 | `model` | string |  |  |  |
 
 ### save_rule
@@ -551,7 +624,7 @@ Needs: `admin` (see [access.md](access.md)).
 
 ### set_metadata
 
-Change labels and settings: with no target the model's description and settings; with dimension (and element or attribute) or cube, its description; a dimension's default element and display_alias; a dimension's closed_through, the last element whose data is complete (e.g. Month "Nov-26": reads that also cover later elements say so); an element's unit; aliases adds names for an element. "" clears. type (an element) and default_type (a cube) change cell types, e.g. fixed(2) to fixed(4): values are kept; a narrower type is refused where values have more decimals unless round is true. Numbers becoming text keep their text; text becoming a number must read as one, unless clear is true (the rest are cleared). An element's type sets cell types only in cubes whose type_dimensions list its dimension: type_dimensions (a cube) sets that list, e.g. ["Measure"], and the cube's cells retype the same way.
+Change labels and settings: with no target the model's description and settings; with dimension (and element or attribute) or cube, its description; a dimension's default element and display_alias; a dimension's closed_through, the last element whose data is complete (e.g. Month "Nov-26": reads that also cover later elements say so); an element's unit; aliases adds names for an element. "" clears. type (an element) and default_type (a cube) change cell types, e.g. fixed(2) to fixed(4): values are kept; a narrower type is refused where values have more decimals unless round is true. Numbers becoming text keep their text; text becoming a number must read as one, unless clear is true (the rest are cleared). An element's type sets cell types only in cubes whose type_dimensions list its dimension: type_dimensions (a cube) sets that list, e.g. ["Measure"], and the cube's cells retype the same way. format (an element) and default_format (a cube) say how numbers are shown, e.g. "#,##0", "#,##0.00", "0.0%", "$#,##0", "#,##0;(#,##0)"; stored values stay exact. A cell takes the format of the first type_dimensions element that has one, then the cube's default_format.
 
 Needs: `admin` (see [access.md](access.md)).
 
@@ -570,7 +643,9 @@ Needs: `admin` (see [access.md](access.md)).
 | `aliases` | list of string |  |  |  |
 | `settings` | object |  |  |  |
 | `type` | string |  |  |  |
+| `format` | string |  |  |  |
 | `default_type` | string |  |  |  |
+| `default_format` | string |  |  |  |
 | `type_dimensions` | list of string |  |  |  |
 | `round` | boolean |  |  |  |
 | `clear` | boolean |  |  |  |

@@ -9,7 +9,7 @@ A good niisa model is small in the ways that cost (stored cells, rule results, s
 - **Another way to total is another hierarchy, not another dimension.** Products by category and by brand are two hierarchies of Product.
 - **Time:** months as leaves, with quarters and years as totals, in one dimension. Then `prev(Month)` rolls a balance forward across year ends, and a year is a total you never write.
 - **Versions** (Actual, Budget, Forecast, scenarios) are a dimension. Seed one from another with `copy_slice`, which is one call, instead of writing cells.
-- **Measures:** a Measure dimension (Units, Price, Revenue, Rate, Comment) listed in the cube's `type_dimensions` gives each measure its cell type: `fixed(2)` for money, `fixed(4)` or more for rates, `float` for ratios nobody adds up, `text` for comments.
+- **Measures:** a Measure dimension (Units, Price, Revenue, Rate, Comment) listed in the cube's `type_dimensions` gives each measure its cell type: `fixed(2)` for money, `fixed(4)` or more for rates, `float` for ratios nobody adds up, `text` for comments. The same element can carry a `format` for people (`#,##0` for money, `0.0%` for a margin, `#,##0.0 "FTE"`) and a `unit`; both also come through `type_dimensions`. Formats change only what shows: you still read exact values, and `formatted: true` on `read_cells` or `read_slice` adds each value's display text (with `locale`, such as `de-DE`) when you write a report.
 - **Signs:** store costs positive and give them weight `-` under their totals (`-Cost of Sales`), so Gross Profit is a total, not a rule.
 
 ## Cubes

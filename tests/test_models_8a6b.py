@@ -30,7 +30,7 @@ def folder(tmp_path):
     (root / "b_empty" / "model.json").write_text(json.dumps(EMPTY))
     export_dir(root / "b_empty", root / "b_empty" / "engine")
     model, data = load_model_dir(hand)
-    return root, mcp_server.Server(models={model.name: Api(model, data), "Empty": Api(Model.from_dict(EMPTY), {})}, folder=True)
+    return root, mcp_server.Server(models={model.name: Api(model, data), "Empty": Api(Model.from_dict(EMPTY), {})}, folder=True, access_folder=str(root))
 
 
 class FolderServer(RustServer):

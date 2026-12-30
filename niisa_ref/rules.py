@@ -1221,9 +1221,20 @@ def _held_ref(model: Model, cube: Cube, ref: Ref, rule: str) -> None:
     ref.cube = companion
 
 
-def compile_rule(model: Model, cube: Cube, text: str, description: Optional[str] = None) -> Rule:
+def compile_rights(model: Model, cube: Cube, text: str, what: str) -> Rule:
+    """A rights rule (rights_rules.py) as a rule of its cube for every cell: an empty target, its
+    results the right names turned into numbers."""
+    return compile_rule(model, cube, f"rule rights for all: [] = {text}", rights=what)
+
+
+def compile_rule(model: Model, cube: Cube, text: str, description: Optional[str] = None, rights: Optional[str] = None) -> Rule:
     from .model import input_cube_name
-    name, level, target, expr = parse_rule(text, getattr(model, "format", 0))
+    if rights is not None:
+        name, level, target, expr = _parse_rule_1(text)
+        from .rights_rules import rights_results  # local import avoids a cycle
+        expr = rights_results(expr, rights)
+    else:
+        name, level, target, expr = parse_rule(text, getattr(model, "format", 0))
     _resolve_ref(model, cube, target, name, target=True)
     refs = _walk_refs(expr)
     for ref in refs:
@@ -1254,8 +1265,9 @@ def compile_rule(model: Model, cube: Cube, text: str, description: Optional[str]
             # element named, as a rule's target does in other planning tools (the user, Nov 20).
             cells |= dim.leaf_set_under(eid) if level == "leaf_only" else frozenset([eid])
         target_sets[pos] = cells
-    _check_no_text(name, cube, target_sets, refs)
-    _check_fan(model, name, level, cube, target_sets, expr)
+    if rights is None:  # a rights rule stores nothing: it is worked out per combination it varies over (rights_rules.py)
+        _check_no_text(name, cube, target_sets, refs)
+        _check_fan(model, name, level, cube, target_sets, expr)
     return Rule(name, level, " ".join(text.split()), target, expr, refs, target_sets, description, stet_ref)
 
 

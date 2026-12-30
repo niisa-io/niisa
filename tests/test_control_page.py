@@ -73,6 +73,14 @@ def test_control_page_starts_stops_and_watches_the_server(binary, tmp_path):  # 
             assert not s["control"]["last_error"], s["control"]["last_error"]
             return s if s["running"] and s.get("models") and not s["control"]["busy"] else None
         s = until(started, what="the first start")
+        # the default locale of Niisa Explorer (display formats; locale.rs): chosen here, kept in niisa's folder
+        r = api({"action": "locale", "locale": "de-DE"})
+        assert r["ok"] and r["locale"]["locale"] == "de-DE" and r["locale"]["chosen"], r
+        assert (home / ".local" / "niisa" / "locale").read_text().strip() == "de-DE"
+        assert api({"action": "status"})["locale"]["locale"] == "de-DE"
+        assert not api({"action": "locale", "locale": "xx-YY"})["ok"]
+        r = api({"action": "locale", "locale": ""})  # back to following the computer
+        assert r["ok"] and not r["locale"]["chosen"] and not (home / ".local" / "niisa" / "locale").exists(), r
         assert sorted(s["models"], key=lambda m: m if isinstance(m, str) else m["name"]) and s["control"]["auto_restart"]
         assert s["control"]["explorer"].startswith(f"http://127.0.0.1:{eport}/?token=")
         until(lambda: "now" in status(), 20, "the Explorer's engine_info")

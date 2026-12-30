@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
 name = "niisa"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "The planning engine for AI agents: in-memory cubes, dimensions and rules, changed through sandboxes and commits, served over MCP."
 license = "AGPL-3.0-only"
@@ -19,6 +19,8 @@ regex = "1.13.1"
 num-bigint = "0.4"
 num-integer = "0.1"
 num-traits = "0.2"
+# durable sandboxes: integers into a sandbox file's records, fast (already in the build through serde_json)
+itoa = "1"
 parquet = { version = "53.3.0", default-features = false, features = ["arrow", "zstd", "snap"] }
 arrow-array = "53.3.0"
 arrow-cast = "53.3.0"

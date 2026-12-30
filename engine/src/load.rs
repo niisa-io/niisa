@@ -56,6 +56,8 @@ pub enum Refused {
     Columns,
     TextTooLong,
     TextAdd,
+    /// Security step 2b: a cell the caller may not write.
+    NotWritable,
 }
 
 impl Refused {
@@ -71,6 +73,7 @@ impl Refused {
             Refused::Columns => "wrong number of columns".into(),
             Refused::TextTooLong => format!("text over {} bytes", crate::text::MAX_TEXT_BYTES),
             Refused::TextAdd => "text cell (mode 'add' takes numbers)".into(),
+            Refused::NotWritable => "a cell you may not write".into(),
         }
     }
 }
@@ -121,15 +124,22 @@ pub struct Checker<'a> {
     pub round: bool,
     /// Values are written with a decimal comma (points group thousands).
     pub comma: bool,
+    /// Security: the caller's readable elements per position, and its cell rights (taken from
+    /// the call's thread when made, since rows may be checked on other threads).
+    seen: Vec<Option<Vec<bool>>>,
+    rights: Option<crate::rights::CubeRights>,
 }
 
 impl<'a> Checker<'a> {
     pub fn new(model: &'a Model, meta: &'a Meta, ci: usize, add: bool, round: bool, comma: bool) -> Checker<'a> {
         let nd = model.cubes[ci].dims.len();
+        let dims: Vec<&DimMeta> = model.cubes[ci].dims.iter().map(|&d| &meta.dimensions[d]).collect();
         Checker {
             model,
             ci,
-            dims: model.cubes[ci].dims.iter().map(|&d| &meta.dimensions[d]).collect(),
+            seen: dims.iter().map(|d| crate::rights::seen_of(d)).collect(),
+            rights: crate::rights::cube_rights(&model.cubes[ci].name, &dims),
+            dims,
             // Exact names first (the common case), then the normalised names and aliases.
             exact: (0..nd).map(|p| model.dim(ci, p).names.iter().enumerate().map(|(i, n)| (n.as_str(), i as u32)).collect()).collect(),
             add,
@@ -167,14 +177,18 @@ impl<'a> Checker<'a> {
         let mut coord = [0u32; MAXD];
         for p in 0..self.nd() {
             let name = fields[cols[p]];
+            let hidden = |e: u32| self.seen[p].as_ref().is_some_and(|s| !s.get(e as usize).copied().unwrap_or(true));
             match self.exact[p].get(name).copied().or_else(|| self.dims[p].find(name)) {
-                Some(e) => coord[p] = e,
-                None => return (Err(Refused::Unknown(model.dim(ci, p).name.clone())), false),
+                Some(e) if !hidden(e) => coord[p] = e,
+                _ => return (Err(Refused::Unknown(model.dim(ci, p).name.clone())), false), // a hidden name is unknown
             }
         }
         let c = &coord[..self.nd()];
         if !model.is_leaf_coord(ci, c) {
             return (Err(Refused::Total), false);
+        }
+        if self.rights.as_ref().is_some_and(|r| r.level(c) < 2) {
+            return (Err(Refused::NotWritable), false);
         }
         // A rule that stets holds the input (4b.2c): the engine routes it to the companion.
         if let Some(ri) = model.winning(ci, c, true).filter(|&ri| model.cubes[ci].rules[ri].stet_ref.is_none()) {

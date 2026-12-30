@@ -19,23 +19,25 @@ What niisa does not do, and where it slows down, as measured. The numbers come f
 | Add an element | 87 million cells | 4 to 10 s |
 | Add a child under a leaf (the leaf becomes a total) | 87 million cells | 21 to 32 s |
 | Delete an element that holds data | 87 million cells | 336 to 358 s |
-| Add, move or delete one element in a sandbox | a dimension of 1 million elements, 10 million cells | 18 to 45 s, then 4 to 6 s to commit |
-| Restart, until it serves again | a dimension of 1 million elements, 10 million cells | 49 s |
+| Add, move or delete one element in a sandbox | a dimension of 1 million elements, 10 million cells | 3.8 to 4.9 s, then 1.2 to 3.8 s to commit |
+| Write one cell | a dimension of 1 million elements, 10 million cells | 0.03 s |
+| Load 10 million cells just after loading 1 million elements | a dimension of 1 million elements | 8.7 s |
+| Restart, until it serves again | a dimension of 1 million elements, 10 million cells | 33 s |
 | Move 1 million elements with `load_dimension` | 1 million elements | 78 to 89 s |
 
 A call to a model that is still opening waits up to 10 s, then is told so; the other models answer meanwhile. Settle a model's structure before agents work in it, and batch structure changes into one sandbox.
 
 ## What survives
 
-- **Open sandboxes are lost on a restart.** Committed work survives any stop of the server process, including a crash, and a power cut on a disk that keeps what it was told to sync. Commit what you want to keep ([sandboxes](sandboxes.md)).
+- **An open sandbox that brought back cells a remove set aside is lost on a restart.** Any other comes back, on the version of the model it stands on, its structure changes too (each makes the start longer by about the time its own model took to build); if the model's structure changed since it opened, it comes back refreshed onto the model as it is now, as `refresh_sandbox` would: its values win, a cell or definition others changed since is flagged so its commit needs `keep_mine`, and writes to objects deleted since are dropped; values it reads through links from other models come back as those models hold them now ([sandboxes.md, Stops and restarts](sandboxes.md#stops-and-restarts)). Committed work survives any stop of the server process, including a crash, and a power cut on a disk that keeps what it was told to sync. Commit what you want to keep ([sandboxes](sandboxes.md)).
 - **A damaged file stops its model; niisa does not mend it.** A changed byte in a data file is found by its checksum when the model opens, and the model is refused rather than served with a wrong number; so is a model with a data file missing. niisa keeps one copy of each file, so keep backups of the models folder, and check them with `niisa check BACKUP --files` ([running](running.md#when-something-is-wrong)). A file damaged while the server runs is found at the next start, or when niisa next rewrites it.
 - **History reaches back 90 days.** Undo or restore past that is refused, naming the oldest version left; current values are never affected.
 - **Every call has a work budget** (300 s by default). A call over it is stopped and changes nothing.
 
 ## Access and security
 
-- **Rights stop at models and cubes.** Principals, roles and tokens decide who may read or write each model and cube ([who may do what](access.md)); there are no element or cell rights.
-- **Bearer tokens only.** MCP over HTTP needs a token on every request (tokens expire after 90 days unless set otherwise) and TLS on any address but 127.0.0.1 ([running](running.md#mcp-over-http)). There is no sign-in (OAuth).
+- **Rights reach models, cubes, dimensions, attributes, elements and cells.** Principals, roles and tokens decide who may read or write each model and cube; inside a model, grants and rights rules limit dimensions, attributes, elements and cells ([who may do what](access.md), [rights for agents](../engine/src/guide/rights.md)). They protect what agents see and change through niisa.
+- **Bearer tokens only.** MCP over HTTP and the REST API need a token on every request (tokens expire after 90 days unless set otherwise) and TLS on any address but 127.0.0.1 ([running](running.md#mcp-over-http)). There is no sign-in (OAuth).
 - **Shell access bypasses roles.** Anyone who can read or write the models folder can read or change the models directly. Give such an agent its own machine or container ([SECURITY.md](../SECURITY.md)).
 - **No encryption at rest.**
 

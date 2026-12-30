@@ -152,6 +152,10 @@ That works when n8n runs on the same machine as niisa (`npx n8n`). When n8n runs
 
 On another machine, niisa needs TLS, as for n8n in Docker: give `--http` the address to listen on and `--tls-cert`/`--tls-key` a certificate for the name the agents use. Keep the port off the internet, or put it behind a firewall or VPN; each agent still needs its own token. The trust model is in [SECURITY.md](../SECURITY.md).
 
+## Scripts, pipelines and other tools
+
+A tool that does not speak MCP, such as a Python script, a scheduled load, a workflow tool's HTTP node or a custom app, calls the same tools over the REST API on the same `--http` server: `POST /v1/tools/{tool}` with the tool's arguments as the JSON body and `Authorization: Bearer <token>`. Give each tool a token of its own, narrowed to the models it needs and to read only where it only reads. Reporting and BI tools, spreadsheets and templates read a cube as a flat table, JSON or CSV, from `GET /v1/models/{model}/cubes/{cube}/table`. Details, the error statuses, the OpenAPI description and the Python client: [REST API](rest-api.md).
+
 ## Many agents
 
 Every agent in a swarm uses the same entry and shares one server: [Many agents at once](swarms.md).

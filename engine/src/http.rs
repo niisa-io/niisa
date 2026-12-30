@@ -65,6 +65,9 @@ struct State {
     buckets: Mutex<HashMap<String, (f64, Instant)>>,
     config: HttpConfig,
     open: AtomicUsize,
+    /// The REST API's session per token id (it keeps no session of its own: each request names
+    /// its tool; sandboxes opened through it are the token's session's).
+    rest: Mutex<HashMap<String, u64>>,
 }
 
 /// The TLS configuration from PEM files: a certificate chain and its private key.
@@ -115,6 +118,7 @@ pub fn start(hub: Arc<RwLock<Hub>>, config: HttpConfig) -> Result<String, String
         buckets: Mutex::new(HashMap::new()),
         config,
         open: AtomicUsize::new(0),
+        rest: Mutex::new(HashMap::new()),
     });
     log::event(log::Level::Info, "listening", json!({"http": url, "tls": state.config.tls.is_some(), "rate_per_minute": state.config.rate}));
     crate::sessions::start_sampler();
@@ -159,6 +163,8 @@ fn connection(st: &State, tcp: TcpStream) {
 struct Request {
     method: String,
     path: String,
+    /// What follows '?' in the target (the table's parameters), or empty.
+    query: String,
     headers: HashMap<String, String>,
     /// Content-Length; the body is read only once the token is good (`body`).
     length: usize,
@@ -206,6 +212,7 @@ fn read_request<S: Read>(r: &mut BufReader<S>) -> Result<Option<Request>, (u16, 
     };
     let (method, version) = (method.to_string(), version.to_string());
     let path = target.split('?').next().unwrap_or("").to_string();
+    let query = target.split_once('?').map_or(String::new(), |(_, q)| q.to_string());
     let mut headers: HashMap<String, String> = HashMap::new();
     let started = Instant::now();
     loop {
@@ -243,7 +250,7 @@ fn read_request<S: Read>(r: &mut BufReader<S>) -> Result<Option<Request>, (u16, 
     }
     let connection = headers.get("connection").map(|c| c.to_ascii_lowercase()).unwrap_or_default();
     let keep_alive = if version == "HTTP/1.0" { connection.contains("keep-alive") } else { !connection.contains("close") };
-    Ok(Some(Request { method, path, headers, length, body: None, keep_alive }))
+    Ok(Some(Request { method, path, query, headers, length, body: None, keep_alive }))
 }
 
 type Who = (Option<String>, Option<String>, Option<String>); // principal, token id, why refused
@@ -265,8 +272,10 @@ fn read_body<S: Read>(r: &mut BufReader<S>, req: &mut Request) -> bool {
 
 fn handle<S: Read>(st: &State, req: &mut Request, r: &mut BufReader<S>) -> Answer {
     let none: Who = (None, None, None);
-    if req.path != "/mcp" {
-        return refused(404, "Not found: MCP is at /mcp.", vec![], none);
+    // REST (docs/rest-api.md): POST /v1/tools/{tool}, GET /v1/openapi.json.
+    let rest = req.path.starts_with("/v1/");
+    if req.path != "/mcp" && !rest {
+        return refused(404, "Not found: MCP is at /mcp, the REST API at /v1/tools/{tool} (described at /v1/openapi.json).", vec![], none);
     }
     // A browser page from another site (or one that rebinds a name to this address) sends an
     // Origin; only the allowed ones may call, and they get CORS headers.
@@ -278,12 +287,20 @@ fn handle<S: Read>(st: &State, req: &mut Request, r: &mut BufReader<S>) -> Answe
         cors = vec![("Access-Control-Allow-Origin".into(), origin.clone()), ("Vary".into(), "Origin".into()),
                     ("Access-Control-Expose-Headers".into(), "Mcp-Session-Id".into())];
         if req.method == "OPTIONS" {
-            cors.push(("Access-Control-Allow-Methods".into(), "POST, DELETE".into()));
+            cors.push(("Access-Control-Allow-Methods".into(), if rest { "GET, POST" } else { "POST, DELETE" }.into()));
             cors.push(("Access-Control-Allow-Headers".into(), "Authorization, Content-Type, Mcp-Session-Id, Mcp-Protocol-Version".into()));
             return (204, Vec::new(), cors, none);
         }
     }
-    if req.method != "POST" && req.method != "DELETE" {
+    if rest {
+        let bare = req.path.split('?').next().unwrap_or("");
+        let allow = if bare == "/v1/openapi.json" || table_route(bare).is_some() { "GET" } else { "POST" };
+        if req.method != allow {
+            let mut h = cors;
+            h.push(("Allow".into(), allow.into()));
+            return refused(405, &format!("{} answers {allow}.", req.path), h, none);
+        }
+    } else if req.method != "POST" && req.method != "DELETE" {
         let mut h = cors;
         h.push(("Allow".into(), "POST, DELETE".into()));
         return refused(405, "niisa answers POST (and DELETE to end a session); it sends nothing unasked.", h, none);
@@ -308,6 +325,9 @@ fn handle<S: Read>(st: &State, req: &mut Request, r: &mut BufReader<S>) -> Answe
     if !allowed(st, &token) {
         return refused(429, "Too many requests for this token; slow down.", [cors, vec![("Retry-After".into(), "1".into())]].concat(),
                        who(Some("rate".into())));
+    }
+    if rest {
+        return rest_call(st, req, r, cors, &principal, &token);
     }
     let session_id = req.headers.get("mcp-session-id").cloned();
     if req.method == "DELETE" {
@@ -386,6 +406,359 @@ fn handle<S: Read>(st: &State, req: &mut Request, r: &mut BufReader<S>) -> Answe
     }
 }
 
+/// One MCP message through the call pool, for the token's REST session; its answer.
+fn run(st: &State, principal: &str, token: &str, message: Value) -> Result<Value, &'static str> {
+    let sid = *st.rest.lock().unwrap_or_else(|p| p.into_inner()).entry(token.to_string())
+        .or_insert_with(|| crate::sessions::open_with_token("rest", principal.to_string(), token.to_string()));
+    let (reply, answer) = mpsc::sync_channel::<Option<String>>(1);
+    st.calls.send(crate::socket::Job { line: message.to_string(), sid, reply }).map_err(|_| "The server is stopping.")?;
+    match answer.recv() {
+        Ok(Some(text)) => serde_json::from_str(&text).map_err(|_| "The answer was not JSON."),
+        _ => Err("The call failed inside niisa; the model is opened again from disk."),
+    }
+}
+
+/// A niisa error's HTTP status: the caller's rights 403, a model not ready 503, the server's own
+/// trouble 500, anything else the request's (400).
+fn status_of(kind: &str) -> u16 {
+    match kind {
+        "AccessDenied" | "TokenInvalid" => 403,
+        "ModelOpening" | "ModelUnavailable" => 503,
+        "Internal" | "InternalError" | "IOError" | "NotSaved" | "DiskFull" => 500,
+        _ => 400,
+    }
+}
+
+/// The REST API: each tool at POST /v1/tools/{tool}, its arguments the JSON body and its answer
+/// the tool's own; GET /v1/openapi.json, the tools this token may call, from the same list
+/// tools/list gives, so it never drifts from them.
+fn rest_call<S: Read>(st: &State, req: &mut Request, r: &mut BufReader<S>, cors: Vec<(String, String)>, principal: &str, token: &str) -> Answer {
+    let who = || (Some(principal.to_string()), Some(token.to_string()), None);
+    if let Some((model, cube)) = table_route(req.path.split('?').next().unwrap_or("")) {
+        return rest_table(st, req, cors, principal, token, &model, &cube);
+    }
+    if req.path == "/v1/openapi.json" {
+        return match run(st, principal, token, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})) {
+            Ok(m) => (200, openapi(&m["result"]["tools"]).to_string().into_bytes(), cors, who()),
+            Err(e) => refused(503, e, cors, who()),
+        };
+    }
+    let Some(tool) = req.path.strip_prefix("/v1/tools/").map(|t| t.split('?').next().unwrap_or(t).to_string()).filter(|t| !t.is_empty() && !t.contains('/')) else {
+        return refused(404, "Not found: tools are at /v1/tools/{tool}.", cors, who());
+    };
+    if req.length > 0 && !req.headers.get("content-type").is_some_and(|c| c.to_ascii_lowercase().starts_with("application/json")) {
+        return refused(415, "Send JSON (Content-Type: application/json).", cors, who());
+    }
+    if !read_body(r, req) {
+        return refused(400, "The body is shorter than its Content-Length.", cors, who());
+    }
+    let raw = req.body.as_deref().unwrap_or_default();
+    let args: Value = if raw.iter().all(u8::is_ascii_whitespace) {
+        json!({})
+    } else {
+        match serde_json::from_slice(raw) {
+            Ok(v @ Value::Object(_)) => v,
+            Ok(_) => return refused(400, "Send the tool's arguments as one JSON object.", cors, who()),
+            Err(e) => return refused(400, &format!("The body is not JSON: {e}."), cors, who()),
+        }
+    };
+    let message = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}});
+    let answer = match run(st, principal, token, message) {
+        Ok(m) => m,
+        Err(e) => return refused(500, e, cors, who()),
+    };
+    if let Some(e) = answer.get("error") {
+        // a JSON-RPC error: no such tool, or arguments the call could not take
+        let status = if e["message"].as_str().is_some_and(|m| m.contains("nknown tool") || m.contains("not found")) { 404 } else { 400 };
+        return (status, json!({"error": "RequestError", "problem": e["message"]}).to_string().into_bytes(), cors, who());
+    }
+    let text = answer["result"]["content"][0]["text"].as_str().unwrap_or("null");
+    let body: Value = serde_json::from_str(text).unwrap_or_else(|_| json!({"text": text}));
+    let status = if answer["result"]["isError"] == true || body.get("error").is_some() {
+        status_of(body["error"].as_str().unwrap_or(""))
+    } else {
+        200
+    };
+    (status, body.to_string().into_bytes(), cors, who())
+}
+
+/// `/v1/models/{model}/cubes/{cube}/table`: the model and cube, percent-decoded.
+fn table_route(path: &str) -> Option<(String, String)> {
+    let rest = path.strip_prefix("/v1/models/")?;
+    let parts: Vec<&str> = rest.split('/').collect();
+    match parts.as_slice() {
+        [m, "cubes", c, "table"] if !m.is_empty() && !c.is_empty() => Some((decode(m, false)?, decode(c, false)?)),
+        _ => None,
+    }
+}
+
+/// Percent-decoding of a path segment or query value ('+' is a space in a query).
+fn decode(s: &str, plus: bool) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'%' => {
+                let h = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+                out.push(u8::from_str_radix(h, 16).ok()?);
+                i += 3;
+            }
+            b'+' if plus => {
+                out.push(b' ');
+                i += 1;
+            }
+            c => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// The query string's pairs, decoded, in order.
+fn query(q: &str) -> Vec<(String, String)> {
+    q.split('&').filter(|p| !p.is_empty()).filter_map(|p| {
+        let (k, v) = p.split_once('=').unwrap_or((p, ""));
+        Some((decode(k, true)?, decode(v, true)?))
+    }).collect()
+}
+
+fn csv_field(v: &str) -> String {
+    if v.contains([',', '"', '\n', '\r']) || v.starts_with(' ') || v.ends_with(' ') {
+        format!("\"{}\"", v.replace('"', "\"\""))
+    } else {
+        v.to_string()
+    }
+}
+
+/// A report tool's flat table (the user, Dec 29): read_slice over the query's rows, columns and
+/// filter, under the token's rights, one record per cell (shape=long, the default) or per row
+/// (shape=wide), as JSON or CSV (format=csv), a page of rows at a time (offset; next names the
+/// next page).
+fn rest_table(st: &State, req: &Request, cors: Vec<(String, String)>, principal: &str, token: &str, model: &str, cube: &str) -> Answer {
+    let who = || (Some(principal.to_string()), Some(token.to_string()), None);
+    let q = query(&req.query);
+    let get = |k: &str| q.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    let truthy = |k: &str| get(k).is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "true" | "1" | "yes"));
+    let known = ["rows", "rows.parent", "rows.leaves", "rows.subset", "columns", "columns.parent", "columns.leaves", "columns.subset",
+                 "sandbox", "offset", "limit", "include_empty", "formatted", "locale", "format", "shape"];
+    if let Some((k, _)) = q.iter().find(|(k, _)| !known.contains(&k.as_str()) && !k.starts_with("filter.")) {
+        return refused(400, &format!("Unknown query parameter '{k}': the table takes rows, columns, filter.<dimension>, sandbox, offset, limit, include_empty, formatted, locale, format (json or csv) and shape (long or wide)."), cors, who());
+    }
+    let Some(rows_dim) = get("rows").filter(|r| !r.is_empty()) else {
+        return refused(400, "Name the dimension on rows: ?rows=<dimension> (and optionally columns=<dimension>, filter.<dimension>=<element>).", cors, who());
+    };
+    let format = get("format").unwrap_or_else(|| "json".into());
+    let shape = get("shape").unwrap_or_else(|| "long".into());
+    if format != "json" && format != "csv" {
+        return refused(400, "format is json or csv.", cors, who());
+    }
+    if shape != "long" && shape != "wide" {
+        return refused(400, "shape is long (one record per cell) or wide (one record per row).", cors, who());
+    }
+    let axis = |dim: &str, prefix: &str| {
+        let mut a = json!({"dimension": dim});
+        if let Some(p) = get(&format!("{prefix}.parent")) { a["parent"] = json!(p); }
+        if let Some(s) = get(&format!("{prefix}.subset")) { a["subset"] = json!(s); }
+        if truthy(&format!("{prefix}.leaves")) { a["leaves"] = json!(true); }
+        a
+    };
+    let mut args = json!({"model": model, "cube": cube, "rows": axis(&rows_dim, "rows"), "limit": crate::api::MAX_ROWS});
+    if let Some(c) = get("columns").filter(|c| !c.is_empty()) {
+        args["columns"] = axis(&c, "columns");
+    }
+    let filter: serde_json::Map<String, Value> = q.iter().filter_map(|(k, v)| k.strip_prefix("filter.").map(|d| (d.to_string(), json!(v)))).collect();
+    if !filter.is_empty() {
+        args["filter"] = Value::Object(filter);
+    }
+    for k in ["sandbox", "locale"] {
+        if let Some(v) = get(k) { args[k] = json!(v); }
+    }
+    for k in ["offset", "limit"] {
+        if let Some(v) = get(k) {
+            match v.parse::<i64>() {
+                Ok(n) => args[k] = json!(n),
+                Err(_) => return refused(400, &format!("{k} is a whole number, not '{v}'."), cors, who()),
+            }
+        }
+    }
+    if truthy("include_empty") { args["include_empty"] = json!(true); }
+    if truthy("formatted") { args["formatted"] = json!(true); }
+    let message = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "read_slice", "arguments": args}});
+    let answer = match run(st, principal, token, message) {
+        Ok(m) => m,
+        Err(e) => return refused(500, e, cors, who()),
+    };
+    if let Some(e) = answer.get("error") {
+        return (400, json!({"error": "RequestError", "problem": e["message"]}).to_string().into_bytes(), cors, who());
+    }
+    let text = answer["result"]["content"][0]["text"].as_str().unwrap_or("null");
+    let s: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+    if answer["result"]["isError"] == true || s.get("error").is_some() {
+        return (status_of(s["error"].as_str().unwrap_or("")), s.to_string().into_bytes(), cors, who());
+    }
+    // the slice as flat records
+    let fixed = s["fixed"].as_object().cloned().unwrap_or_default();
+    let rdim = s["rows_dimension"].as_str().unwrap_or(&rows_dim).to_string();
+    let cdim = s["columns_dimension"].as_str().map(String::from);
+    let cols: Vec<String> = s["columns"].as_array().map(|a| a.iter().filter_map(|c| c.as_str().map(String::from)).collect()).unwrap_or_default();
+    let include_empty = truthy("include_empty");
+    let mut header: Vec<String> = fixed.keys().cloned().collect();
+    header.push(rdim.clone());
+    let mut hidden = 0usize;
+    let mut records: Vec<serde_json::Map<String, Value>> = Vec::new();
+    let cell = |v: &Value| -> Option<Value> { if v.get("access").is_some() { None } else { Some(v.clone()) } };
+    for row in s["rows"].as_array().into_iter().flatten() {
+        let mut base = fixed.clone();
+        base.insert(rdim.clone(), row["row"].clone());
+        let values: Vec<Value> = match row.get("values") {
+            Some(Value::Array(v)) => v.clone(),
+            _ => vec![row.get("value").cloned().unwrap_or(Value::Null)],
+        };
+        let texts: Vec<Value> = match (row.get("texts"), row.get("text")) {
+            (Some(Value::Array(t)), _) => t.clone(),
+            (_, Some(t)) => vec![t.clone()],
+            _ => Vec::new(),
+        };
+        if shape == "wide" {
+            let mut rec = base;
+            for (i, v) in values.iter().enumerate() {
+                let name = cdim.as_ref().map_or("value".to_string(), |_| cols.get(i).cloned().unwrap_or_default());
+                match cell(v) {
+                    Some(v) => { rec.insert(name, v); }
+                    None => { hidden += 1; rec.insert(name, Value::Null); }
+                }
+            }
+            records.push(rec);
+        } else {
+            for (i, v) in values.iter().enumerate() {
+                let Some(v) = cell(v) else { hidden += 1; continue };
+                if v.is_null() && !include_empty {
+                    continue;
+                }
+                let mut rec = base.clone();
+                if let Some(d) = &cdim {
+                    rec.insert(d.clone(), json!(cols.get(i).cloned().unwrap_or_default()));
+                }
+                rec.insert("value".into(), v);
+                if let Some(t) = texts.get(i) {
+                    rec.insert("text".into(), t.clone());
+                }
+                records.push(rec);
+            }
+        }
+    }
+    if shape == "wide" {
+        match &cdim {
+            Some(_) => header.extend(cols.iter().cloned()),
+            None => header.push("value".into()),
+        }
+    } else {
+        if let Some(d) = &cdim {
+            header.push(d.clone());
+        }
+        header.push("value".into());
+        if truthy("formatted") {
+            header.push("text".into());
+        }
+    }
+    let next = s["next_offset"].as_u64().map(|n| {
+        let kept: Vec<String> = req.query.split('&').filter(|p| !p.is_empty() && !p.starts_with("offset=")).map(String::from).collect();
+        format!("{}?{}{}offset={n}", req.path, kept.join("&"), if kept.is_empty() { "" } else { "&" })
+    });
+    let mut notes: Vec<Value> = Vec::new();
+    if hidden > 0 {
+        notes.push(json!(format!("{hidden} cells you may not read are left out.")));
+    }
+    for k in ["truncated", "notes"] {
+        match &s[k] {
+            Value::String(t) => notes.push(json!(t)),
+            Value::Array(a) => notes.extend(a.iter().cloned()),
+            _ => {}
+        }
+    }
+    let total = s["total_rows"].as_u64().unwrap_or_else(|| s["rows"].as_array().map_or(0, |a| a.len() as u64));
+    if format == "csv" {
+        let mut out = header.iter().map(|h| csv_field(h)).collect::<Vec<_>>().join(",");
+        out.push_str("\r\n");
+        for r in &records {
+            let line: Vec<String> = header.iter().map(|h| match r.get(h) {
+                None | Some(Value::Null) => String::new(),
+                Some(Value::String(t)) => csv_field(t),
+                Some(v) => csv_field(&v.to_string()),
+            }).collect();
+            out.push_str(&line.join(","));
+            out.push_str("\r\n");
+        }
+        let mut h = cors;
+        h.push(("Content-Type".into(), "text/csv; charset=utf-8".into()));
+        h.push(("X-Total-Rows".into(), total.to_string()));
+        if let Some(n) = &next {
+            h.push(("Link".into(), format!("<{n}>; rel=\"next\"")));
+        }
+        return (200, out.into_bytes(), h, who());
+    }
+    let body = json!({"context": s["context"], "columns": header, "data": records, "total_rows": total, "next": next, "notes": notes});
+    (200, body.to_string().into_bytes(), cors, who())
+}
+
+/// OpenAPI 3.1 for the REST API, from the tools as tools/list gives them.
+fn openapi(tools: &Value) -> Value {
+    let mut paths = serde_json::Map::new();
+    for t in tools.as_array().into_iter().flatten() {
+        let name = t["name"].as_str().unwrap_or_default();
+        let desc = t["description"].as_str().unwrap_or_default();
+        let summary: String = desc.split(". ").next().unwrap_or(desc).chars().take(120).collect();
+        let schema = t.get("inputSchema").cloned().unwrap_or_else(|| json!({"type": "object"}));
+        paths.insert(format!("/v1/tools/{name}"), json!({"post": {
+            "operationId": name, "summary": summary, "description": desc,
+            "requestBody": {"required": false, "content": {"application/json": {"schema": schema}}},
+            "responses": {
+                "200": {"description": "The tool's answer, as the MCP tool gives it.", "content": {"application/json": {"schema": {"type": "object"}}}},
+                "400": {"$ref": "#/components/responses/Error"}, "401": {"description": "No valid bearer token."},
+                "403": {"$ref": "#/components/responses/Error"}, "404": {"$ref": "#/components/responses/Error"},
+                "429": {"description": "Too many requests for this token; Retry-After says when."},
+                "500": {"$ref": "#/components/responses/Error"}, "503": {"$ref": "#/components/responses/Error"}}}}));
+    }
+    let q = |name: &str, desc: &str, schema: Value| json!({"name": name, "in": "query", "required": false, "description": desc, "schema": schema});
+    let text = json!({"type": "string"});
+    paths.insert("/v1/models/{model}/cubes/{cube}/table".into(), json!({"get": {
+        "operationId": "table", "summary": "A cube's cells as a flat table, for report tools",
+        "description": "read_slice from query parameters, under the token's rights: one record per cell (shape=long) or per row (shape=wide), as JSON or CSV (format=csv), a page of rows at a time (next, or the Link header for CSV). Cells the token may not read are left out.",
+        "parameters": [
+            {"name": "model", "in": "path", "required": true, "schema": text}, {"name": "cube", "in": "path", "required": true, "schema": text},
+            {"name": "rows", "in": "query", "required": true, "description": "The dimension on rows.", "schema": text},
+            q("rows.parent", "Only the elements under this one.", text.clone()), q("rows.leaves", "Every leaf under rows.parent.", json!({"type": "boolean"})),
+            q("rows.subset", "A saved subset of the rows dimension.", text.clone()), q("columns", "The dimension on columns (up to 20).", text.clone()),
+            q("columns.parent", "", text.clone()), q("columns.leaves", "", json!({"type": "boolean"})), q("columns.subset", "", text.clone()),
+            {"name": "filter", "in": "query", "required": false, "style": "deepObject", "explode": true,
+             "description": "filter.<dimension>=<element> for each other dimension (its top element when left out).", "schema": {"type": "object", "additionalProperties": text}},
+            q("sandbox", "Read through an open sandbox.", text.clone()), q("offset", "Rows to skip: the next page.", json!({"type": "integer"})),
+            q("limit", "Rows a page, up to 200.", json!({"type": "integer"})), q("include_empty", "Keep empty cells and rows.", json!({"type": "boolean"})),
+            q("formatted", "Add each value's display text.", json!({"type": "boolean"})), q("locale", "The display text's locale.", text.clone()),
+            q("format", "json (default) or csv.", json!({"enum": ["json", "csv"]})), q("shape", "long (default): a record per cell; wide: per row.", json!({"enum": ["long", "wide"]}))],
+        "responses": {
+            "200": {"description": "columns, data (records), total_rows, next, notes; or CSV with X-Total-Rows and Link.",
+                    "content": {"application/json": {"schema": {"type": "object"}}, "text/csv": {"schema": {"type": "string"}}}},
+            "400": {"$ref": "#/components/responses/Error"}, "401": {"description": "No valid bearer token."},
+            "403": {"$ref": "#/components/responses/Error"}, "429": {"description": "Too many requests for this token."},
+            "500": {"$ref": "#/components/responses/Error"}, "503": {"$ref": "#/components/responses/Error"}}}}));
+    json!({
+        "openapi": "3.1.0",
+        "info": {"title": "niisa", "version": env!("CARGO_PKG_VERSION"),
+                 "description": "Each niisa MCP tool as POST /v1/tools/{tool}: the tool's arguments as the JSON body, its answer as the body back. Errors carry error, problem, valid_options and suggestion, as the tools give them. Every request needs Authorization: Bearer <token> (niisa token create)."},
+        "servers": [{"url": "/"}],
+        "security": [{"bearer": []}],
+        "components": {
+            "securitySchemes": {"bearer": {"type": "http", "scheme": "bearer"}},
+            "schemas": {"Error": {"type": "object", "properties": {"error": {"type": "string"}, "problem": {"type": "string"},
+                        "valid_options": {"type": "array", "items": {"type": "string"}}, "suggestion": {"type": "string"}}, "required": ["error"]}},
+            "responses": {"Error": {"description": "niisa refused the call; nothing changed.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}}},
+        "paths": paths})
+}
+
 /// The token's request budget: `rate` a minute, refilled continuously.
 fn allowed(st: &State, token: &str) -> bool {
     let rate = st.config.rate.max(1) as f64;
@@ -422,7 +795,7 @@ fn respond<W: Write>(w: &mut W, status: u16, body: &[u8], extra: &[(String, Stri
         _ => "Internal Server Error",
     };
     let mut head = format!("HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n", body.len());
-    if !body.is_empty() {
+    if !body.is_empty() && !extra.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-type")) {
         head.push_str("Content-Type: application/json\r\n");
     }
     for (k, v) in extra {

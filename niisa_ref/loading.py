@@ -45,6 +45,7 @@ NOT_NUMBER = "not a number"
 COLUMNS = "wrong number of columns"
 TEXT_TOO_LONG = f"text over {MAX_TEXT_BYTES} bytes"
 TEXT_ADD = "text cell (mode 'add' takes numbers)"
+NOT_WRITABLE = "a cell you may not write"  # security step 2b
 
 
 @dataclass
@@ -196,17 +197,22 @@ def parse_number(raw: str, scale: int, round_: bool, comma: bool = False) -> Tup
         return "ok", (None if exact == 0 else exact), rounded
 
 
-def check_row(cube: Cube, columns: List[int], vcol: int, fields: List[str], mode: str, round_: bool, row: Row, comma: bool = False) -> Row:
+def check_row(cube: Cube, columns: List[int], vcol: int, fields: List[str], mode: str, round_: bool, row: Row, comma: bool = False,
+              levels=None) -> Row:
+    from .grants import cell_level, sees
     coord = []
     for p, dim in enumerate(cube.dims):
         name = fields[columns[p]]
-        if not dim.has(name):
+        if not dim.has(name) or not sees(dim, dim.resolve(name).id):  # a hidden name is unknown (security step 1c)
             row.refused = UNKNOWN.format(dim.name)
             return row
         coord.append(dim.resolve(name).id)
     coord_t = tuple(coord)
     if not cube.is_leaf_coord(coord_t):
         row.refused = TOTAL
+        return row
+    if levels is not None and cell_level(levels, coord_t) < 2:
+        row.refused = NOT_WRITABLE
         return row
     for rule in cube.rules:
         if rule.matches(coord_t, True):
@@ -258,6 +264,8 @@ def check_table(cube: Cube, name: str, table: Table, mode: str, round_: bool, co
     columns, vcol, problem = column_positions(cube, table.header)
     if problem:
         raise ValueError(problem)
+    from .grants import cube_levels
+    levels = cube_levels(cube.dims, cube.name)
     out = []
     for i, fields in enumerate(table.rows, start=1):
         row = Row(name, i, fields)
@@ -265,7 +273,7 @@ def check_table(cube: Cube, name: str, table: Table, mode: str, round_: bool, co
             row.refused = COLUMNS
             out.append(row)
             continue
-        out.append(check_row(cube, columns, vcol, fields, mode, round_, row, comma))  # type: ignore[arg-type]
+        out.append(check_row(cube, columns, vcol, fields, mode, round_, row, comma, levels))  # type: ignore[arg-type]
     return out
 
 
