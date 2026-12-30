@@ -13,6 +13,15 @@ Nothing is published by it: a person checks the draft and publishes it, and a re
 
 ## After publishing
 
-1. PyPI: upload the release's four wheels with `twine upload niisa-VERSION-*.whl`, using an API token scoped to the `niisa` project, typed only into the maintainer's own terminal.
-2. Homebrew: copy the release's `niisa.rb` to `Formula/niisa.rb` in [niisa-io/homebrew-niisa](https://github.com/niisa-io/homebrew-niisa) and push; check with `brew install niisa-io/niisa/niisa`, `brew test` and `brew audit --strict`.
-3. MCP Registry: `.github/workflows/mcp-registry.yml` publishes `server.json` when the release is published; if that was before the PyPI upload, run it again from the Actions tab ([listings.md](listings.md)).
+Publishing the draft starts `.github/workflows/publish.yml`, which sends the release everywhere it is listed. It checks the release's wheels and `niisa.rb` against its `SHA256SUMS`, then:
+
+1. PyPI: uploads the four wheels by [trusted publishing](https://docs.pypi.org/trusted-publishers/): PyPI accepts uploads from this workflow in niisa-io/niisa (environment `pypi`), so no token is stored anywhere.
+2. Homebrew: commits the release's `niisa.rb` as `Formula/niisa.rb` in [niisa-io/homebrew-niisa](https://github.com/niisa-io/homebrew-niisa), with the secret `HOMEBREW_TAP_TOKEN`: a fine-grained token for that repository only, Contents read and write. Check with `brew update && brew upgrade niisa`, or `brew install niisa-io/niisa/niisa`.
+3. MCP Registry: once PyPI serves the version, publishes `server.json` as `io.github.niisa-io/niisa` with GitHub's OIDC token ([listings.md](listings.md)). Directories that read the registry follow it.
+
+Each step skips what is already there. If one fails, fix the cause and run the workflow again from the Actions tab (publish, Run workflow) with the release's tag.
+
+Set up once, by a maintainer:
+
+- on pypi.org, the `niisa` project's Publishing settings: a trusted publisher with owner `niisa-io`, repository `niisa`, workflow `publish.yml` and environment `pypi`;
+- in niisa-io/niisa's Actions secrets: `HOMEBREW_TAP_TOKEN`, as above.

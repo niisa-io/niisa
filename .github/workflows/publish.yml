@@ -1,0 +1,131 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# When a person publishes a release, send it everywhere it is listed, in order:
+#   1. PyPI: the release's four wheels, by PyPI trusted publishing (no token is stored anywhere);
+#   2. Homebrew: the release's niisa.rb to Formula/niisa.rb in niisa-io/homebrew-niisa;
+#   3. MCP Registry: server.json as io.github.niisa-io/niisa, once PyPI serves the version (the
+#      registry checks it). Directories that read the registry, such as Serverdex, follow from it.
+# Every file is checked against the release's SHA256SUMS first. Each step skips what is already
+# there, so running it again (Actions, publish, Run workflow, with the tag) finishes a part run.
+# Only on niisa-io/niisa: PyPI and the registry trust that organisation's runs and nothing else.
+name: publish
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish, e.g. v0.2.0"
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  files:
+    if: github.repository == 'niisa-io/niisa'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: The release's files, checked
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -e
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = false
+          gh release download "$TAG" --dir release --pattern "*.whl" --pattern niisa.rb --pattern SHA256SUMS
+          (cd release && grep '\.whl$' SHA256SUMS | sha256sum -c -)
+          test "$(ls release/*.whl | wc -l)" = 4
+          version=${TAG#v}
+          for f in release/*.whl; do case "$f" in release/niisa-$version-*) ;; *) echo "$f is not version $version"; exit 1;; esac; done
+          # The formula must point at this release, with the release's own checksums.
+          grep -q "releases/download/$TAG/" release/niisa.rb
+          for s in $(grep -o '[0-9a-f]\{64\}' release/niisa.rb); do grep -q "^$s " release/SHA256SUMS; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: release/
+
+  pypi:
+    needs: files
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      id-token: write  # PyPI trusted publishing
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: release
+      - name: Only the wheels
+        run: mkdir dist && mv release/*.whl dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true  # a run again after a part run uploads only what is missing
+
+  homebrew:
+    needs: files
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: release
+      - name: Formula/niisa.rb in the tap
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          set -e
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "::error::No HOMEBREW_TAP_TOKEN secret: a token that can write to niisa-io/homebrew-niisa (Contents: read and write, that repository only). See docs/releasing.md."
+            exit 1
+          fi
+          git clone -q "https://x-access-token:${TAP_TOKEN}@github.com/niisa-io/homebrew-niisa.git" tap
+          mkdir -p tap/Formula
+          cp release/niisa.rb tap/Formula/niisa.rb
+          cd tap
+          if git diff --quiet; then echo "The tap already has $TAG."; exit 0; fi
+          git config user.name Niisa
+          git config user.email niisa.information@gmail.com
+          git commit -q -s -am "niisa ${TAG#v}"
+          git push -q origin HEAD
+
+  registry:
+    needs: pypi
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write  # the registry's GitHub OIDC login
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+      - name: Install mcp-publisher 1.8.41
+        run: |
+          curl -fsSL -o mcp-publisher.tar.gz https://github.com/modelcontextprotocol/registry/releases/download/v1.8.41/mcp-publisher_linux_amd64.tar.gz
+          echo "19c312e8ca959461cdcd66dd64439a0cbfba0ba0ad546faf9ab2b69d66955821  mcp-publisher.tar.gz" | sha256sum -c -
+          tar -xzf mcp-publisher.tar.gz mcp-publisher
+      - name: Check server.json against the release
+        run: |
+          want=${TAG#v}
+          test "$(grep -m1 '^version' engine/Cargo.toml | cut -d'"' -f2)" = "$want"
+          test "$(jq -r .version server.json)" = "$want"
+          test "$(jq -r '.packages[0].version' server.json)" = "$want"
+          ./mcp-publisher validate
+      - name: Wait until PyPI serves the version
+        run: |
+          for i in $(seq 1 40); do
+            curl -fsS -o /dev/null "https://pypi.org/pypi/niisa/${TAG#v}/json" && exit 0
+            sleep 15
+          done
+          echo "::error::PyPI does not serve niisa ${TAG#v} after 10 minutes"; exit 1
+      - name: Publish, unless the registry already lists the version
+        run: |
+          listed=$(curl -fsS "https://registry.modelcontextprotocol.io/v0/servers?search=io.github.niisa-io/niisa" | jq -r --arg v "${TAG#v}" '[.servers[] | (.server // .) | select(.name == "io.github.niisa-io/niisa" and .version == $v)] | length')
+          if [ "$listed" != 0 ]; then echo "The registry already lists ${TAG#v}."; exit 0; fi
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish
