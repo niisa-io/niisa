@@ -427,3 +427,15 @@ def test_parallel_plan_matches_row_by_row(binary, setup, seed, monkeypatch):
     monkeypatch.setenv("NIISA_CHECK_PAR_PLAN", "1")
     d, imp = setup
     check_parity(binary, d, random_calls(random.Random(seed), imp, 12, most_rows=2000), guard=False)
+
+
+def test_a_deleted_elements_name_is_unknown(binary, setup):  # noqa: F811
+    """A file's row for an element since deleted is refused, as any name the cube does not have."""
+    d, imp = setup
+    (imp / "gone.csv").write_text("\n".join([HEADER, row("Xtra", "5"), row("xtra", "5"), row("Sales", "5")]) + "\n")
+    box = lambda name: ("create_sandbox", {"name": name})  # noqa: E731
+    commit = lambda sb: ("commit_sandbox", {"sandbox": sb})  # noqa: E731
+    check_parity(binary, d, [
+        box("a"), ("add_elements", {"sandbox": "sb1", "dimension": "Account", "elements": ["Xtra"]}), commit("sb1"), load("gone.csv", dry_run=True),
+        box("b"), ("delete_element", {"sandbox": "sb2", "dimension": "Account", "element": "Xtra"}), commit("sb2"),
+        load("gone.csv"), load("gone.csv", dry_run=True), load("gone.csv", skip_refused=True), read("Sales")], guard=False)

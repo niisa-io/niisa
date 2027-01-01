@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
 name = "niisa"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 description = "The planning engine for AI agents: in-memory cubes, dimensions and rules, changed through sandboxes and commits, served over MCP."
 license = "AGPL-3.0-only"

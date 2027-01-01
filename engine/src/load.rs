@@ -141,7 +141,7 @@ impl<'a> Checker<'a> {
             rights: crate::rights::cube_rights(&model.cubes[ci].name, &dims),
             dims,
             // Exact names first (the common case), then the normalised names and aliases.
-            exact: (0..nd).map(|p| model.dim(ci, p).names.iter().enumerate().map(|(i, n)| (n.as_str(), i as u32)).collect()).collect(),
+            exact: (0..nd).map(|p| model.dim(ci, p)).map(|d| d.names.iter().enumerate().filter(|(i, _)| !d.deleted[*i]).map(|(i, n)| (n.as_str(), i as u32)).collect()).collect(),
             add,
             round,
             comma,

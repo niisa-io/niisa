@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [project]
 name = "niisa-ref"
-version = "0.2.1"
+version = "0.2.2"
 description = "Reference foundation for the agent-native MOLAP engine: model format, rule language, naive evaluator and data generator."
 license = {text = "AGPL-3.0-only"}
 requires-python = ">=3.11"
